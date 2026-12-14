@@ -1,6 +1,6 @@
 # 本机魔改原生迁入施工规格书（W1–W13）
 
-> 状态：批次 A（W6–W10）与批次 B（W11–W13）已合流，批次 C（W1–W5）施工中　·　基线：`b197a5671e`（swarm-dev；批次 A `6b5e9722be`、批次 B `96e1d7df28` 已合流）　·　行号核对日期：2026-12-15（已合流项的实测挂载点按 `96e1d7df28`，见 §7）
+> 状态：✅ W1–W13 全部 13 项已原生合流 `swarm-dev`（批次 A `6b5e9722be`、批次 B `96e1d7df28`、批次 C `f1a4fd8877`）　·　基线：`b197a5671e`（swarm-dev；三个批次均已合流）　·　行号核对日期：2026-12-15（已合流项的实测挂载点：批次 A、B 按 `96e1d7df28`，批次 C 按 `f1a4fd8877`，见 §7）
 >
 > 本文是 [PROJECT_DEV.md](./PROJECT_DEV.md) §6 台账 W1–W13 的施工规格，供前端与桌面/后端子代理**分批**施工。清单以 §6 为准，本文不新增、不删减魔改项。
 
@@ -12,7 +12,7 @@
 
 **硬性约束**
 
-1. 官方文件只做极薄挂载：对既有官方文件的**改动行数**（修改 + 新增）合计不超过 5 行；实现体一律放进新文件。生成的 i18n 翻译文件不计入此限制（见 §9 第 5 条）。
+1. 官方文件只做极薄挂载：对既有官方文件的**改动行数**（修改 + 新增）合计不超过 5 行；实现体一律放进新文件。生成的 i18n 翻译文件与 `third-party-licenses.config.json` 的声明式许可登记不计入此限制（见 §9 第 5、6 条）。
 2. 行号均为撰写时按当前树实读。批次内前一项的改动会使同一文件的行号偏移，**后续开工时必须用「锚点」列的字符串重新定位**，行号只用于首次核对。
 3. 仅桌面端生效的能力（W11–W13）在 Web 端与移动端必须静默降级，不得报错、不得残留 DOM。
 4. 新增的用户可见文案一律走 `gt-i18n`（`<T>` / `msg`），并补 `apps/web/src/i18n/translations/*.json`；运行 `vp run i18n:generate` 与 `vp run i18n:check`。
@@ -29,7 +29,7 @@
 
 **批次间共用文件**（注意行号偏移）：`apps/web/src/components/chat/ComposerControlsBar.tsx`（W6、W7、W1–W5）、`apps/web/src/components/sidebar/SidebarThreadRow.tsx`（W9、W10）、`apps/web/src/index.css`（W8、W9 可选）。
 
-**施工进度（2026-12-15）**：批次 A、B 已合流 `swarm-dev`（实测挂载见 §7）。批次 C 的前置条件（W6、W7 已合流）已满足；`ComposerControlsBar.tsx` 自基线后已有改动，§6.3 的行号须按 `96e1d7df28` 用锚点重新定位。
+**施工进度（2026-12-15）**：三个批次均已合流 `swarm-dev`（实测挂载见 §7）。批次 C 已随 `f1a4fd8877` 合流；下文 §6.3 的挂载表为施工前预估，实际落点以 §7 实测表与 §6 开头的合流说明为准。
 
 ## 3. 横切规则
 
@@ -472,6 +472,8 @@ mO(...)?.replace(/\s*分钟/,"m").replace(/\s*小时/,"h").replace(/\s*天/,"d")
 
 ## 6. 批次 C：`t3-model-capsule` 迁入（W1–W5）
 
+> ✅ 已合流：`f1a4fd8877`。至此 W1–W13 全量 13 项原生迁入完成。本节各表为施工前预估，实际落点与行数以 §7 实测表为准（主要差异：① 官方挂载点共 5 行而非预估 1 行——`ComposerControlsBar.tsx:9` 的引入、`:255-256` 与 `:269` 的提供商不可用分支、`:272` 的 `<ModelCapsule>`；② `ContextUsageRing.tsx` 未搬入 `capsule/`，仍位于 `apps/web/src/components/chat/contextUsage/`，由 `ModelCapsule.tsx:33` 引入；③ 批次 A 新增的 `ComposerLeadingControls.tsx` 加了可选 prop `hideContextUsageRing`（`:7`、`:38`），供胶囊触发器渲染圆环、避免重复；④ 另新增 `EffortSlider.browser.test.tsx`，`adapter.test.ts` 为 52 例）。
+
 **来源纪律**：源码取 `/home/aoko/.t3/projects/t3/t3-model-capsule/` **工作区当前内容（含未提交改动）**：`extension/model_capsule.js`（924 行）、`adapter.js`（1011 行）、`effort_bar.js`（2055 行）、`effort_upstream.js`（2467 行）、`motion_themes.js`（1718 行）、`styles.js`（540 行）、`provider_icons.js`（191 行）、`context_ring.js`（124 行，未跟踪）。
 
 **不迁**：`entry.js`、`patcher/*`（含 `bridge-snippet.js`，仅 `speedSample` 逻辑已并入 W6）、`tests/patcher.test.mjs`、`/__t3_ext/` 路由。
@@ -480,6 +482,7 @@ mO(...)?.replace(/\s*分钟/,"m").replace(/\s*小时/,"h").replace(/\s*天/,"d")
 
 - 将工作区 `THIRD-PARTY-NOTICES.md` **原样**落盘为 `third-party-licenses/t3-model-capsule-THIRD-PARTY-NOTICES.md`（内容逐字节一致，不改写）。
 - 在 `third-party-licenses.config.json` 的 `customNotices` 追加一条：`bundles: ["web", "desktop", "mobile"]`、`license: "MIT"`、`name: "t3-model-capsule (agy-capsule & antigravity-Codex-Claude-effort-slider)"`、`sourceUrl` 指向上游仓库、`copyrights: ["Copyright (c) 2026 月上寒 and agy-capsule contributors"]`，然后运行 `vp run licenses:sync`。
+- 合流实况（`f1a4fd8877`）：notice 文件已原样落盘（30 行，与工作区来源逐字节一致，版权声明在文件 `:12`）；`customNotices` 条目落在 `third-party-licenses.config.json:241-247`，字段为 `name` / `bundles` / `license` / `sourceUrl` / `noticeFile`，未单列 `copyrights`（版权声明随 notice 文件携带）。
 
 ### 6.2 目标结构（全部为新增文件）
 
@@ -518,7 +521,7 @@ mO(...)?.replace(/\s*分钟/,"m").replace(/\s*小时/,"h").replace(/\s*天/,"d")
 
 ### 6.5 各项要点
 
-- **W1 Provider 图标标签页**：图标用内联 SVG 组件；无图标时回退原生图标 `NATIVE_PICKER_ICON_SVG`。
+- **W1 Provider 图标标签页**：图标用内联 SVG 组件。按 Coordinator 的 P2-2 裁决对齐：`ProviderIcons.tsx` 对非空 `label` 展示大写字母标识（`:188` 取 `label` 去首尾空白后的前 2 个字符并转大写，落在 `t3c-tab-monogram`），**仅空 `label` 时回退到原生图标 `NativePickerIcon`**（`:191`）。有内置 SVG 的 `driverKind` 与 `antigravity` / 安全的 `acpRegistry` 图标地址仍优先走各自分支。非空 `label` 的行为与原插件现网 `provider_icons.js` 的 `monogramText` 一致；空 `label` 原插件显示 `?`，原生改为回退原生图标，此即 P2-2 裁决的结论，并由迁入的 `adapter.test.ts`「provider_icons」用例锁定。
 - **W2 模型列表 / 旧版折叠**：`fallbackToNative`、`legacyCount` 语义照搬 `buildCapsuleViewModel`；胶囊锚定在原生触发器（`ProviderModelPicker.tsx:381` 的 `data-chat-provider-model-picker`）旁，原生弹层保持可经 `openNativePicker` 打开。
 - **W3 思考强度物理滑条**：档位 id 与标签映射沿用 `EFFORT_LEVEL_LABELS`；`prefers-reduced-motion` 或 `html.dark` 判定逻辑保留（`detectIsDark` 改为读 `<html>` 的 `dark` 类）。
 - **W4 Orchestrator / 次级胶囊**：`isOrchestratorSlug`、`resolveOrchestratorPair` 原样移植；不可用的编排目标禁用并给出 `getModelDisabledReason` 文案。
@@ -533,27 +536,33 @@ mO(...)?.replace(/\s*分钟/,"m").replace(/\s*小时/,"h").replace(/\s*天/,"d")
 
 ### 6.7 回归测试点
 
-- `adapter.test.ts` 51 例全部移植并通过（现网快照数据一并迁入）。
+- `adapter.test.ts` 全部移植并通过：原插件 51 例，返修 P2-3 后为 52 例（新增「通用 Orchestrator 按完整多段后缀反向配对」），现网快照数据一并迁入。
 - `ComposerControlsBar`、`ProviderModelPicker`、`composerProviderState` 既有测试通过。
 - 断言产物中不再出现 `__t3ModelCapsuleRegistry`、`__t3Capsule`、`__t3_ext`、`data-t3-model-capsule-anchor`。
 
 ## 7. 官方文件侵入预估表
 
-> 批次 A、B 已合流，下表这两批为 `git show --numstat` 的**实测值**（行号为 `96e1d7df28`）；批次 C 仍为预估。改动行数按 §1 第 1 条口径计（新增行 + 被修改行，即 numstat 的 `+` 数），`+ / −` 为原始增删行数。生成的 i18n 翻译文件不计入（见 §9 第 5 条）。
+> 三个批次均已合流，下表全部为 `git show --numstat` 的**实测值**（批次 A、B 行号为 `96e1d7df28`；批次 C 行号为 `f1a4fd8877`，取自 `git diff -U0 1556306329..f1a4fd8877`，「旧行号」为 `1556306329`、「新行号」为 `f1a4fd8877`）。改动行数按 §1 第 1 条口径计（新增行 + 被修改行，即 numstat 的 `+` 数），`+ / −` 为原始增删行数。生成的 i18n 翻译文件与声明式许可登记不计入（见 §9 第 5、6 条）。
 
-| 批次 | 项        | 官方文件（行号）                                                                                                                                                                                                                                                                                                                                                              | 实测侵入                                         |
-| :--- | :-------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------- |
-| A    | W6 + W7   | `apps/web/src/components/chat/ComposerControlsBar.tsx`（`:8`、`:138`、`:148`、`:228`、`:271`）                                                                                                                                                                                                                                                                                | 改动 5 行（`+5 / −4`）                           |
-| A    | W8        | `apps/web/src/index.css`（`:1058-1061`）；`apps/web/src/components/chat/MessagesTimeline.tsx`（`:1`、`:2011`）                                                                                                                                                                                                                                                                | `+4`；`+2`                                       |
-| A    | W9        | `apps/web/src/components/sidebar/SidebarThreadRow.tsx`（`:157`、`:1845`、`:1902`）                                                                                                                                                                                                                                                                                            | 3 行（与 W10 同文件，合计 `+5 / −4`，改动 5 行） |
-| A    | W10       | `apps/web/src/components/sidebar/SidebarThreadRow.tsx`（`:96`、`:178`）；`apps/web/src/timestampFormat.ts`（`:4`、`:399`）；`apps/web/src/timestampFormat.test.ts`（`:4`、`:23-24`）                                                                                                                                                                                          | 2 行；`+3`；`+3`                                 |
-| B    | W11       | `packages/contracts/src/ipc.ts`（`:1169-1171`）；`apps/desktop/src/ipc/channels.ts`（`:166-167`）；`apps/desktop/src/electron/ElectronWindow.ts`（`:23`、`:248`）；`apps/desktop/src/ipc/DesktopIpc.ts`（`:83`、`:161`）；`apps/desktop/src/ipc/DesktopIpcHandlers.ts`（`:3`、`:109`）；`apps/web/src/AppRoot.tsx`（`:5`、`:18`）；`packages/contracts/src/index.ts`（`:15`） | 3；2；2；`+2 / −2`；2；2；1                      |
-| B    | W12       | `apps/desktop/src/window/DesktopWindow.ts`（`:57`、`:419`、`:525`、`:527`、`:1022`）                                                                                                                                                                                                                                                                                          | 5                                                |
-| B    | W11 / W12 | `apps/desktop/src/settings/DesktopAppSettings.ts`（`:39`、`:82`、`:111`、`:245`、`:273`）及其 `.test.ts`                                                                                                                                                                                                                                                                      | 5；`+2`                                          |
-| B    | W13       | `packages/contracts/src/ipc.ts`（`:1172`）；`apps/desktop/src/ipc/channels.ts`（`:168`）；`apps/desktop/src/ipc/DesktopIpcHandlers.ts`（`:4`、`:110`）；`apps/desktop/src/preload.ts`（`:15`、`:154-155`，与 W11 共用）；`apps/web/src/components/chat/ChatComposer.tsx`（`:169`、`:3729`）；`apps/web/src/lib/imageCompression.ts`（`:27`、`:665`）                          | 1；1；2；3；2；`+2 / −1`                         |
-| C    | W1–W5     | `apps/web/src/components/chat/ComposerControlsBar.tsx`（预估）                                                                                                                                                                                                                                                                                                                | 1（复用 W6/W7 的同一行，预估）                   |
+| 批次 | 项        | 官方文件（行号）                                                                                                                                                                                                                                                                                                                                                                                            | 实测侵入                                                                                       |
+| :--- | :-------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------- |
+| A    | W6 + W7   | `apps/web/src/components/chat/ComposerControlsBar.tsx`（`:8`、`:138`、`:148`、`:228`、`:271`）                                                                                                                                                                                                                                                                                                              | 改动 5 行（`+5 / −4`）                                                                         |
+| A    | W8        | `apps/web/src/index.css`（`:1058-1061`）；`apps/web/src/components/chat/MessagesTimeline.tsx`（`:1`、`:2011`）                                                                                                                                                                                                                                                                                              | `+4`；`+2`                                                                                     |
+| A    | W9        | `apps/web/src/components/sidebar/SidebarThreadRow.tsx`（`:157`、`:1845`、`:1902`）                                                                                                                                                                                                                                                                                                                          | 3 行（与 W10 同文件，合计 `+5 / −4`，改动 5 行）                                               |
+| A    | W10       | `apps/web/src/components/sidebar/SidebarThreadRow.tsx`（`:96`、`:178`）；`apps/web/src/timestampFormat.ts`（`:4`、`:399`）；`apps/web/src/timestampFormat.test.ts`（`:4`、`:23-24`）                                                                                                                                                                                                                        | 2 行；`+3`；`+3`                                                                               |
+| B    | W11       | `packages/contracts/src/ipc.ts`（`:1169-1171`）；`apps/desktop/src/ipc/channels.ts`（`:166-167`）；`apps/desktop/src/electron/ElectronWindow.ts`（`:23`、`:248`）；`apps/desktop/src/ipc/DesktopIpc.ts`（`:83`、`:161`）；`apps/desktop/src/ipc/DesktopIpcHandlers.ts`（`:3`、`:109`）；`apps/web/src/AppRoot.tsx`（`:5`、`:18`）；`packages/contracts/src/index.ts`（`:15`）                               | 3；2；2；`+2 / −2`；2；2；1                                                                    |
+| B    | W12       | `apps/desktop/src/window/DesktopWindow.ts`（`:57`、`:419`、`:525`、`:527`、`:1022`）                                                                                                                                                                                                                                                                                                                        | 5                                                                                              |
+| B    | W11 / W12 | `apps/desktop/src/settings/DesktopAppSettings.ts`（`:39`、`:82`、`:111`、`:245`、`:273`）及其 `.test.ts`                                                                                                                                                                                                                                                                                                    | 5；`+2`                                                                                        |
+| B    | W13       | `packages/contracts/src/ipc.ts`（`:1172`）；`apps/desktop/src/ipc/channels.ts`（`:168`）；`apps/desktop/src/ipc/DesktopIpcHandlers.ts`（`:4`、`:110`）；`apps/desktop/src/preload.ts`（`:15`、`:154-155`，与 W11 共用）；`apps/web/src/components/chat/ChatComposer.tsx`（`:169`、`:3729`）；`apps/web/src/lib/imageCompression.ts`（`:27`、`:665`）                                                        | 1；1；2；3；2；`+2 / −1`                                                                       |
+| C    | W1–W5     | `apps/web/src/components/chat/ComposerControlsBar.tsx`（`:9` 引入；`:255` → `:255-256`；`:268` → `:269`；`:271-272` → `:272`）；批次 A 自有文件 `apps/web/src/components/chat/ComposerLeadingControls.tsx`（`:7`、`:38`，非官方文件）；测试 `apps/web/src/components/chat/ComposerControlsBar.browser.test.tsx`（`:101` 之后 → `:102-118`）；`third-party-licenses.config.json`（`:240` 之后 → `:241-247`） | 官方源码 5 行（`+5 / −5`）；自有文件 2 行（`+2 / −2`）；测试 `+17`；许可登记 `+7 / −0`（豁免） |
 
-实测合计：批次 A 改动 7 个非 i18n 官方文件（`+23 / −8`），批次 B 改动 13 个（`+38 / −2`），**每个文件的改动行数均不超过 5 行**；除表中列出的文件外，其余改动全部落在新增文件与 i18n 翻译文件（清单见 [PROJECT_DEV.md](./PROJECT_DEV.md) §6.5）。
+**批次 C 逐行说明（`f1a4fd8877`）**：
+
+- `ComposerControlsBar.tsx`（改动 5 行，均 ≤5 行上限）：`:9` 引入由 `ComposerControl` 改为 `./capsule/ModelCapsule` 的 `ModelCapsule` 与 `UnavailableProviderControl`；`:255-256` 提供商不可用分支的 `<ComposerControl>` 换成 `<UnavailableProviderControl leading={<ComposerLeadingControls {...props} />}`，保留设置入口与单个 W6 圆环 / W7 内联权限控件（P1-1）；`:269` 对应的闭合标签；`:272` 原来的 `<ComposerLeadingControls {...props} />` 与 `{composerModelPicker}` 两行收敛为 `<ModelCapsule {...props} traitsInput={traitsInput} nativePicker={composerModelPicker} />` 一行。
+- `ComposerLeadingControls.tsx`（批次 A 新增的自有文件，不计入官方侵入）：`:7` 类型加上可选 `hideContextUsageRing?: boolean`；`:38` 按该 prop 决定是否渲染 `contextUsageRing`，胶囊触发器内由 `ModelCapsule.tsx:325` 渲染圆环，避免重复。
+- 豁免口径：官方测试文件 `ComposerControlsBar.browser.test.tsx` 为回归用例（新增 1 例，断言提供商不可用时圆环、内联权限按钮各只有 1 个且设置入口可点）；`third-party-licenses.config.json` 为声明式许可登记，按 §9 第 6 条豁免 5 行限制。
+
+实测合计：批次 A 改动 7 个非 i18n 官方文件（`+23 / −8`），批次 B 改动 13 个（`+38 / −2`），批次 C 改动 1 个官方源码文件（`+5 / −5`），**每个文件的改动行数均不超过 5 行**；除表中列出的文件外，其余改动全部落在新增文件、i18n 翻译文件（批次 C：11 个 Web 语言文件各 `+59 / −1`）与获豁免的声明式许可登记（清单见 [PROJECT_DEV.md](./PROJECT_DEV.md) §6.5）。
 
 ## 8. 明确不迁项
 
@@ -573,9 +582,11 @@ mO(...)?.replace(/\s*分钟/,"m").replace(/\s*小时/,"h").replace(/\s*天/,"d")
 3. **W13 图片读取重试挂载点（已拍板并回填）**：最终挂载在 `apps/web/src/lib/imageCompression.ts:27`（导入）与 `:665`（`prepareImageForAttachment` 非 HEIC 分支的唯一 1 行逻辑挂载），而非规格初稿设想的 `ChatComposer.tsx` 解码函数；详见 §5 W13 的挂载表。
 4. **W8 与 `live-reply-line` 主题（已拍板）**：原生规则不加 `!important`，让用户自定义主题按层叠自然胜出；窄屏下 1px（14px 与 15px）内边距差异可接受。
 5. **生成的 i18n 翻译文件豁免 5 行限制（已拍板）**：`apps/web/src/i18n/translations/*.json` 与 `apps/desktop/src/i18n/translations/*.json` 由 `vp run i18n:generate` 生成，不计入官方文件 5 行改动上限。要求：不修改任何既有键的译文，只做保持既有键顺序的最小化增量（允许为原末尾键补逗号），并通过 `vp run i18n:check`。
+6. **`third-party-licenses.config.json` 声明式许可登记豁免 5 行限制（已拍板）**：批次 C 在 `customNotices` 新增 `t3-model-capsule` 条目（`f1a4fd8877`，`:241-247`，`+7 / −0`），属纯声明式合规元数据登记，不含任何运行时逻辑，与第 5 条 i18n 目录同原则豁免 5 行官方源码上限。该条目已通过 `scripts/lib/third-party-licenses.test.ts` 与 `generateThirdPartyLicenseManifest` 的只读生成校验。豁免仅限 `customNotices` 内追加条目，不得改动既有条目。
 
 ## 10. 交付自检
 
-- `vp run check:changed` 通过；`vp run i18n:check` 通过（A 的 W10、B 的 W11/W12）。
+- `vp run check:changed` 通过；`vp run i18n:check` 通过（A 的 W10、B 的 W11/W12、C 的 W1–W5）。
+- 第三方来源（批次 C）须同步登记 `third-party-licenses.config.json` 与 `third-party-licenses/` 下的 notice 文件，并通过 `scripts/lib/third-party-licenses.test.ts`。
 - 每项的行为验收在真实客户端走查一遍（Web 用 `test-t3-app`；桌面项需在 Linux 桌面端验证）。
 - `git status --short` 只包含本批次表格列出的官方文件与新增文件。
