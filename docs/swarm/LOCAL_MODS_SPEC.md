@@ -1,6 +1,6 @@
 # 本机魔改原生迁入施工规格书（W1–W13）
 
-> 状态：已拍板，待分批施工　·　基线：`b197a5671e`（swarm-dev）　·　行号核对日期：2026-12-15
+> 状态：批次 A（W6–W10）与批次 B（W11–W13）已合流，批次 C（W1–W5）施工中　·　基线：`b197a5671e`（swarm-dev；批次 A `6b5e9722be`、批次 B `96e1d7df28` 已合流）　·　行号核对日期：2026-12-15（已合流项的实测挂载点按 `96e1d7df28`，见 §7）
 >
 > 本文是 [PROJECT_DEV.md](./PROJECT_DEV.md) §6 台账 W1–W13 的施工规格，供前端与桌面/后端子代理**分批**施工。清单以 §6 为准，本文不新增、不删减魔改项。
 
@@ -12,7 +12,7 @@
 
 **硬性约束**
 
-1. 官方文件只做极薄挂载：对既有官方文件的**改动行数**（修改 + 新增）合计不超过 5 行；实现体一律放进新文件。
+1. 官方文件只做极薄挂载：对既有官方文件的**改动行数**（修改 + 新增）合计不超过 5 行；实现体一律放进新文件。生成的 i18n 翻译文件不计入此限制（见 §9 第 5 条）。
 2. 行号均为撰写时按当前树实读。批次内前一项的改动会使同一文件的行号偏移，**后续开工时必须用「锚点」列的字符串重新定位**，行号只用于首次核对。
 3. 仅桌面端生效的能力（W11–W13）在 Web 端与移动端必须静默降级，不得报错、不得残留 DOM。
 4. 新增的用户可见文案一律走 `gt-i18n`（`<T>` / `msg`），并补 `apps/web/src/i18n/translations/*.json`；运行 `vp run i18n:generate` 与 `vp run i18n:check`。
@@ -28,6 +28,8 @@
 | C    | W1–W5                   | 胶囊扩展整体迁入；**必须在 A 的 W6、W7 完成后开工**（共用 `ComposerControlsBar.tsx` 同一挂载点，且 W6 圆环在 C 批次并入胶囊） |
 
 **批次间共用文件**（注意行号偏移）：`apps/web/src/components/chat/ComposerControlsBar.tsx`（W6、W7、W1–W5）、`apps/web/src/components/sidebar/SidebarThreadRow.tsx`（W9、W10）、`apps/web/src/index.css`（W8、W9 可选）。
+
+**施工进度（2026-12-15）**：批次 A、B 已合流 `swarm-dev`（实测挂载见 §7）。批次 C 的前置条件（W6、W7 已合流）已满足；`ComposerControlsBar.tsx` 自基线后已有改动，§6.3 的行号须按 `96e1d7df28` 用锚点重新定位。
 
 ## 3. 横切规则
 
@@ -52,6 +54,8 @@
 - 桌面主进程文案走 `apps/desktop/src/i18n`（`msg` + `gt-i18n`），参考 `DesktopWindow.ts` 中 `msg` 的既有用法。
 
 ## 4. 批次 A
+
+> 已合流：`6b5e9722be`。本节各表为施工前预估，实际挂载位置与行数以 §7 实测表为准（主要差异：W6 / W7 经新文件 `ComposerLeadingControls.tsx` 以 `<ComposerLeadingControls {...props} />` 一行挂入；W8 的标记由新文件 `replyRail.ts` 的 `hasReplyRail(row)` 派生；W10 的新函数位于新文件 `timestampFormatCompact.ts`，经 `timestampFormat.ts` 转出）。
 
 ### W6　上下文用量圆环 + `t/s` 实时速度表
 
@@ -305,6 +309,8 @@ mO(...)?.replace(/\s*分钟/,"m").replace(/\s*小时/,"h").replace(/\s*天/,"d")
 
 ## 5. 批次 B
 
+> 已合流：`96e1d7df28`。本节各表为施工前预估，实际挂载位置与行数以 §7 实测表与 W13 的挂载表为准（主要差异：W11 的 Web 组件挂在 `apps/web/src/AppRoot.tsx`，窗口按钮与玻璃窗逻辑位于新文件 `apps/desktop/src/electron/LinuxGlassWindow.ts`；preload 的桥接方法与 `paste` 监听统一收在新文件 `apps/desktop/src/linuxDesktopPreload.ts`）。
+
 ### W11　Linux 玻璃窗类 macOS 红黄绿窗口按钮
 
 **现网实现（实读）**
@@ -378,8 +384,8 @@ mO(...)?.replace(/\s*分钟/,"m").replace(/\s*小时/,"h").replace(/\s*天/,"d")
 
 **官方挂载点**
 
-| 文件 | 行号 | 锚点 | 改动 | 侵入 |
-| :--- | :--- | :--- | :--- | :--- | :--- |
+| 文件                                       | 行号 | 锚点                         | 改动                                                     | 侵入 |
+| :----------------------------------------- | :--- | :--------------------------- | :------------------------------------------------------- | :--- |
 | `apps/desktop/src/window/DesktopWindow.ts` | 1018 | `window.on("close", () => {` | 之前调用 `yield* LinuxTray.attach(window, desktopState)` | 1 行 |
 
 **原生实现要点**
@@ -421,18 +427,26 @@ mO(...)?.replace(/\s*分钟/,"m").replace(/\s*小时/,"h").replace(/\s*天/,"d")
 | 新增 | `apps/desktop/src/ipc/methods/waylandPaste.ts`              |
 | 修改 | `apps/desktop/src/preload.ts`（捕获 `paste` 事件）          |
 | 新增 | `apps/web/src/lib/pngValidate.ts`（CRC 校验）               |
+| 新增 | `apps/web/src/lib/waylandPaste.ts`（快照记录、校验与重试）  |
 | 修改 | `apps/web/src/components/chat/ChatComposer.tsx`（粘贴入口） |
+| 修改 | `apps/web/src/lib/imageCompression.ts`（图片读取重试）      |
 
-**官方挂载点**
+**官方挂载点（`96e1d7df28` 实测）**
 
 | 文件 | 行号 | 锚点 | 改动 | 侵入 |
 | :--- | | :--- | :--- | :--- |
-| `packages/contracts/src/ipc.ts` | 1167 | `getPrimaryPasteEnabled?: () => boolean;` | 之后新增 `readClipboardPngSnapshot?: () => Promise<Uint8Array \| null>`（可选方法） | 1 行 |
-| `apps/desktop/src/ipc/channels.ts` | 165 | `export const CHOOSE_CUSTOM_FRONTEND_CHANNEL = ...;` | 之后新增 1 个常量 | 1 行 |
-| `apps/desktop/src/preload.ts` | 605 | `} satisfies DesktopBridge);` | 在对象内新增 `readClipboardPngSnapshot`，并在文件末尾追加捕获阶段的 `paste` 监听 | 3 行 |
-| `apps/web/src/components/chat/ChatComposer.tsx` | 3727 | `const { files, folders, unreadyImages } = splitTransferredFiles(event.clipboardData);` | 之后调用 `rememberWaylandPasteSnapshot(event, files)`（新文件导出，Web 端无桌面桥时为空操作） | 1 行 |
+| `packages/contracts/src/ipc.ts` | 1172 | `getPrimaryPasteEnabled?: () => boolean;` | 之后新增 `readClipboardPngSnapshot?: () => Promise<Uint8Array \| null>`（可选方法） | 1 行 |
+| `apps/desktop/src/ipc/channels.ts` | 168 | `CHOOSE_CUSTOM_FRONTEND_CHANNEL` | 之后新增 `READ_CLIPBOARD_PNG_SNAPSHOT_CHANNEL` | 1 行 |
+| `apps/desktop/src/ipc/DesktopIpcHandlers.ts` | 4、110 | `yield* installNotificationBadge();` | 引入并调用 `installWaylandPaste()`（实现位于 `apps/desktop/src/ipc/methods/waylandPaste.ts`） | 2 行 |
+| `apps/desktop/src/preload.ts` | 15、154、155 | `getPrimaryPasteEnabled: () => primaryPasteEnabled,` | 引入 `linuxDesktopPreload.ts`；以 `...LinuxDesktopPreload.bridge` 与 `...LinuxDesktopPreload.installPasteSnapshotListener(clientPlatform)` 挂入桥接方法及捕获阶段的 `paste` 监听（实现位于新文件 `apps/desktop/src/linuxDesktopPreload.ts`） | 3 行（与 W11 共用） |
+| `apps/web/src/components/chat/ChatComposer.tsx` | 169、3729 | `const { files, folders, unreadyImages } = splitTransferredFiles(event.clipboardData);` | 之后调用 `rememberWaylandPasteSnapshot(event, files)`（Web 端无桌面桥时为空操作） | 2 行 |
+| `apps/web/src/lib/imageCompression.ts` | 27 | `} from "./imageCompression.worker";` | 之后导入 `compressWithWaylandPngFallback`（别名 `compressPaste`） | 1 行 |
+| `apps/web/src/lib/imageCompression.ts` | 665 | `prepareImageForAttachment` 的 `if (!isHeicImageFile(file))` 分支 | 改为 `return compressPaste(file, maxBytes, compressImageToByteLimit);` | 1 行 |
 
-图片读取重试的挂载点：现网把兜底放在图片读取函数 `retryImageRead` 之前。仓库内对应的图片读取入口位于 `ChatComposer.tsx` 调用 `addComposerAttachments`（第 3597、3772 行）的链路上，由子代理定位到实际执行 `createImageBitmap` / 解码的函数，在其失败分支前插入 `withWaylandPngFallback(file)`；侵入上限 1 行。**开工时须先把该函数的路径与行号回填到本表**，未定位不得施工。
+**图片读取重试挂载点（已回填）**：最终落在 `apps/web/src/lib/imageCompression.ts`，不在 `ChatComposer.tsx` 的 `addComposerAttachments` 链路上另找解码函数——非 HEIC 图片统一经 `prepareImageForAttachment` 进入压缩流程，在这一处挂载即可覆盖全部入口。
+
+- `:27`：`import { compressWithWaylandPngFallback as compressPaste } from "./waylandPaste";`
+- `:665`：非 HEIC 分支的唯一 1 行逻辑挂载（两处合计 `+2 / −1`）。`compressWithWaylandPngFallback`（`apps/web/src/lib/waylandPaste.ts:72`）先按原流程调用 `compressImageToByteLimit`：结果 `ok` 直接返回（未超限、无需压缩的路径不受影响）；失败时经 `repairPaste` 用 Wayland 快照校验（50MB 上限、PNG CRC 校验、与 Chromium 给出的字节前 4096 字节一致）并沿用原文件名与 `lastModified` 重建真实 `File`，再完整重跑一遍 `compressImageToByteLimit`（超限压缩路径）；没有快照或校验不通过时返回原来的失败结果。HEIC 分支不经过该兜底。
 
 **原生实现要点**
 
@@ -525,19 +539,21 @@ mO(...)?.replace(/\s*分钟/,"m").replace(/\s*小时/,"h").replace(/\s*天/,"d")
 
 ## 7. 官方文件侵入预估表
 
-| 批次 | 项    | 官方文件                                                                                                                                                                      | 侵入行数                                  |
-| :--- | :---- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------- |
-| A    | W6    | `apps/web/src/components/chat/ComposerControlsBar.tsx`                                                                                                                        | 1（与 W7 共用）                           |
-| A    | W7    | `apps/web/src/components/chat/ComposerControlsBar.tsx`                                                                                                                        | 2（第 146、271 行）                       |
-| A    | W8    | `apps/web/src/index.css`、`apps/web/src/components/chat/MessagesTimeline.tsx`                                                                                                 | 0 修改 + 1                                |
-| A    | W9    | `apps/web/src/components/sidebar/SidebarThreadRow.tsx`                                                                                                                        | 2                                         |
-| A    | W10   | `apps/web/src/components/sidebar/SidebarThreadRow.tsx`、`apps/web/src/timestampFormat.ts`、`zh.json`                                                                          | 1 + 新增 12 行函数 + 3 个译文             |
-| B    | W11   | `packages/contracts/src/ipc.ts`、`apps/desktop/src/ipc/channels.ts`、`apps/desktop/src/electron/ElectronWindow.ts`、`apps/desktop/src/preload.ts`、`apps/web/src/appInit.tsx` | 3 + 2 + 1 + 3 + 2                         |
-| B    | W12   | `apps/desktop/src/window/DesktopWindow.ts`                                                                                                                                    | 1                                         |
-| B    | W13   | `packages/contracts/src/ipc.ts`、`apps/desktop/src/ipc/channels.ts`、`apps/desktop/src/preload.ts`、`apps/web/src/components/chat/ChatComposer.tsx`                           | 1 + 1 + 3 + 1（+ 图片读取重试 1，待回填） |
-| C    | W1–W5 | `apps/web/src/components/chat/ComposerControlsBar.tsx`                                                                                                                        | 1（复用 W6/W7 的同一行）                  |
+> 批次 A、B 已合流，下表这两批为 `git show --numstat` 的**实测值**（行号为 `96e1d7df28`）；批次 C 仍为预估。改动行数按 §1 第 1 条口径计（新增行 + 被修改行，即 numstat 的 `+` 数），`+ / −` 为原始增删行数。生成的 i18n 翻译文件不计入（见 §9 第 5 条）。
 
-合计：**每个官方文件的侵入均不超过 5 行**；除表中列出的文件外，其余改动全部落在新增文件。
+| 批次 | 项        | 官方文件（行号）                                                                                                                                                                                                                                                                                                                                                              | 实测侵入                                         |
+| :--- | :-------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------- |
+| A    | W6 + W7   | `apps/web/src/components/chat/ComposerControlsBar.tsx`（`:8`、`:138`、`:148`、`:228`、`:271`）                                                                                                                                                                                                                                                                                | 改动 5 行（`+5 / −4`）                           |
+| A    | W8        | `apps/web/src/index.css`（`:1058-1061`）；`apps/web/src/components/chat/MessagesTimeline.tsx`（`:1`、`:2011`）                                                                                                                                                                                                                                                                | `+4`；`+2`                                       |
+| A    | W9        | `apps/web/src/components/sidebar/SidebarThreadRow.tsx`（`:157`、`:1845`、`:1902`）                                                                                                                                                                                                                                                                                            | 3 行（与 W10 同文件，合计 `+5 / −4`，改动 5 行） |
+| A    | W10       | `apps/web/src/components/sidebar/SidebarThreadRow.tsx`（`:96`、`:178`）；`apps/web/src/timestampFormat.ts`（`:4`、`:399`）；`apps/web/src/timestampFormat.test.ts`（`:4`、`:23-24`）                                                                                                                                                                                          | 2 行；`+3`；`+3`                                 |
+| B    | W11       | `packages/contracts/src/ipc.ts`（`:1169-1171`）；`apps/desktop/src/ipc/channels.ts`（`:166-167`）；`apps/desktop/src/electron/ElectronWindow.ts`（`:23`、`:248`）；`apps/desktop/src/ipc/DesktopIpc.ts`（`:83`、`:161`）；`apps/desktop/src/ipc/DesktopIpcHandlers.ts`（`:3`、`:109`）；`apps/web/src/AppRoot.tsx`（`:5`、`:18`）；`packages/contracts/src/index.ts`（`:15`） | 3；2；2；`+2 / −2`；2；2；1                      |
+| B    | W12       | `apps/desktop/src/window/DesktopWindow.ts`（`:57`、`:419`、`:525`、`:527`、`:1022`）                                                                                                                                                                                                                                                                                          | 5                                                |
+| B    | W11 / W12 | `apps/desktop/src/settings/DesktopAppSettings.ts`（`:39`、`:82`、`:111`、`:245`、`:273`）及其 `.test.ts`                                                                                                                                                                                                                                                                      | 5；`+2`                                          |
+| B    | W13       | `packages/contracts/src/ipc.ts`（`:1172`）；`apps/desktop/src/ipc/channels.ts`（`:168`）；`apps/desktop/src/ipc/DesktopIpcHandlers.ts`（`:4`、`:110`）；`apps/desktop/src/preload.ts`（`:15`、`:154-155`，与 W11 共用）；`apps/web/src/components/chat/ChatComposer.tsx`（`:169`、`:3729`）；`apps/web/src/lib/imageCompression.ts`（`:27`、`:665`）                          | 1；1；2；3；2；`+2 / −1`                         |
+| C    | W1–W5     | `apps/web/src/components/chat/ComposerControlsBar.tsx`（预估）                                                                                                                                                                                                                                                                                                                | 1（复用 W6/W7 的同一行，预估）                   |
+
+实测合计：批次 A 改动 7 个非 i18n 官方文件（`+23 / −8`），批次 B 改动 13 个（`+38 / −2`），**每个文件的改动行数均不超过 5 行**；除表中列出的文件外，其余改动全部落在新增文件与 i18n 翻译文件（清单见 [PROJECT_DEV.md](./PROJECT_DEV.md) §6.5）。
 
 ## 8. 明确不迁项
 
@@ -554,8 +570,9 @@ mO(...)?.replace(/\s*分钟/,"m").replace(/\s*小时/,"h").replace(/\s*天/,"d")
 
 1. **W11 启用开关（已拍板）**：批准在 `apps/desktop/src/settings/DesktopAppSettings.ts`（侵入 ≤5 行）新增桌面设置 `linuxGlassWindow`（布尔，默认 `false`，同时支持环境变量 `T3CODE_LINUX_GLASS_WINDOW=1` 覆写）；Linux 下开启时主窗口传入 `transparent: true`（在 `DISPLAY` 存在时执行 `xprop` 设置 `_KDE_NET_WM_BLUR_BEHIND_REGION`）并激活 W11 类 macOS 窗口按钮。默认关闭不影响标准桌面窗；玻璃窗专属浅色主题 CSS（`data-t3glass`）保持由用户自定义主题或后续单独迭代提供。
 2. **W9 生效范围（已拍板）**：原生实现**无条件生效**（不限定玻璃窗浅色主题、不使用 `!important`），直接使用 Tailwind 类 `ps-7 gap-x-[.3rem]` 并去掉外层 `min-w-8`。
-3. **W13 图片读取重试挂载点（已拍板）**：由批次 B 子代理开工前先定位 `ChatComposer.tsx` `addComposerAttachments` 链路中的实际解码/重试函数，以 ≤1 行侵入挂载并在交付报告中给出精确路径与行号供回填。
+3. **W13 图片读取重试挂载点（已拍板并回填）**：最终挂载在 `apps/web/src/lib/imageCompression.ts:27`（导入）与 `:665`（`prepareImageForAttachment` 非 HEIC 分支的唯一 1 行逻辑挂载），而非规格初稿设想的 `ChatComposer.tsx` 解码函数；详见 §5 W13 的挂载表。
 4. **W8 与 `live-reply-line` 主题（已拍板）**：原生规则不加 `!important`，让用户自定义主题按层叠自然胜出；窄屏下 1px（14px 与 15px）内边距差异可接受。
+5. **生成的 i18n 翻译文件豁免 5 行限制（已拍板）**：`apps/web/src/i18n/translations/*.json` 与 `apps/desktop/src/i18n/translations/*.json` 由 `vp run i18n:generate` 生成，不计入官方文件 5 行改动上限。要求：不修改任何既有键的译文，只做保持既有键顺序的最小化增量（允许为原末尾键补逗号），并通过 `vp run i18n:check`。
 
 ## 10. 交付自检
 
