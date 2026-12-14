@@ -2,7 +2,7 @@
 
 > 本文档随每个波次持续刷新，是全队子代理的**单一事实来源**。施工规格见 [M1_SWARM_SPEC.md](./M1_SWARM_SPEC.md)。
 > 所有行号均基于提交 `64fe9a63cd`（上游 Tag `v0.1.16`）实读核对，上游同步后须重新核对。
-> 最后更新：2026-12-14（波次 1 · 建档）
+> 最后更新：2026-12-14（波次 2 · 文档同步）
 
 ---
 
@@ -23,11 +23,11 @@ T3 Code Swarm Fork 是在官方 `pingdotgg/t3code` 源码上建立的独立定�
 
 ### 1.3 三层分支
 
-| 分支              | 当前指向                  | 角色                   | 纪律                                                         |
-| :---------------- | :------------------------ | :--------------------- | :----------------------------------------------------------- |
-| `upstream-mirror` | `64fe9a63cd`（`v0.1.16`） | 纯镜像上游 Release Tag | 绝不在此分支改代码；追版只合并正式 Tag，不追 `upstream/main` |
-| `swarm-dev`       | `64fe9a63cd`              | 日常集成分支           | 所有波次成果最终合入这里；子代理的 `worktree` 分支以它为基线 |
-| `main`            | `8a83968cde`              | 发布分支               | **严格锁定**：未经用户确认绝不合并、绝不改写                 |
+| 分支              | 当前指向                                | 角色                   | 纪律                                                         |
+| :---------------- | :-------------------------------------- | :--------------------- | :----------------------------------------------------------- |
+| `upstream-mirror` | `64fe9a63cd`（`v0.1.16`）               | 纯镜像上游 Release Tag | 绝不在此分支改代码；追版只合并正式 Tag，不追 `upstream/main` |
+| `swarm-dev`       | `c8390cfb6f`（`64fe9a63cd` + 建档提交） | 日常集成分支           | 所有波次成果最终合入这里；子代理的 `worktree` 分支以它为基线 |
+| `main`            | `8a83968cde`                            | 发布分支               | **严格锁定**：未经用户确认绝不合并、绝不改写                 |
 
 子代理工作分支示例：`t3/linux-tarball-self-update`、`t3/swarm-design-docs`（均从 `swarm-dev` 当前提交切出）。合流顺序固定为：子代理 `worktree` → Coordinator 审阅 diff → 串行合入 `swarm-dev`。
 
@@ -72,7 +72,7 @@ T3 Code Swarm Fork 是在官方 `pingdotgg/t3code` 源码上建立的独立定�
 1. **独立目录隔离**：95% 以上新增代码放在独立命名空间目录，官方原文件只留 1~5 行「极薄挂载点」（总台账见 §5）。
    - `packages/contracts/src/swarm/*`：Schema、WS RPC、MCP 参数契约
    - `apps/server/src/swarm/*`：SQLite Store、状态机、唤醒 Reactor、熔断器、路由校验器、WS 处理器、MCP 工具
-   - `apps/web/src/components/swarm/*`、`apps/web/src/stores/swarm*`：独立面板与状态（M2）
+   - `apps/web/src/components/swarm/*`（含 `state.ts`）：独立面板与状态（M2）；`v0.1.16` 不存在 `apps/web/src/stores/` 目录，不得在该路径下新建文件
    - `apps/desktop/src/swarm/*`、`scripts/swarm/*`：TarballUpdater 与更新脚本
 2. **数据库彻底解耦**：Swarm 独立落库 `join(ServerConfig.stateDir, "swarm.sqlite")`（`stateDir` 定义于 `apps/server/src/config.ts:39`），使用私有 `Layer.provide(NodeSqliteClient.layer({ filename }))`（`packages/shared/src/nodeSqliteClient.ts:1178`），WAL 由该客户端统一管理（`:218-221` 校验 journal_mode 必须为 wal）。**绝不修改 `statev2.sqlite` 的表结构，绝不向其插入自定义 migration。**
 3. **Worktree 合流单点负责**：写代码的 Worker 强制 `worktree` 隔离，diff 审阅与合并只由 Coordinator 单点串行执行。
@@ -131,14 +131,15 @@ vp run knip:check           # 未使用导出/依赖检查
 
 ## 4. 里程碑看板（M0 → M4）
 
-| 里程碑     | 范围                                                                                         | 状态      | 说明                                          |
-| :--------- | :------------------------------------------------------------------------------------------- | :-------- | :-------------------------------------------- |
-| 准备阶段   | Fork 建仓、`upstream` / `origin` 配置、三层分支、Provider 能力核验、`$team` 技能落地         | ✅ 已完成 | 基线 `v0.1.16`（`64fe9a63cd`）                |
-| **波次 1** | ① 建档（本文档 + M1 规格）② 本机魔改盘点 ③ M0：Linux tar.gz 构建与自更新实现                 | 🔄 进行中 | 建档子任务进行中；M0 按 ADR-001 施工          |
-| M1         | Swarm 服务端内核与跨 Provider `@mention` 闭环                                                | ⏳ 待开始 | 规格见 [M1_SWARM_SPEC.md](./M1_SWARM_SPEC.md) |
-| M2         | 独立 Swarm 面板（Overview / Board / Roster / 成员详情）                                      | ⏳ 待开始 | 依赖 M1 的 WS 契约                            |
-| M3         | 截图时间线、服务端 Watchdog、`fork` 摘要继承、`model` 热切换、Coordinator 辅助 Worktree 合流 | ⏳ 待开始 |                                               |
-| M4         | 本机魔改 `t3-model-capsule` 与现网 `app.asar` 补丁原生收口；上游自动同步演练                 | ⏳ 待开始 |                                               |
+| 里程碑     | 范围                                                                                         | 状态      | 说明                                                                               |
+| :--------- | :------------------------------------------------------------------------------------------- | :-------- | :--------------------------------------------------------------------------------- |
+| 准备阶段   | Fork 建仓、`upstream` / `origin` 配置、三层分支、Provider 能力核验、`$team` 技能落地         | ✅ 已完成 | 基线 `v0.1.16`（`64fe9a63cd`）                                                     |
+| **波次 1** | ① 建档（本文档 + M1 规格）② 本机魔改盘点 ③ M0：Linux tar.gz 构建与自更新实现                 | ✅ 已完成 | 建档已合流 `swarm-dev`（`c8390cfb6f`）；盘点结论见 §6；M0 代码已写完，待审查后合流 |
+| **波次 2** | M0 Codex 审查、文档同步、M1 Swarm 内核实现                                                   | 🔄 进行中 | 文档同步已完成；M0 审查与 M1 施工进行中                                            |
+| M1         | Swarm 服务端内核与跨 Provider `@mention` 闭环                                                | 🔄 进行中 | 规格见 [M1_SWARM_SPEC.md](./M1_SWARM_SPEC.md)                                      |
+| M2         | 独立 Swarm 面板（Overview / Board / Roster / 成员详情）                                      | ⏳ 待开始 | 依赖 M1 的 WS 契约                                                                 |
+| M3         | 截图时间线、服务端 Watchdog、`fork` 摘要继承、`model` 热切换、Coordinator 辅助 Worktree 合流 | ⏳ 待开始 |                                                                                    |
+| M4         | 本机魔改原生收口（按 §6 台账 W1–W13 迁入源码）；上游自动同步演练                             | ⏳ 待开始 | 盘点已完成，见 §6                                                                  |
 
 ### 4.1 各里程碑范围
 
@@ -146,16 +147,20 @@ vp run knip:check           # 未使用导出/依赖检查
 - **M1**：`packages/contracts/src/swarm/*`、`apps/server/src/swarm/*`、独立 `swarm.sqlite`、单工具 `swarm` 的 MCP 入口、`@mention` 投递队列、熔断器、普通输出自动镜像。验收：在一条 Antigravity 主线程内拉起 `codex`（`gpt-6.2-sol`）与 `opencode`（`magpie/group/deepseek-v4.1-flash`）两个 `worktree` 成员，完成一次真实的跨模型 `@mention` 协同，且 `statev2.sqlite` 结构零改动。
 - **M2**：`apps/web/src/components/swarm/*`、`RightPanel` 的 Swarm Tab 与主区展开视图、Overview / Board（含 `@` 补全、人类插话、急停）/ Roster（状态灯、模型标签、跳子线程/Diff）、6 角色快速选单。
 - **M3**：截图/产物时间线渲染、服务端轻量 Watchdog、`fork`（结构化上下文继承）、`model`（同 Provider 保留会话 / 跨 Provider 摘要接棒）、Coordinator 侧 Diff 审查与逐个合流辅助、端到端集成测试。
-- **M4**：盘点本机既有魔改（`/home/aoko/.t3/projects/t3/t3-model-capsule/` 与 `app.asar` 历史补丁主题：额度、回复展示、侧栏/托盘、全中文适配与模型胶囊），以原生 React/TS 源码迁入；停用 `app.asar` 热补丁；上线上游自动同步工作流并演练一次 Tag 升级。
+- **M4**：按 §6 台账把本机现网生效的 13 项魔改（`t3-model-capsule` 扩展与 `app.asar` 历史补丁）以原生 React/TS 源码迁入；停用 `app.asar` 热补丁；上线上游自动同步工作流并演练一次 Tag 升级。
 
 ### 4.2 实时进展日志
 
-| 日期       | 波次   | 事项                                                              | 结果           |
-| :--------- | :----- | :---------------------------------------------------------------- | :------------- |
-| 2026-12-14 | 准备   | Fork、远端、分支、能力核验                                        | 完成           |
-| 2026-12-14 | 波次 1 | 建立 `docs/swarm/PROJECT_DEV.md` 与 `docs/swarm/M1_SWARM_SPEC.md` | 完成（本文档） |
-| 2026-12-14 | 波次 1 | 本机魔改盘点                                                      | 进行中         |
-| 2026-12-14 | 波次 1 | M0 tar.gz 构建与自更新实现                                        | 进行中         |
+| 日期       | 波次   | 事项                                                              | 结果                                                          |
+| :--------- | :----- | :---------------------------------------------------------------- | :------------------------------------------------------------ |
+| 2026-12-14 | 准备   | Fork、远端、分支、能力核验                                        | 完成                                                          |
+| 2026-12-14 | 波次 1 | 建立 `docs/swarm/PROJECT_DEV.md` 与 `docs/swarm/M1_SWARM_SPEC.md` | 完成（本文档）                                                |
+| 2026-12-14 | 波次 1 | 本机魔改盘点                                                      | 完成（结论见 §6）                                             |
+| 2026-12-14 | 波次 1 | M0 tar.gz 构建与自更新实现                                        | 完成（代码在 `t3/linux-tarball-self-update`，未提交、未合流） |
+| 2026-12-14 | 波次 1 | 建档文档合流 `swarm-dev`                                          | 完成（`c8390cfb6f`）                                          |
+| 2026-12-14 | 波次 2 | 文档同步：M0 挂载点实读台账、魔改台账、6 项裁决落盘               | 完成（本文档）                                                |
+| 2026-12-14 | 波次 2 | M0 Codex 审查                                                     | 进行中                                                        |
+| 2026-12-14 | 波次 2 | M1 Swarm 内核实现                                                 | 进行中                                                        |
 
 ---
 
@@ -165,17 +170,46 @@ vp run knip:check           # 未使用导出/依赖检查
 
 ### 5.1 M0（tar.gz 构建与自更新，ADR-001）
 
-| 官方文件                                                    | 行号                                   | 现状（实读）                                                                                                                                        | Swarm 挂载/处置                                                                                                                       | 侵入上限                              |
-| :---------------------------------------------------------- | :------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------ | :------------------------------------ |
-| `apps/desktop/src/updates/DesktopUpdates.ts`                | `:371-382`                             | 判定「自动更新不可用」的原因；`:380-382` 规定 Linux 仅 AppImage/deb 可自动更新；`:1437-1441` mock 更新服务器分支                                    | tar.gz 安装形态天然落入「不可用」分支；在该判定处挂接 `TarballUpdater` 的检查结果（提示新版本）                                       | 3 行                                  |
-| `apps/desktop/src/app/DesktopConfig.ts`                     | `:60`                                  | 读取 `T3CODE_DISABLE_AUTO_UPDATE`                                                                                                                   | 不改代码；由启动包装/更新脚本设置该环境变量，兜底关闭官方自动更新                                                                     | 0 行                                  |
-| `apps/desktop/src/main.ts`                                  | 行号待 M0 施工时实读确定               | 桌面主进程入口                                                                                                                                      | 启动时挂载 `apps/desktop/src/swarm/TarballUpdater.ts`                                                                                 | 3 行                                  |
-| `scripts/build-desktop-artifact.ts`                         | `:169`、`:3002`、`:4410`、`:2763-2787` | 默认目标 AppImage（并附带 deb）；`--build-version` 为必填 Flag；GitHub publish 配置由 `T3CODE_DESKTOP_UPDATE_REPOSITORY` / `GITHUB_REPOSITORY` 解析 | tar.gz 由新增 `scripts/swarm/*` 独立产出；版本号形如 `0.1.16-swarm.N`，**构建时必须传 `--build-version`**，不能依赖 package.json 版本 | 0 行（如需复用其内部函数再加 1~3 行） |
-| `scripts/install.sh`                                        | `:20-21`                               | `repo="pingdotgg/t3code"`，下载与 latest 查询均指向官方 Release                                                                                     | Swarm 版本不使用该脚本；安装/更新走 `scripts/swarm/t3-swarm-update.sh`                                                                | 0 行                                  |
-| `apps/web/src/lib/bootError.ts`                             | `:5`                                   | 问题反馈链接指向官方仓库 issue                                                                                                                      | M0 盘点项：是否改指 Fork 仓库（待拍板，见 §6.3）                                                                                      | 1 行                                  |
-| `apps/web/src/components/settings/MultipleAccountsNote.tsx` | `:10`                                  | 指向官方仓库文档                                                                                                                                    | 文档链接仍有效，默认保留                                                                                                              | 0 行                                  |
-| `apps/web/src/components/workflows/WorkflowInbox.tsx`       | `:99`                                  | 指向官方仓库文档                                                                                                                                    | 同上，默认保留                                                                                                                        | 0 行                                  |
-| `.github/workflows/ci.yml`                                  | `:40-52`                               | checkout 使用 sparse-checkout 并排除 `!/.repos/`                                                                                                    | 新增的 Swarm 发版工作流必须照抄该 checkout 写法（见 §6.1）                                                                            | 0 行（新增独立 workflow 文件）        |
+> **实读口径（2026-12-14）**：M0 代码位于 worktree 分支 `t3/linux-tarball-self-update`，基线 `64fe9a63cd`，**尚未提交、尚未合流 `swarm-dev`**。下表「旧行号」为 `64fe9a63cd` 的行号，「新行号」为该工作区 `git diff` 新侧的行号；提交或审查返修后须重新核对。
+> 合计改动 **8 个官方文件，`+66 / −19`**。
+
+| #   | 官方文件                                          | 行号（旧 → 新）                                                            | 实际改动                                                                                                                                                              | 规模       | 与建档时预估的差异                                        |
+| :-- | :------------------------------------------------ | :------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :--------- | :-------------------------------------------------------- |
+| 1   | `apps/desktop/src/updates/DesktopUpdates.ts`      | `:364` → `:365`；`:380` → `:381`；`:481-490` → `:482-492`；`:508` → `:511` | 新增 `isTarballPackage` 入参；Linux「不可自动更新」判定追加 `!args.isTarballPackage`；`isDebPackage` 改为由 `linuxPackageType`（`deb` / `tarball`）派生               | `+9 / −6`  | 基本符合（预估 3 行，净增 3 行，实际触及 9 行）           |
+| 2   | `apps/desktop/src/main.ts`                        | `:34` → `:35`；`:144` → `:145`                                             | 引入 `TarballUpdaterRuntime`；`ElectronUpdater.layer` 换为 `TarballUpdaterRuntime.resolveLayer(ElectronUpdater.layer)`（非 tarball 安装保持官方层）                   | `+2 / −1`  | 符合（预估 3 行）                                         |
+| 3   | `scripts/build-desktop-artifact.ts`               | `:46` → `:47-50`；`:4238` → `:4243-4249`；`:4337` → `:4349-4359`           | 引入 `TARBALL_UPDATE_BUILD_ENV` / `writeTarballUpdateManifest`；仅在 `platform === "linux" && target === "tar.gz"` 时向 `buildEnv` 写入更新清单信息并在打包后写出清单 | `+22`      | **超出**（预估 0 行，必要时 1~3 行）                      |
+| 4   | `scripts/linux-after-pack.ts`                     | `:6` → `:7`；`:23` → `:25`                                                 | 引入并调用 `writeTarballUpdateResources`，向包内 `resources/` 注入更新资源                                                                                            | `+2`       | 建档时未登记                                              |
+| 5   | `apps/desktop/src/app/DesktopPreReadyPlatform.ts` | `:23` → `:24`；`:145` → `:146-150`；`:169-176` → `:174-187`                | 引入 `TarballInstall`；`execTarget` 经 `resolveStableLinuxExecTarget` 指向 `current`；`.desktop` 写入经 `preserveDesktopEntryExecArgs` 包裹，保留用户追加的启动参数   | `+20 / −9` | 建档时未登记；**超出**（净增 11 行，其中约 8 行为新逻辑） |
+| 6   | `apps/desktop/src/app/DesktopCliShim.ts`          | `:1-3`（新增）；`:7` → `:11`；`:186` → `:190-194`                          | 新增 `import * as NodeFS`；引入 `TarballInstall`；CLI shim 目标经 `stabilizeCliShimTarget` 稳定到 `current`                                                           | `+9 / −1`  | 建档时未登记；**超出**                                    |
+| 7   | `apps/desktop/src/app/DesktopStartupRecovery.ts`  | `:23`                                                                      | `RELEASES_URL` 由 `pingdotgg/t3code` 改指 `xieyh2002/t3code`                                                                                                          | `±1`       | 建档时未登记                                              |
+| 8   | `apps/web/src/components/desktopUpdate.logic.ts`  | `:15`                                                                      | `DEFAULT_DESKTOP_RELEASE_REPOSITORY` 由 `pingdotgg/t3code` 改指 `xieyh2002/t3code`                                                                                    | `±1`       | 建档时未登记                                              |
+
+**新增独立文件（9 个，全部位于 Swarm 命名空间目录）**：
+
+| 文件                                              | 用途                                                                                           |
+| :------------------------------------------------ | :--------------------------------------------------------------------------------------------- |
+| `apps/desktop/src/swarm/TarballUpdater.ts`        | 独立更新器，对接 `xieyh2002/t3code` GitHub Releases                                            |
+| `apps/desktop/src/swarm/TarballUpdater.test.ts`   | 更新器单测                                                                                     |
+| `apps/desktop/src/swarm/tarballInstall.ts`        | 安装布局解析：`<root>/<version>/t3code` 与 `<root>/current` 软链；所有启动器一律指向 `current` |
+| `apps/desktop/src/swarm/tarballManifest.ts`       | 构建期与运行期共用的更新清单契约（含 `sha256sum -c` 兼容的校验行）                             |
+| `apps/desktop/src/swarm/tarballUpdaterRuntime.ts` | 判断安装形态；tarball 安装时用 Swarm 更新器替换 `ElectronUpdater` 层，其他构建保持官方层不变   |
+| `scripts/swarm/tarball-post-build.ts`             | `electron-builder` 不为 `tar.gz` 写更新元数据，由本文件在打包时注入资源并写出清单              |
+| `scripts/swarm/t3-swarm-update.sh`                | 安装 / 更新 / 回滚脚本（`install`、`update`、`list` 等）                                       |
+| `.github/workflows/release-custom.yml`            | Fork 专用的 Linux x64 `tar.gz` 发版工作流                                                      |
+| `.github/workflows/sync-upstream.yml`             | 上游同步工作流：只创建 `sync/<tag>` 分支并向 `swarm-dev` 发起 PR，不触碰 `main`、不自动合并    |
+
+**本次未改动的官方文件**：
+
+| 官方文件                                                    | 行号     | 处置                                                                                                |
+| :---------------------------------------------------------- | :------- | :-------------------------------------------------------------------------------------------------- |
+| `apps/desktop/src/app/DesktopConfig.ts`                     | `:60`    | 按计划不改代码，由启动包装 / 更新脚本设置 `T3CODE_DISABLE_AUTO_UPDATE`                              |
+| `scripts/install.sh`                                        | `:20-21` | `repo="pingdotgg/t3code"`；Swarm 版本不使用该脚本，安装 / 更新走 `scripts/swarm/t3-swarm-update.sh` |
+| `apps/web/src/lib/bootError.ts`                             | `:5`     | 已拍板保持原状，不改指 Fork 仓库（裁决见 M1 规格 §9 第 6 项）                                       |
+| `apps/web/src/components/settings/MultipleAccountsNote.tsx` | `:10`    | 文档链接仍有效，保留                                                                                |
+| `apps/web/src/components/workflows/WorkflowInbox.tsx`       | `:99`    | 同上，保留                                                                                          |
+| `.github/workflows/ci.yml`                                  | `:40-52` | 不改；新增 workflow 的 checkout 照抄其 sparse-checkout 写法（见 §7.1）                              |
+
+**审查提示**：上表 #3、#5、#6 与 #1 的实际改动量超出 ADR-002「官方原文件只留 1~5 行」的原则，是波次 2 M0 Codex 审查的重点；审查结论出来后由 Coordinator 更新本表。
 
 ### 5.2 M1（contracts / server）
 
@@ -206,9 +240,57 @@ M1 官方文件侵入合计上限：17 行，涉及 8 个文件。
 
 ---
 
-## 6. 已知风险与静态检查避坑清单
+## 6. 本机魔改原生收口台账（W1–W13）
 
-### 6.1 构建与 CI
+> 来源：波次 1「魔改盘点」实测结论（2026-12-14）。本台账是 M4 原生收口的唯一清单：现网生效的 13 项代码魔改默认**全量原生迁入**源码，以原生 React/TS 实现并停止依赖 `app.asar` 热补丁；§6.3 的不迁项不得带入仓库。
+
+### 6.1 现网生效代码魔改（13 项，默认全量迁入）
+
+| 编号 | 魔改内容                               | 现网实现位置                                           | 原生收口要点                                             |
+| :--- | :------------------------------------- | :----------------------------------------------------- | :------------------------------------------------------- |
+| W1   | Provider 图标标签页                    | `t3-model-capsule` 扩展                                | 迁源码纪律见 §6.2                                        |
+| W2   | 模型列表 / 旧版折叠                    | `t3-model-capsule` 扩展                                | 同上                                                     |
+| W3   | 思考强度物理滑条                       | `t3-model-capsule` 扩展                                | 同上                                                     |
+| W4   | Orchestrator / 次级胶囊                | `t3-model-capsule` 扩展                                | 同上                                                     |
+| W5   | 动效主题                               | `t3-model-capsule` 扩展                                | 同上；迁入时遵守根目录 `AGENTS.md`「不做持续重绘的动画」 |
+| W6   | 上下文用量圆环 + `t/s` 实时速度表      | `context_ring.js`                                      | 速度表的统计时间须扣除工具等待                           |
+| W7   | 权限 / runtime mode 并入输入栏条       | `ComposerControlsBar.tsx`（`permissionsShownInStrip`） | —                                                        |
+| W8   | 连续回复 3px 淡蓝竖线（reply rail v2） | reply rail v2                                          | 改用正常 CSS 实现，不沿用补丁注入方式                    |
+| W9   | 侧栏文件夹行紧凑排版                   | `SidebarThreadRow.tsx`                                 | —                                                        |
+| W10  | 中文相对时间缩写（`5分钟前` → `5m`）   | —                                                      | 复用 `timestampFormat.ts` 与 zh 文案                     |
+| W11  | Linux 玻璃窗类 macOS 红黄绿窗口按钮    | —                                                      | 桌面端与 Web 两端都要支持                                |
+| W12  | Linux 系统托盘 + 关闭到托盘            | —                                                      | 仅桌面端                                                 |
+| W13  | Wayland 剪贴板 PNG 粘贴兜底            | —                                                      | `wl-paste` + PNG CRC 校验；桌面端与 Web 两端都要支持     |
+
+### 6.2 `t3-model-capsule` 迁源码纪律（适用于 W1–W5）
+
+1. 源码必须取 `/home/aoko/.t3/projects/t3/t3-model-capsule/` **工作区的当前内容（含未提交改动）**，不能以该仓库已提交的版本为准，否则会漏掉现网实际生效的部分。
+2. 迁入时一并带上该工作区的 `THIRD-PARTY-NOTICES.md`。
+3. 不迁 `patcher/*` 与 `/__t3_ext/`。
+
+### 6.3 明确不迁项
+
+| 不迁项                                             | 原因                                        |
+| :------------------------------------------------- | :------------------------------------------ |
+| quota                                              | 无代码，用原生 `settings.json` 配置即可实现 |
+| reply v1                                           | 旧版实现，只保留 reply rail v2（W8）        |
+| guide / align / short / gap / noline / compacttime | 中间实验态                                  |
+| `patcher/*`                                        | 热补丁机制，原生收口后停用                  |
+| `/__t3_ext/`                                       | 同上                                        |
+
+### 6.4 外围启动兼容项（不在仓库内，新版本必须继续兼容）
+
+| 项               | 路径                                                                        | 要求                                                                |
+| :--------------- | :-------------------------------------------------------------------------- | :------------------------------------------------------------------ |
+| 本机启动代理     | `/home/aoko/.local/bin/t3-code-proxy`                                       | 负责本机代理并追加 `--ozone-platform=x11`；新版本不得破坏该启动方式 |
+| 桌面入口（两条） | `t3-code-proxy.desktop` 与 `com.t3tools.T3Code.desktop`（`t3code://` 协议） | 两条入口必须共存，不能互相覆盖                                      |
+| 官方旧版回滚路径 | `/home/aoko/.local/opt/t3-code/0.1.16/opt/T3 Code (Beta)/t3code`            | 更新与回滚脚本必须兼容该安装布局，保证可退回官方旧版                |
+
+与 M0 的关联：桌面端每次启动都会重写 `.desktop` 文件，M0 已在其中保留用户追加的启动参数（见 §5.1 第 5 项），以免 `--ozone-platform=x11` 这类参数在升级后被覆盖。
+
+## 7. 已知风险与静态检查避坑清单
+
+### 7.1 构建与 CI
 
 | 风险点                                                                      | 后果                                                                                                                 | 防线                                                                                                                                           |
 | :-------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -217,24 +299,24 @@ M1 官方文件侵入合计上限：17 行，涉及 8 个文件。
 | **Release 必须为非 prerelease 的 `latest`**                                 | 预发布/草稿不会被 `releases/latest` 返回，更新脚本取不到新版本                                                       | 发版后用 `gh release view --json isPrerelease,isDraft` 复核；稳定渠道本身也忽略 prerelease（`apps/desktop/src/updates/DesktopUpdates.ts:591`） |
 | 公开 Fork 泄露凭据                                                          | 密钥外泄                                                                                                             | 仓库不放任何密钥；推送前 `git diff` 自查；文档中不写 Token                                                                                     |
 
-### 6.2 Agent 上下文预算（`AgentContextBudget.test.ts:169`）
+### 7.2 Agent 上下文预算（`AgentContextBudget.test.ts:169`）
 
 - 测试把三项实测值与 `apps/server/src/provider/agentContextBudget.json` 逐字节比对（当前 `mcpToolListJsonBytes` 为 64165）。任何进入 `McpHttpServer.layerTools`（`McpHttpServer.ts:1669`）且对线程可见的工具都会让该值上升，测试即失败。
 - 上游的 `.github/workflows/agent-context-budget.yml` 还会阻止预算值相对基线增长（除非加 `agent-context-increase` 标签）。
 - **M1 对策**：Swarm 的 MCP 工具注册在 `layerTools` **之外**（`McpHttpServer.ts:1952-1956` 的 `layer`），并用独立的可见性门控保证非 Swarm 参与者的真实上下文成本为零；Swarm 工具自身的字节上限由专属测试锁定。详见 M1 规格 §2。
 
-### 6.3 RPC 权限穷举
+### 7.3 RPC 权限穷举
 
 - `apps/server/src/auth/RpcAuthorization.ts:268` 以 `satisfies Readonly<Record<WsRpcMethod, AuthEnvironmentScope>>` 穷举全部 WS 方法：新增 RPC 若未登记作用域，类型检查直接失败；运行时 `requiredScopeForRpcMethod`（`:270-279`）也会抛错。
 - `packages/contracts/src/clientRpcPermissions.ts:21` 的 `CLIENT_GUARDED_RPC_SCOPES` 是客户端增量执法表：所有变更类 RPC 都要登记。
 - `apps/server/src/ws.ts:1206-1209` 注释说明处理器按前缀拆成两组以规避 TypeScript 实例化上限；新增 9 个 `swarm.*` 方法会落入 `OtherWsRpcGroup`，若出现类型实例化报错，把 `"swarm"` 加入 `SPLIT_WS_RPC_PREFIXES`（`:1211-1218`，1 行）。
 
-### 6.4 MCP 注册规范
+### 7.4 MCP 注册规范
 
 - 自定义 lint 规则 `t3code/no-raw-mcp-registration`（`vite.config.ts:509`）只对 `apps/server/src/mcp/McpHttpServer.ts` 关闭（`:646-649`）。其他文件只能通过 `McpToolAccess.toLayer` 构建处理器，并调用 `McpHttpServer.toolkitRegistration`（`McpHttpServer.ts:1518`）完成注册。
 - 线程绑定工具（如 `McpToolAccess.actsAsCaller`）的 `EnabledWhen` 注解必须在 `McpToolAccess.ts:446-449` 的 `THREAD_ONLY` 白名单内，否则启动时 `Effect.die`（`:469-475`）。
 
-### 6.5 前端与静态检查（M2 起）
+### 7.5 前端与静态检查（M2 起）
 
 | 检查                        | 要求                                                                                                                                   |
 | :-------------------------- | :------------------------------------------------------------------------------------------------------------------------------------- |
@@ -245,18 +327,16 @@ M1 官方文件侵入合计上限：17 行，涉及 8 个文件。
 | `shadcn/no-restyle`         | 不得在 Swarm 组件内覆盖 `apps/web/src/components/ui` 导出组件的样式                                                                    |
 | 翻译预算                    | 模型可见文本（MCP 工具描述、Swarm 唤醒模板）改动前先读 `evals/README.md`                                                               |
 
-### 6.6 其他
+### 7.6 其他
 
 - 子代理不得访问 `~/.t3/userdata/`；需要测试数据时复制 `statev2.sqlite`（不复制 `state.sqlite`）。
-- 待拍板事项（需 Coordinator 决定后更新本文档）：
-  1. `apps/web/src/lib/bootError.ts:5` 的问题反馈链接是否改指 `xieyh2002/t3code`。
-  2. M1 阶段 `swarm` 工具对「非 Swarm 参与者的顶层线程」是否默认可见（见 M1 规格 §2.6）。
-  3. 是否允许用户通过面板显式点名使用护栏外的模型（见 M1 规格 §3.4）。
+- Coordinator 的裁决统一记录在 [M1_SWARM_SPEC.md](./M1_SWARM_SPEC.md) §9「已拍板决策记录」，本文档不再维护待拍板清单。
 
 ---
 
-## 7. 文档维护约定
+## 8. 文档维护约定
 
 - 每个波次结束由 Coordinator 更新 §4 的状态与 §4.2 进展日志；挂载点行号在上游同步后重新实读并刷新 §5。
+- §6 的魔改台账在 M4 收口时逐项登记迁入状态；上游同步后若现网魔改有增减，先更新 §6 再排期。
 - 新增架构决策按 `ADR-00N` 追加到 §2；推翻旧决策时改写旧条目的状态与指向，不叠加叙述。
 - 本文档只记录「读代码得不到的信息」：决策理由、跨模块约束、行号台账。实现细节以代码与 M1 规格为准，不在此重复。

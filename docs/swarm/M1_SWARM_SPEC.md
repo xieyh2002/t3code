@@ -2,7 +2,7 @@
 
 > 面向 M1 全部施工子代理，可直接照表施工。项目级纪律、ADR 与挂载点总台账见 [PROJECT_DEV.md](./PROJECT_DEV.md)。
 > 所有行号均基于提交 `64fe9a63cd`（上游 Tag `v0.1.16`）实读核对。标注「施工时核对」的条目表示该结论需实现者在动手时以源码为准再确认一次。
-> 最后更新：2026-12-14
+> 最后更新：2026-12-14（波次 2 · 落盘 Coordinator 6 项裁决，见 §9）
 
 ---
 
@@ -92,11 +92,11 @@ export const enabledWhen = makeEnabledWhen(SwarmRegistry.unsafeMake()); // 施�
 | Codex                         | 自带 ToolSearch 延迟加载                                                                                                | `swarm` 直接调用                                         |                                                                                      |
 | OpenCode / Claude Code        | `tools/list` 直接列出（非 deferred 模式下列出除 `tool_search`、`tool_call` 外的全部工具，`McpHttpServer.ts:1874-1877`） | `swarm` 直接调用                                         |                                                                                      |
 
-### 2.6 待拍板：顶层线程默认是否可见
+### 2.6 已拍板：M1 阶段顶层线程默认可见
 
 `SWARM_MCP_OPEN_TO_TOP_LEVEL_THREADS` 解决「先有鸡还是先有蛋」：Coordinator 线程在创建任何 Swarm 之前并不是参与者，若工具完全不可见，它就无从调用 `init`。
 
-- **建议（M1）**：开关为 `true`，即所有「非子代理的线程内 Agent」都能看到 `swarm`。实际成本：顶层线程的 Agent 多约 1.5 KB 上下文；原生子代理与外部客户端为 0。
+- **M1（已拍板，见 §9 第 1 项）**：开关为 `true`，即所有「非子代理的线程内 Agent」与 Swarm 活跃成员都能看到 `swarm` 工具。实际成本：顶层线程的 Agent 多约 1.5 KB 上下文；原生子代理与外部客户端为 0。
 - **M2 收紧**：面板上线后，改为由用户显式把线程设为 Coordinator（WS `swarm.create`）后可见，开关默认改为 `false`。这只改 `enabledWhen` 一处。
 
 ### 2.7 工具定义
@@ -375,7 +375,7 @@ export const SwarmMcpResult = Schema.Struct({
   wakes: Schema.optional(
     Schema.Array(
       Schema.Struct({
-        memberName: SwarmMemberName,
+        target: SwarmMention, // 成员花名或 "coordinator"
         delivery: Schema.Literals(["started", "queued", "steered", "restarted"]), // 即 ThreadManagementSendResult["delivery"]（ThreadManagementService.ts:188）
       }),
     ),
@@ -456,9 +456,9 @@ export const SWARM_CLIENT_GUARDED_RPC_SCOPES = {
 2. `packages/contracts/src/clientRpcPermissions.ts:21` 的 `CLIENT_GUARDED_RPC_SCOPES` 必须登记全部变更类方法。
 3. `swarm/rpc.ts` **不得** import 官方 `rpc.ts`（后者会 import `swarm/rpc.ts`，避免循环依赖）；它只依赖 `baseSchemas.ts`、`auth.ts`、`orchestratorMcp.ts`、`model.ts` 与 `swarm/types.ts`。
 
-### 3.5 待拍板：护栏外模型
+### 3.5 已拍板：M1 严格拦截护栏外模型
 
-M1 规定 MCP 入口**没有**绕过路由护栏的途径。是否允许用户在面板上显式点名使用护栏外的模型（例如让某个成员使用 `aoko`），需 Coordinator 决定；若允许，只能通过 WS RPC 由用户发起，并记录到板面系统消息。
+M1 规定 MCP 入口**没有**绕过路由护栏的途径：`SwarmRouterGuard` 在服务端强制执行 §5.3 的全部规则，命中禁用名单或不在开放范围内的模型一律返回 `forbidden_model`。M1 同样**不**提供「用户在面板上显式点名使用护栏外模型」的 WS 旁路；是否开放该能力留待后续里程碑另行裁决。
 
 ---
 
@@ -735,10 +735,10 @@ export class SwarmCircuitBreaker extends Context.Service<
       from: string;
       to: string;
     }) => Effect.Effect<Swarm, SwarmFailure, SwarmStore>;
-    /** 同一成员 2 秒内的多条 mention 合并为一次投递。 */
+    /** 同一目标（成员或 Coordinator）2 秒内的多条 mention 合并为一次投递。 */
     readonly scheduleWake: (input: {
       swarmId;
-      memberName: string;
+      target: SwarmMention; // 成员花名或 "coordinator"
     }) => Effect.Effect<"scheduled", never, Scope.Scope>;
     /** 全员急停：冻结、取消待投递、中断所有 working 成员。 */
     readonly emergencyStop: (input: {
@@ -753,7 +753,13 @@ export class SwarmCircuitBreaker extends Context.Service<
 
 **双人互 @ 上限**：每对成员维护「连续互相 @」计数。键为排序后的两个花名；新 mention 的方向与该对上一次相反则计数加一，否则重置为 1；计数超过 `budget.pairPingPong` 时把 Swarm 置为 `paused`、`haltedReason = "budget_pair"`，写 `system` 消息并唤醒 Coordinator。任一方发帖给第三方或 Coordinator 时该对计数清零。计数保存在内存中，服务重启后归零。
 
-**合并防抖**：`scheduleWake` 对同一 `(swarmId, memberName)` 只保留一个待执行的 fiber；窗口内再次调用只合并、不新建。窗口到期后由 Reactor 读取该成员游标之后的全部未读帖一次性投递。
+**合并防抖**：`scheduleWake` 对同一 `(swarmId, target)` 只保留一个待执行的 fiber；窗口内再次调用只合并、不新建。窗口到期后由 Reactor 读取该目标游标之后的全部未读帖一次性投递。
+
+**Coordinator 唤醒（已拍板：M1 即支持）**：`post` 提及 `coordinator` 时走与成员相同的通道——`scheduleWake({ swarmId, target: "coordinator" })` 经 2 秒防抖合并后，由 Reactor 向 `swarm.parentThreadId` 投递一次唤醒提示（`mode: "queue"`），并把 `swarms.coordinator_cursor_seq` 推进到已投递的最大 `seq`。约束如下：
+
+- **熔断器**：Swarm 处于 `paused`（预算冻结或急停）时不再唤醒 Coordinator，帖子照常写入板面；`emergencyStop` 同时取消待投递的 Coordinator 唤醒。
+- **防抖**：窗口内多条提及 `coordinator` 的帖子合并为一次投递，提示中的帖数与 `seq` 范围取合并后的全部未读帖。
+- 轮次预算（`reserveTurn`）与双人互 @ 计数（`checkPair`）只针对成员，Coordinator 唤醒不调用这两项。
 
 **一键急停**：`haltedReason = "emergency_stop"`、状态 `paused`，对所有 `working` / `pending` 成员调用 `interruptThread`，清空待投递。WS `swarm.kill`（不带 `memberName`）与 M2 面板急停按钮都走这里。恢复需人工调用 `swarm.stop({ action: "resume" })`。
 
@@ -766,7 +772,9 @@ export class SwarmReactor extends Context.Service<
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
     readonly wake: (input: {
       swarm: Swarm;
-      member: SwarmMember;
+      target:
+        | { readonly kind: "member"; readonly member: SwarmMember }
+        | { readonly kind: "coordinator" }; // 成员或 Coordinator，见下方「唤醒」
       mode: "queue" | "steer";
     }) => Effect.Effect<ThreadManagementSendResult, SwarmFailure | ThreadManagementFailure>;
     readonly reconcileOnStartup: Effect.Effect<void>;
@@ -786,7 +794,7 @@ export class SwarmReactor extends Context.Service<
 | `thread.deleted`   | 任意                           | 成员置 `killed`，写 `system` 消息，`SwarmRegistry.untrackThread`                                                                                  |
 | 其他               | —                              | 忽略                                                                                                                                              |
 
-**唤醒 `wake`**：目标处于 `waiting` / `stopped` 时调用 `threadManagement.sendToThread`，`mode` 取入参（默认 `"queue"`；仅人类经 WS `swarm.dispatch({ mode: "steer" })` 才用 `"steer"`）。`createdBy: "system"`、`creationSource: "server"`。目标已处于 `working` 时投递模式固定为 `"queue"`（由 Orchestrator 排到当前轮之后）。每次成功唤醒把成员 `board_cursor_seq` 推进到已投递的最大 `seq`。
+**唤醒 `wake`**：目标处于 `waiting` / `stopped` 时调用 `threadManagement.sendToThread`，`mode` 取入参（默认 `"queue"`；仅人类经 WS `swarm.dispatch({ mode: "steer" })` 才用 `"steer"`）。`createdBy: "system"`、`creationSource: "server"`。目标已处于 `working` 时投递模式固定为 `"queue"`（由 Orchestrator 排到当前轮之后）。每次成功唤醒把成员 `board_cursor_seq` 推进到已投递的最大 `seq`。目标为 Coordinator 时同样处理：向 `swarm.parentThreadId` 投递，`mode` 固定为 `"queue"`，游标取 `swarms.coordinator_cursor_seq`。
 
 **自动镜像**（应对不同厂商模型忘记调用 `swarm_post`）：Reactor 记录每次唤醒时的板面最大 `seq`。成员线程 `thread.settled` 时，若该成员在本次唤醒之后没有发过板帖（其最近一条板帖的 `seq` 不大于唤醒时的最大 `seq`），读取该 run 的最后一条助手文本，截断到 2000 字符，以 `kind: "status"`、`autoMirrored: true`、`mentions: []` 写入板面。镜像消息**不触发任何唤醒**，只产生 `message.appended` 事件供面板显示，并推进 Coordinator 的未读角标。取最后一条助手文本的具体 API 在施工时核对（候选：`ThreadManagementService.getThreadSnapshot` 或 `getThreadTranscript`，`ThreadManagementService.ts:469-475`）。
 
@@ -810,7 +818,7 @@ export class SwarmReactor extends Context.Service<
 4) 若工具列表中没有 swarm，先 tool_search("swarm")。全程使用简体中文。
 ```
 
-**唤醒提示**（固定 3 行）：
+**唤醒提示**（固定 3 行，成员与 Coordinator 共用；面向 Coordinator 时「@你的新帖」指提及 `coordinator` 的帖子）：
 
 ```
 【Swarm 唤醒】<Swarm 标题>：板面有 <N> 条 @你的新帖（seq <最小>..<最大>），来自 <发送者列表>。
@@ -834,7 +842,7 @@ export class SwarmService extends Context.Service<SwarmService, {
   readonly get: (swarmId: SwarmId) => Effect.Effect<SwarmSnapshot, SwarmFailure>;
   readonly list: (input: { projectId?: ProjectId; parentThreadId?: ThreadId }) => Effect.Effect<ReadonlyArray<Swarm>, SwarmFailure>;
   readonly addMembers: (input: { caller: SwarmCaller; swarmId: SwarmId; members: ReadonlyArray<SwarmMcpMemberSpec> }) => Effect.Effect<ReadonlyArray<SwarmMember>, SwarmFailure>;
-  readonly post: (input: { caller: SwarmCaller; swarmId: SwarmId; body: string; mentions: ReadonlyArray<SwarmMention>; kind?: SwarmMessageKind }) => Effect.Effect<{ message: SwarmMessage; wakes: ReadonlyArray<{ memberName: string; delivery: string }> }, SwarmFailure>;
+  readonly post: (input: { caller: SwarmCaller; swarmId: SwarmId; body: string; mentions: ReadonlyArray<SwarmMention>; kind?: SwarmMessageKind }) => Effect.Effect<{ message: SwarmMessage; wakes: ReadonlyArray<{ target: SwarmMention; delivery: string }> }, SwarmFailure>;
   readonly readBoard: (input: { caller: SwarmCaller; swarmId: SwarmId; afterSeq?: number; limit?: number }) => Effect.Effect<{ messages: ReadonlyArray<SwarmMessage>; nextSeq: number }, SwarmFailure>;
   readonly updateOverview: (input: { caller: SwarmCaller; swarmId: SwarmId; goalMarkdown?: string; groups?: ReadonlyArray<SwarmGroup>; timeline?: ReadonlyArray<SwarmTimelineEntry> }) => Effect.Effect<SwarmOverview, SwarmFailure>;
   readonly pause: (input: { swarmId: SwarmId; reason: SwarmHaltReason }) => Effect.Effect<Swarm, SwarmFailure>;
@@ -892,9 +900,9 @@ threadLaunch.launch({
 
 1. 校验发送者身份与 Swarm 状态。
 2. `appendMessage` 得到新 `seq`。
-3. 对每个 mention 目标：`all` 展开为全部未 `killed` 成员；`coordinator` 只推进 Coordinator 未读角标（M1 不自动唤醒 Coordinator）；成员名不存在则返回 `not_found`。
-4. 对每个目标成员调用 `checkPair`（发送者与目标构成一对）；通过后调用 `scheduleWake`。
-5. 返回 `{ message, wakes }`，其中 `wakes` 表示已排入投递队列的成员。
+3. 对每个 mention 目标：`all` 展开为全部未 `killed` 成员；`coordinator` 作为独立目标处理（不展开、不参与 `checkPair`）；成员名不存在则返回 `not_found`。
+4. 对每个目标成员调用 `checkPair`（发送者与目标构成一对）；通过后调用 `scheduleWake`。对 `coordinator` 目标直接调用 `scheduleWake({ target: "coordinator" })`，经熔断器与防抖队列唤醒 `parentThreadId`（见 §5.4「Coordinator 唤醒」）。
+5. 返回 `{ message, wakes }`，其中 `wakes` 表示已排入投递队列的目标（成员或 `coordinator`）。
 
 **`subscribe`**：以当前 `SwarmSnapshot` 作为首帧 `snapshot`，随后转发 `SwarmService` 内部 `PubSub` 的变更事件。只有状态、消息、总览发生变化时才发布事件（避免高频重绘）。
 
@@ -958,7 +966,7 @@ export const layer = McpToolAccess.toLayer(SwarmToolkit, handlers);
 
 1. 用户在 Antigravity 主线程发起 `$team` 任务。Coordinator（该线程）`tool_search("swarm")` 后调用 `swarm({ action: "init", title: "…" })`，线程成为 Coordinator。
 2. Coordinator 调用 `swarm({ action: "add", members: [{ name: "sol-ui", preset: "frontend", task }, { name: "deepseek-api", preset: "backend", task }] })`：两个成员线程在各自 worktree 中启动，板面出现两条简报。
-3. 成员各自工作；完成后调用 `swarm({ action: "post", body, mentions: ["coordinator"] })`，然后结束本轮，状态变为 `waiting`。
+3. 成员各自工作；完成后调用 `swarm({ action: "post", body, mentions: ["coordinator"] })`，然后结束本轮，状态变为 `waiting`。服务端在 2 秒防抖窗口结束后向 Coordinator 线程（`parentThreadId`）投递唤醒提示，Coordinator 读取板面后继续下一步。
 4. Coordinator 调用 `swarm({ action: "board_read" })` 看到结果，再 `post` 并 `mentions: ["deepseek-api"]`：服务端在 2 秒窗口内合并提及，向该成员线程投递唤醒提示，成员状态变为 `working`。
 5. 成员处理后再次 `post`；若它只输出了普通回复而没有调用 `post`，Reactor 自动把最终回复镜像到板面（标记 `auto_mirrored`），不触发新的唤醒。
 6. 全程 `statev2.sqlite` 只出现正常的线程与消息记录，表结构不变。
@@ -999,15 +1007,17 @@ export const layer = McpToolAccess.toLayer(SwarmToolkit, handlers);
 
 ### 7.3 `SwarmCircuitBreaker.test.ts`
 
-| 用例                                                 | 通过标准                                                                                                                          |
-| :--------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------- |
-| 总轮次达到 `maxTurns` 后再次唤醒                     | Swarm 变为 `paused`、`haltedReason = "budget_turns"`，返回 `budget_exhausted`，写入一条 `system` 消息，Coordinator 恰好被唤醒一次 |
-| 两名成员连续互相 `@` 超过 `pairPingPong`             | Swarm 冻结，`haltedReason = "budget_pair"`，Coordinator 被唤醒一次                                                                |
-| 互相 `@` 中穿插一次发给 Coordinator 的帖             | 计数清零，不触发冻结                                                                                                              |
-| `TestClock` 推进前对同一成员调用 `scheduleWake` 5 次 | 只排入 1 个投递 fiber                                                                                                             |
-| `TestClock` 推进 2 秒                                | 恰好执行 1 次投递                                                                                                                 |
-| 不同成员的 `scheduleWake`                            | 互不合并                                                                                                                          |
-| `emergencyStop`                                      | 每个处于 `working` 的成员恰好被中断一次，待投递被取消，之后任何唤醒都返回 `swarm_halted`                                          |
+| 用例                                                        | 通过标准                                                                                                                          |
+| :---------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------- |
+| 总轮次达到 `maxTurns` 后再次唤醒                            | Swarm 变为 `paused`、`haltedReason = "budget_turns"`，返回 `budget_exhausted`，写入一条 `system` 消息，Coordinator 恰好被唤醒一次 |
+| 两名成员连续互相 `@` 超过 `pairPingPong`                    | Swarm 冻结，`haltedReason = "budget_pair"`，Coordinator 被唤醒一次                                                                |
+| 互相 `@` 中穿插一次发给 Coordinator 的帖                    | 计数清零，不触发冻结                                                                                                              |
+| `TestClock` 推进前对同一成员调用 `scheduleWake` 5 次        | 只排入 1 个投递 fiber                                                                                                             |
+| `TestClock` 推进 2 秒                                       | 恰好执行 1 次投递                                                                                                                 |
+| `TestClock` 推进前对 `coordinator` 调用 `scheduleWake` 3 次 | 合并为 1 个投递 fiber；`TestClock` 推进 2 秒后恰好向 Coordinator 线程投递 1 次                                                    |
+| `emergencyStop` 时存在待投递的 Coordinator 唤醒             | 该唤醒被取消，之后不再投递                                                                                                        |
+| 不同成员的 `scheduleWake`                                   | 互不合并                                                                                                                          |
+| `emergencyStop`                                             | 每个处于 `working` 的成员恰好被中断一次，待投递被取消，之后任何唤醒都返回 `swarm_halted`                                          |
 
 ### 7.4 `SwarmReactor.test.ts`
 
@@ -1023,19 +1033,21 @@ export const layer = McpToolAccess.toLayer(SwarmToolkit, handlers);
 
 ### 7.5 `SwarmService.test.ts`
 
-| 用例                                                          | 通过标准                                                                                                                       |
-| :------------------------------------------------------------ | :----------------------------------------------------------------------------------------------------------------------------- |
-| `init` 后再 `init`                                            | 第二次返回 `invalid_request`（该线程已是 Coordinator）                                                                         |
-| `addMembers`                                                  | 每个成员各调用一次 `threadLaunch.launch`；`modelSelection` 与路由一致；不设置 `delegatedFrom`；每个成员各产生一条 `brief` 消息 |
-| 成员调用 `addMembers`                                         | `not_coordinator`                                                                                                              |
-| 未加入的线程调用 `post`                                       | `not_member`                                                                                                                   |
-| `post` 提及处于 `waiting` 的成员                              | 调用一次 `sendToThread`，模式为 `"queue"`，成员变为 `working`                                                                  |
-| `post` 提及处于 `working` 的成员                              | 调用一次 `sendToThread`，模式为 `"queue"`，返回的 `delivery` 为 `"queued"`                                                     |
-| `post` 未提及任何成员                                         | 不调用 `sendToThread`                                                                                                          |
-| 成员调用 `readBoard`                                          | 成员游标推进到返回的最大 `seq`                                                                                                 |
-| 成员 `kill` 其他成员                                          | `not_coordinator`；`kill` 自己成功                                                                                             |
-| Coordinator `kill` 有未合流改动的成员且未带 `reason: "force"` | `member_unmerged`；带 `force` 后成功                                                                                           |
-| 预设为 `frontend` 的成员                                      | `launch` 收到 `type: "worktree"` 的工作区策略；预设为 `docs` 的成员收到 `type: "root"`                                         |
+| 用例                                                          | 通过标准                                                                                                                                              |
+| :------------------------------------------------------------ | :---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `init` 后再 `init`                                            | 第二次返回 `invalid_request`（该线程已是 Coordinator）                                                                                                |
+| `addMembers`                                                  | 每个成员各调用一次 `threadLaunch.launch`；`modelSelection` 与路由一致；不设置 `delegatedFrom`；每个成员各产生一条 `brief` 消息                        |
+| 成员调用 `addMembers`                                         | `not_coordinator`                                                                                                                                     |
+| 未加入的线程调用 `post`                                       | `not_member`                                                                                                                                          |
+| `post` 提及处于 `waiting` 的成员                              | 调用一次 `sendToThread`，模式为 `"queue"`，成员变为 `working`                                                                                         |
+| `post` 提及处于 `working` 的成员                              | 调用一次 `sendToThread`，模式为 `"queue"`，返回的 `delivery` 为 `"queued"`                                                                            |
+| `post` 提及 `coordinator`                                     | 对 `parentThreadId` 调用一次 `sendToThread`，模式为 `"queue"`；`coordinator_cursor_seq` 推进到该帖的 `seq`；返回的 `wakes` 含 `target: "coordinator"` |
+| Swarm 已冻结（`paused`）时 `post` 提及 `coordinator`          | 帖子写入成功，但不调用 `sendToThread`                                                                                                                 |
+| `post` 未提及任何成员                                         | 不调用 `sendToThread`                                                                                                                                 |
+| 成员调用 `readBoard`                                          | 成员游标推进到返回的最大 `seq`                                                                                                                        |
+| 成员 `kill` 其他成员                                          | `not_coordinator`；`kill` 自己成功                                                                                                                    |
+| Coordinator `kill` 有未合流改动的成员且未带 `reason: "force"` | `member_unmerged`；带 `force` 后成功                                                                                                                  |
+| 预设为 `frontend` 的成员                                      | `launch` 收到 `type: "worktree"` 的工作区策略；预设为 `docs` 的成员收到 `type: "root"`                                                                |
 
 ### 7.6 `mcp/SwarmMcp.test.ts`
 
@@ -1081,13 +1093,18 @@ export const layer = McpToolAccess.toLayer(SwarmToolkit, handlers);
 
 ---
 
-## 9. 需 Coordinator 拍板的事项
+## 9. 已拍板决策记录
 
-1. **顶层线程默认可见性**（§2.6）：M1 是否采用「所有非子代理的顶层线程都能看到 `swarm` 工具」（建议：是，M2 收紧）。
-2. **护栏外模型**（§3.5）：是否允许用户通过面板显式点名使用护栏外的模型（建议：M1 不允许）。
-3. **成员 worktree 基线**（§5.7）：M1 采用 `parent.thread.branch ?? "HEAD"` 作为基线；是否需要像 `delegate_task` 那样解析为精确的提交 SHA 并校验多仓库场景（建议：M1 从简，M3 补齐）。
-4. **Coordinator 自动唤醒**：M1 中提及 `coordinator` 只更新未读角标，不自动唤醒 Coordinator 线程；是否需要在 M1 就支持自动唤醒（建议：M2 随面板一起做）。
-5. **双人互 @ 计数的持久化**：目前仅存内存，服务重启后归零；是否需要落库（建议：M1 不落库）。
+以下 6 项由 Coordinator 于 2026-12-14 裁决，正文已同步。施工子代理不得自行更改；如需调整，先回报 Coordinator。
+
+| #   | 事项                              | 裁决                                                                                                                       | 正文位置                                |
+| :-- | :-------------------------------- | :------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------- |
+| 1   | `swarm` 工具的默认可见性          | M1 阶段，非子代理的顶层线程与 Swarm 活跃成员默认可见（`SWARM_MCP_OPEN_TO_TOP_LEVEL_THREADS = true`）；M2 面板上线后收紧    | §2.6                                    |
+| 2   | 护栏外模型                        | M1 严格拦截：MCP 与 WS 均不提供绕过路由护栏的途径                                                                          | §3.5、§5.3                              |
+| 3   | 成员 worktree 基线                | 沿用父线程 `branch ?? "HEAD"`，`startFromOrigin: false`（与 `delegate_task` 一致）；解析为精确提交 SHA 与多仓库校验留到 M3 | §5.7                                    |
+| 4   | `@coordinator` 唤醒               | M1 即支持：提及 `coordinator` 时，通过熔断器与防抖队列唤醒 `parentThreadId`（`mode: "queue"`）                             | §5.4、§5.5、§5.7、§7.3、§7.5            |
+| 5   | 双人互 @ 计数的持久化             | M1 只存内存，不落库；服务重启后归零                                                                                        | §5.4                                    |
+| 6   | `apps/web/src/lib/bootError.ts:5` | 保持原状，问题反馈链接不改指 Fork 仓库                                                                                     | [PROJECT_DEV.md](./PROJECT_DEV.md) §5.1 |
 
 ---
 
@@ -1099,4 +1116,5 @@ export const layer = McpToolAccess.toLayer(SwarmToolkit, handlers);
 - 读取某 run 最后一条助手文本的接口与字段（`ThreadManagementService.ts:464-475`）。
 - `senderThreadId` 的语义（`ThreadLaunchService.ts:94-103`、`ThreadManagementService.ts:169`）。
 - `NodeSqliteClient.layer` 的 `SqliteClientConfig` 形态与迁移在 `Layer` 中的执行时机（见 §5.1）。
-- 在 `ws.ts` 中并入 9 个处理器后，TypeScript 是否出现实例化深度报错（见 [PROJECT_DEV.md](./PROJECT_DEV.md) §6.3）。
+- Coordinator 线程正在运行时投递唤醒提示的实际表现（预期 `delivery: "queued"`，排到当前轮之后），见 §5.4。
+- 在 `ws.ts` 中并入 9 个处理器后，TypeScript 是否出现实例化深度报错（见 [PROJECT_DEV.md](./PROJECT_DEV.md) §7.3）。
