@@ -1,8 +1,8 @@
 # T3 Code Swarm Fork · 项目开发文档（实时）
 
 > 本文档随每个波次持续刷新，是全队子代理的**单一事实来源**。施工规格见 [M1_SWARM_SPEC.md](./M1_SWARM_SPEC.md)。
-> 所有行号均基于提交 `64fe9a63cd`（上游 Tag `v0.1.16`）实读核对，上游同步后须重新核对。
-> 最后更新：2026-12-14（波次 2 · M0 合流收口）
+> 所有行号均基于提交 `64fe9a63cd`（上游 Tag `v0.1.16`）实读核对，上游同步后须重新核对；§5.2 例外，其行号口径见该节。
+> 最后更新：2026-12-15（波次 3 · M1 正式合流与 M2/本地魔改并行推进）
 
 ---
 
@@ -23,11 +23,11 @@ T3 Code Swarm Fork 是在官方 `pingdotgg/t3code` 源码上建立的独立定�
 
 ### 1.3 三层分支
 
-| 分支              | 当前指向                                             | 角色                   | 纪律                                                         |
-| :---------------- | :--------------------------------------------------- | :--------------------- | :----------------------------------------------------------- |
-| `upstream-mirror` | `64fe9a63cd`（`v0.1.16`）                            | 纯镜像上游 Release Tag | 绝不在此分支改代码；追版只合并正式 Tag，不追 `upstream/main` |
-| `swarm-dev`       | `9c932d6341`（`64fe9a63cd` + 建档 2 提交 + M0 合流） | 日常集成分支           | 所有波次成果最终合入这里；子代理的 `worktree` 分支以它为基线 |
-| `main`            | `8a83968cde`                                         | 发布分支               | **严格锁定**：未经用户确认绝不合并、绝不改写                 |
+| 分支              | 当前指向                                                                               | 角色                   | 纪律                                                                                                                                  |
+| :---------------- | :------------------------------------------------------------------------------------- | :--------------------- | :------------------------------------------------------------------------------------------------------------------------------------ |
+| `upstream-mirror` | `64fe9a63cd`（`v0.1.16`）                                                              | 纯镜像上游 Release Tag | 绝不在此分支改代码；追版只合并正式 Tag，不追 `upstream/main`                                                                          |
+| `swarm-dev`       | `7457975cc0`（`64fe9a63cd` + 建档 2 提交 + M0 合流 + M2 规格与本地魔改规格 + M1 合流） | 日常集成分支           | 所有波次成果最终合入这里；子代理的 `worktree` 分支以它为基线；前置提交 `e86e3779cd` 已合流 [LOCAL_MODS_SPEC.md](./LOCAL_MODS_SPEC.md) |
+| `main`            | `8a83968cde`                                                                           | 发布分支               | **严格锁定**：未经用户确认绝不合并、绝不改写                                                                                          |
 
 子代理工作分支示例：`t3/linux-tarball-self-update`、`t3/swarm-design-docs`（均从 `swarm-dev` 当前提交切出）。合流顺序固定为：子代理 `worktree` → Coordinator 审阅 diff → 串行合入 `swarm-dev`。
 
@@ -104,7 +104,7 @@ T3 Code Swarm Fork 是在官方 `pingdotgg/t3code` 源码上建立的独立定�
 
 ## 3. 本地环境与构建基线
 
-已核实（2026-12-14）：
+已核实（2026-12-15）：
 
 | 项                | 值                                | 备注                                                                                                                                                       |
 | :---------------- | :-------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -112,7 +112,7 @@ T3 Code Swarm Fork 是在官方 `pingdotgg/t3code` 源码上建立的独立定�
 | `vp`（Vite Plus） | `v1.10.0`                         | 路径 `/home/aoko/.local/share/vite-plus/bin/vp`（软链到 `current/bin/vp`）；**非交互 bash 需先 `source /home/aoko/.config/vite-plus/env`**，否则命令不可见 |
 | Node              | `v26.15.0`                        |                                                                                                                                                            |
 | pnpm              | `12.26.0`                         |                                                                                                                                                            |
-| 基线提交          | `64fe9a63cd` = 上游 Tag `v0.1.16` | `swarm-dev` 与 `upstream-mirror` 同指此提交                                                                                                                |
+| 基线提交          | `64fe9a63cd` = 上游 Tag `v0.1.16` | `upstream-mirror` 指向此提交；`swarm-dev` 已前进到 `7457975cc0`（含 M0、M1 合流）                                                                          |
 
 常用命令（在仓库根目录执行）：
 
@@ -131,40 +131,48 @@ vp run knip:check           # 未使用导出/依赖检查
 
 ## 4. 里程碑看板（M0 → M4）
 
-| 里程碑     | 范围                                                                                         | 状态      | 说明                                                                                   |
-| :--------- | :------------------------------------------------------------------------------------------- | :-------- | :------------------------------------------------------------------------------------- |
-| 准备阶段   | Fork 建仓、`upstream` / `origin` 配置、三层分支、Provider 能力核验、`$team` 技能落地         | ✅ 已完成 | 基线 `v0.1.16`（`64fe9a63cd`）                                                         |
-| **波次 1** | ① 建档（本文档 + M1 规格）② 本机魔改盘点 ③ M0：Linux tar.gz 构建与自更新实现                 | ✅ 已完成 | 建档已合流 `swarm-dev`（`c8390cfb6f`）；盘点结论见 §6；M0 已审查并合流（`9c932d6341`） |
-| **波次 2** | M0 Codex 审查、文档同步、M1 Swarm 内核实现                                                   | 🔄 进行中 | 文档同步与 M0 审查收口已完成；M1 施工进行中                                            |
-| M0         | Linux tar.gz 构建与自更新（ADR-001）                                                         | ✅ 已完成 | 已合流 `swarm-dev`（`9c932d6341`）；最终验收摘要见 §4.2，挂载点台账见 §5.1             |
-| M1         | Swarm 服务端内核与跨 Provider `@mention` 闭环                                                | 🔄 进行中 | 规格见 [M1_SWARM_SPEC.md](./M1_SWARM_SPEC.md)                                          |
-| M2         | 独立 Swarm 面板（Overview / Board / Roster / 成员详情）                                      | ⏳ 待开始 | 依赖 M1 的 WS 契约                                                                     |
-| M3         | 截图时间线、服务端 Watchdog、`fork` 摘要继承、`model` 热切换、Coordinator 辅助 Worktree 合流 | ⏳ 待开始 |                                                                                        |
-| M4         | 本机魔改原生收口（按 §6 台账 W1–W13 迁入源码）；上游自动同步演练                             | ⏳ 待开始 | 盘点已完成，见 §6                                                                      |
+| 里程碑     | 范围                                                                                         | 状态      | 说明                                                                                                                                         |
+| :--------- | :------------------------------------------------------------------------------------------- | :-------- | :------------------------------------------------------------------------------------------------------------------------------------------- |
+| 准备阶段   | Fork 建仓、`upstream` / `origin` 配置、三层分支、Provider 能力核验、`$team` 技能落地         | ✅ 已完成 | 基线 `v0.1.16`（`64fe9a63cd`）                                                                                                               |
+| **波次 1** | ① 建档（本文档 + M1 规格）② 本机魔改盘点 ③ M0：Linux tar.gz 构建与自更新实现                 | ✅ 已完成 | 建档已合流 `swarm-dev`（`c8390cfb6f`）；盘点结论见 §6；M0 已审查并合流（`9c932d6341`）                                                       |
+| **波次 2** | M0 Codex 审查、文档同步、M1 Swarm 内核实现                                                   | ✅ 已完成 | M0 审查与合流收口完成；M1 实现完成并随波次 3 合流（`7457975cc0`）                                                                            |
+| **波次 3** | M1 正式合流登记、M2 前端实现、M4 本地魔改批次 A / B                                          | 🔄 进行中 | M1 已合流；M2 已派发；M4 批次 A / B 完工待审查                                                                                               |
+| M0         | Linux tar.gz 构建与自更新（ADR-001）                                                         | ✅ 已完成 | 已合流 `swarm-dev`（`9c932d6341`）；最终验收摘要见 §4.2，挂载点台账见 §5.1                                                                   |
+| M1         | Swarm 服务端内核与跨 Provider `@mention` 闭环                                                | ✅ 已完成 | 已合流 `swarm-dev`（`7457975cc0`）；规格见 [M1_SWARM_SPEC.md](./M1_SWARM_SPEC.md)，最终验收摘要见 §4.2，挂载点台账见 §5.2                    |
+| M2         | 独立 Swarm 面板（Overview / Board / Roster / 成员详情）                                      | 🔄 进行中 | 规格见 [M2_SWARM_UI_SPEC.md](./M2_SWARM_UI_SPEC.md)；`[M2 前端实现 · sol-high]` 已基于 `7457975cc0` 派发                                     |
+| M3         | 截图时间线、服务端 Watchdog、`fork` 摘要继承、`model` 热切换、Coordinator 辅助 Worktree 合流 | ⏳ 待开始 |                                                                                                                                              |
+| M4         | 本机魔改原生收口（按 §6 台账 W1–W13 迁入源码）；上游自动同步演练                             | 🔄 进行中 | 施工规格见 [LOCAL_MODS_SPEC.md](./LOCAL_MODS_SPEC.md)；批次 A（W6–W10）与批次 B（W11–W13）已完工，进入 Codex 独立审查；批次 C（W1–W5）待开工 |
 
 ### 4.1 各里程碑范围
 
 - **M0**：按 ADR-001 跑通 tar.gz 构建 → GitHub Release（非 prerelease、latest）→ `t3-swarm-update.sh` 更新与回滚 → `TarballUpdater` 本机提示；验证无损读取现有 `~/.t3/userdata/`。
 - **M1**：`packages/contracts/src/swarm/*`、`apps/server/src/swarm/*`、独立 `swarm.sqlite`、单工具 `swarm` 的 MCP 入口、`@mention` 投递队列、熔断器、普通输出自动镜像。验收：在一条 Antigravity 主线程内拉起 `codex`（`gpt-6.2-sol`）与 `opencode`（`magpie/group/deepseek-v4.1-flash`）两个 `worktree` 成员，完成一次真实的跨模型 `@mention` 协同，且 `statev2.sqlite` 结构零改动。
-- **M2**：`apps/web/src/components/swarm/*`、`RightPanel` 的 Swarm Tab 与主区展开视图、Overview / Board（含 `@` 补全、人类插话、急停）/ Roster（状态灯、模型标签、跳子线程/Diff）、6 角色快速选单。
+- **M2**：`apps/web/src/components/swarm/*`、`RightPanel` 的 Swarm Tab 与主区展开视图、Overview / Board（含 `@` 补全、人类插话、急停）/ Roster（状态灯、模型标签、跳子线程/Diff）、6 角色快速选单；规格见 [M2_SWARM_UI_SPEC.md](./M2_SWARM_UI_SPEC.md)。
 - **M3**：截图/产物时间线渲染、服务端轻量 Watchdog、`fork`（结构化上下文继承）、`model`（同 Provider 保留会话 / 跨 Provider 摘要接棒）、Coordinator 侧 Diff 审查与逐个合流辅助、端到端集成测试。
-- **M4**：按 §6 台账把本机现网生效的 13 项魔改（`t3-model-capsule` 扩展与 `app.asar` 历史补丁）以原生 React/TS 源码迁入；停用 `app.asar` 热补丁；上线上游自动同步工作流并演练一次 Tag 升级。
+- **M4**：按 §6 台账把本机现网生效的 13 项魔改（`t3-model-capsule` 扩展与 `app.asar` 历史补丁）以原生 React/TS 源码迁入；停用 `app.asar` 热补丁；上线上游自动同步工作流并演练一次 Tag 升级。分批施工规格见 [LOCAL_MODS_SPEC.md](./LOCAL_MODS_SPEC.md)。
 
 ### 4.2 实时进展日志
 
-| 日期       | 波次   | 事项                                                              | 结果                                                                    |
-| :--------- | :----- | :---------------------------------------------------------------- | :---------------------------------------------------------------------- |
-| 2026-12-14 | 准备   | Fork、远端、分支、能力核验                                        | 完成                                                                    |
-| 2026-12-14 | 波次 1 | 建立 `docs/swarm/PROJECT_DEV.md` 与 `docs/swarm/M1_SWARM_SPEC.md` | 完成（本文档）                                                          |
-| 2026-12-14 | 波次 1 | 本机魔改盘点                                                      | 完成（结论见 §6）                                                       |
-| 2026-12-14 | 波次 1 | M0 tar.gz 构建与自更新实现                                        | 完成（代码在 `t3/linux-tarball-self-update`，未提交、未合流）           |
-| 2026-12-14 | 波次 1 | 建档文档合流 `swarm-dev`                                          | 完成（`c8390cfb6f`）                                                    |
-| 2026-12-14 | 波次 2 | 文档同步：M0 挂载点实读台账、魔改台账、6 项裁决落盘               | 完成（本文档）                                                          |
-| 2026-12-14 | 波次 2 | M0 Codex 审查                                                     | 完成（两轮独立审查，返修后转疑难攻坚）                                  |
-| 2026-12-14 | 波次 2 | M0 疑难攻坚收口                                                   | 完成（验收摘要见下）                                                    |
-| 2026-12-14 | 波次 2 | M0 合流 `swarm-dev`                                               | 完成（`9c932d6341`；合流后专项测试 43/43、`vp run check:changed` 全绿） |
-| 2026-12-14 | 波次 2 | 文档同步：M0 台账按合流提交 `9c932d6341` 复核，看板与分支指向更新 | 完成（本文档）                                                          |
-| 2026-12-14 | 波次 2 | M1 Swarm 内核实现                                                 | 进行中                                                                  |
+| 日期       | 波次   | 事项                                                                              | 结果                                                                                                                   |
+| :--------- | :----- | :-------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-14 | 准备   | Fork、远端、分支、能力核验                                                        | 完成                                                                                                                   |
+| 2026-12-14 | 波次 1 | 建立 `docs/swarm/PROJECT_DEV.md` 与 `docs/swarm/M1_SWARM_SPEC.md`                 | 完成（本文档）                                                                                                         |
+| 2026-12-14 | 波次 1 | 本机魔改盘点                                                                      | 完成（结论见 §6）                                                                                                      |
+| 2026-12-14 | 波次 1 | M0 tar.gz 构建与自更新实现                                                        | 完成（代码在 `t3/linux-tarball-self-update`，未提交、未合流）                                                          |
+| 2026-12-14 | 波次 1 | 建档文档合流 `swarm-dev`                                                          | 完成（`c8390cfb6f`）                                                                                                   |
+| 2026-12-14 | 波次 2 | 文档同步：M0 挂载点实读台账、魔改台账、6 项裁决落盘                               | 完成（本文档）                                                                                                         |
+| 2026-12-14 | 波次 2 | M0 Codex 审查                                                                     | 完成（两轮独立审查，返修后转疑难攻坚）                                                                                 |
+| 2026-12-14 | 波次 2 | M0 疑难攻坚收口                                                                   | 完成（验收摘要见下）                                                                                                   |
+| 2026-12-14 | 波次 2 | M0 合流 `swarm-dev`                                                               | 完成（`9c932d6341`；合流后专项测试 43/43、`vp run check:changed` 全绿）                                                |
+| 2026-12-14 | 波次 2 | 文档同步：M0 台账按合流提交 `9c932d6341` 复核，看板与分支指向更新                 | 完成（本文档）                                                                                                         |
+| 2026-12-14 | 波次 2 | M1 Swarm 内核实现                                                                 | 完成（随波次 3 合流，`7457975cc0`）                                                                                    |
+| 2026-12-14 | 波次 2 | M2 面板规格建档                                                                   | 完成（`b32a3dd8fa`）                                                                                                   |
+| 2026-12-15 | 波次 2 | 本机魔改原生迁入施工规格建档                                                      | 完成（`e86e3779cd`）                                                                                                   |
+| 2026-12-15 | 波次 3 | M1 合流 `swarm-dev`                                                               | 完成（`7457975cc0`；合流后全库 `vp run check` 8844 文件 0 错误、`vp run knip:check` 全绿、22 个测试文件 265/265 通过） |
+| 2026-12-15 | 波次 3 | 文档同步：M1 挂载点按合流提交 `7457975cc0` 实读复核，看板、分支指向与波次状态更新 | 完成（本文档）                                                                                                         |
+| 2026-12-15 | 波次 3 | M2 前端实现（`[M2 前端实现 · sol-high]`）                                         | 进行中（已基于 `7457975cc0` 派发）                                                                                     |
+| 2026-12-15 | 波次 3 | M4 批次 A（W6–W10）                                                               | 完工，进入 Codex 独立审查                                                                                              |
+| 2026-12-15 | 波次 3 | M4 批次 B（W11–W13）                                                              | 完工，进入 Codex 独立审查                                                                                              |
 
 **M0 最终验收摘要（`9c932d6341`）**：经两轮 Codex 独立审查后，由疑难攻坚（`escalation` 角色，`gpt-6.3-astra` / `low`）完成根因收口，最终按以下五点验收：
 
@@ -173,6 +181,19 @@ vp run knip:check           # 未使用导出/依赖检查
 3. **`.pending-install` 启动确认**：安装完成先落 `.pending-install` 标记，新版本首次启动时由 `confirmTarballStartup` 确认并清除标记、删除备份；未确认的安装可由 `recoverPendingInstall` 回退，脚本也拒绝覆盖带标记的版本目录。
 4. **真实代理零污染断言**：`scripts/swarm/t3-swarm-update.test.ts` 在套件前后对真实 `t3-code-proxy` 做 sha256 与 mtime 快照比对，断言测试全程字节不变。
 5. **合流后测试全绿**：专项测试 43/43 通过，`vp run check:changed` 全绿。
+
+**M1 最终验收摘要（`7457975cc0`）**：M1 Swarm 服务端内核合流 `swarm-dev`，按以下八点验收：
+
+1. **10 个 WS RPC**：`swarm.list` / `get` / `create` / `add` / `dispatch` / `post` / `overview` / `stop` / `kill` / `subscribe`（`packages/contracts/src/swarm/rpc.ts`）。其中 `swarm.add` 为 M2 规格建档时建议补齐的接口，已随 M1 落地，M2 的完整拉人验收不再依赖额外补接口。
+2. **独立 `swarm.sqlite`**：Swarm 独立落库，启动时校验 WAL 模式并重建内存索引；`statev2.sqlite` 结构零改动。
+3. **单工具 `swarm` MCP，零预算影响**：工具注册在 `McpHttpServer.layerTools` 之外，并以独立的可见性门控限定可见范围；`AgentContextBudget.test.ts` 与 `agentContextBudget.json` 零改动（见 §5.2）。
+4. **统一 2 秒防抖与精确一次轮次计费**：成员唤醒统一经 2 秒防抖窗口合并，每轮只计费一次。
+5. **并发建员串行化与历史花名校验**：同一 Swarm 的并发建员经串行锁排队，成员花名须通过历史花名校验。
+6. **跨轮与重启自动镜像**：成员的普通输出跨轮自动镜像到看板，服务重启后继续生效。
+7. **`RpcInstrumentation` 聚合映射**：10 个 `swarm.*` 方法统一映射到 `swarm` 聚合分组（`SWARM_RPC_AGGREGATES`）。
+8. **`Swarm.layer` / `optionalLayer` 依赖边界**：服务端启动时由 `server.ts` 提供 `Swarm.layer`；`ws.ts` 只通过 `SwarmWsHandlers.optionalLayer` 可选获取服务，WS 层不强依赖 Swarm。
+
+合流后验证：全库 `vp run check` 8844 文件 0 错误、`vp run knip:check` 全绿、22 个测试文件 265/265 通过。
 
 ---
 
@@ -225,22 +246,64 @@ vp run knip:check           # 未使用导出/依赖检查
 
 ### 5.2 M1（contracts / server）
 
-| #   | 官方文件                                              | 行号                                                                                   | 职责                                                                     | 挂载内容                                                                                      | 侵入上限 |
-| :-- | :---------------------------------------------------- | :------------------------------------------------------------------------------------- | :----------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------- | :------- |
-| 1   | `packages/contracts/src/index.ts`                     | `:84`（文件末行，现有最后一条导出）                                                    | 契约包出口                                                               | `export * from "./swarm/index.ts";`                                                           | 1 行     |
-| 2   | `packages/contracts/src/rpc.ts`                       | `:2698-2973`（`WsRpcGroup.make`），插入点 `:2972` 之后                                 | WS RPC 分组                                                              | import 1 行 + `...SWARM_WS_RPCS,` 1 行                                                        | 2 行     |
-| 3   | `packages/contracts/src/clientRpcPermissions.ts`      | `:115`                                                                                 | 客户端增量权限表 `CLIENT_GUARDED_RPC_SCOPES`                             | import 1 行 + `...SWARM_CLIENT_GUARDED_RPC_SCOPES,` 1 行                                      | 2 行     |
-| 4   | `apps/server/src/auth/RpcAuthorization.ts`            | `:267`                                                                                 | 服务端权限表 `RPC_REQUIRED_SCOPES`（`:268` 用 `satisfies` 穷举全部 RPC） | import 1 行 + `...SWARM_WS_REQUIRED_SCOPES,` 1 行                                             | 2 行     |
-| 5   | `apps/server/src/ws.ts`                               | `:2677`（`ServerWsRpcGroup.of({...})`）；`:4746` 附近的服务 provide 区                 | WS 处理器注册                                                            | import 1 行 + `...swarmWsHandlers,` 1 行（必要时再 +1 行 provide）                            | 3 行     |
-| 6   | `apps/server/src/mcp/McpToolAccess.ts`                | `:446-449`（`THREAD_ONLY`）                                                            | 线程绑定工具的可见性注解白名单（`:469-475` 不在白名单即 `Effect.die`）   | import 1 行 + `SwarmMcpVisibility.enabledWhen,` 1 行                                          | 2 行     |
-| 7   | `apps/server/src/mcp/McpHttpServer.ts`                | `:1952-1956`（`layer` 的 `Layer.mergeAll`）                                            | MCP 传输层装配                                                           | import 1 行 + `SwarmMcp.layer,` 1 行（**不加进 `:1669` 的 `layerTools`**，理由见 M1 规格 §2） | 2 行     |
-| 8   | `apps/server/src/server.ts`                           | `:776`（`layerRuntimeCoreDependenciesBase`）；`:987-991`（`McpHttpServer.layer.pipe`） | 服务端启动装配                                                           | import 1 行 + `SwarmService.layer,` 1 行 + `Layer.provide(SwarmMcp.layer)` 1 行               | 3 行     |
-| 9   | `apps/server/src/provider/AgentContextBudget.test.ts` | `:145-148`、`:169`                                                                     | Agent 上下文预算测试                                                     | **无需改动**（Swarm 工具不在 `layerTools` 内）                                                | 0 行     |
-| 10  | `apps/server/src/provider/agentContextBudget.json`    | 全文件                                                                                 | 预算数值                                                                 | **无需改动**                                                                                  | 0 行     |
+> **实读口径（2026-12-15，M1 合流后复核）**：M1 已随提交 `7457975cc0` 合流 `swarm-dev`。下表行号与规模取自 `git diff -U0 e86e3779cd..7457975cc0`：「旧行号」为前置提交 `e86e3779cd` 行号，「新行号」为 `7457975cc0` 行号，「`:N` 之后」表示纯插入。这 9 个官方文件自 `64fe9a63cd` 起到 `e86e3779cd` 未再变动，故旧行号与建档时的 `64fe9a63cd` 行号一致。上游同步后须重新核对。
+> 合计改动 **9 个官方文件，`+29 / −3`**（整个提交 35 个文件，`+6381 / −3`，其余 26 个为新增 Swarm 文件，见下表）。
 
-M1 官方文件侵入合计上限：17 行，涉及 8 个文件。
+| #   | 官方文件                                              | 行号（旧 → 新）                                                                              | 实际改动                                                                                                                                          | 规模      | 与建档时预估的差异                                                                                                      |
+| :-- | :---------------------------------------------------- | :------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------ | :-------- | :---------------------------------------------------------------------------------------------------------------------- |
+| 1   | `packages/contracts/src/index.ts`                     | `:84` 之后 → `:85-86`                                                                        | 新增 `export * from "./swarm/index.ts";`（另带 1 个空行）                                                                                         | `+2`      | 预估 1 行；多 1 个空行                                                                                                  |
+| 2   | `packages/contracts/src/rpc.ts`                       | `:51` 之后 → `:52`；`:2972` 之后 → `:2974`                                                   | 引入 `SWARM_WS_RPCS`；并入 `WsRpcGroup.make`                                                                                                      | `+2`      | 符合                                                                                                                    |
+| 3   | `packages/contracts/src/clientRpcPermissions.ts`      | `:18` 之后 → `:19`；`:115` 之后 → `:117`                                                     | 引入 `SWARM_CLIENT_GUARDED_RPC_SCOPES`；并入 `CLIENT_GUARDED_RPC_SCOPES`                                                                          | `+2`      | 符合                                                                                                                    |
+| 4   | `apps/server/src/auth/RpcAuthorization.ts`            | `:2` 之后 → `:3`；`:267` 之后 → `:269`                                                       | 引入 `SWARM_WS_REQUIRED_SCOPES`；并入 `RPC_REQUIRED_SCOPES`                                                                                       | `+2`      | 符合                                                                                                                    |
+| 5   | `apps/server/src/ws.ts`                               | `:156` 之后 → `:157`；`:2677` 之后 → `:2679`；`:4747` 之后 → `:4750`；`:4865` 之后 → `:4869` | 引入 `SwarmWsHandlers`；处理器并入 `...(yield* SwarmWsHandlers.make)`；取 `optionalLayer`；在 provide 链中加入 `Layer.provide(swarmLayer)`        | `+4`      | 预估上限 3 行；**超出 1 行**（`optionalLayer` 的获取与提供各占 1 行）                                                   |
+| 6   | `apps/server/src/mcp/McpToolAccess.ts`                | `:34` 之后 → `:35`；`:448` 之后 → `:450`                                                     | 引入 Swarm 的 `enabledWhen`（别名 `swarmEnabledWhen`）；登记进 `THREAD_ONLY` 白名单                                                               | `+2`      | 符合；预估写作 `SwarmMcpVisibility.enabledWhen`，实际取自 `swarm/mcp/tools.ts`（同一门控的装配入口）                    |
+| 7   | `apps/server/src/mcp/McpHttpServer.ts`                | `:35` 之后 → `:36-37`；`:1687` 之后 → `:1690-1692`；`:1953` → `:1958`                        | 引入 `SwarmHandlers` / `SwarmToolkit`；新增独立导出 `layerSwarmRegistration`（带 1 行注释）；`layer` 的 `Layer.mergeAll` 追加该注册               | `+6 / −1` | 预估 2 行；**超出**（多 1 行 import，另把注册拆成独立导出并加注释）；Swarm 工具仍未进入 `layerTools`                    |
+| 8   | `apps/server/src/server.ts`                           | `:69` 之后 → `:70`；`:1007` → `:1008`                                                        | 引入 `Swarm`；`layerMakeRoutes` 中 `Layer.provide(PeerLinkRequests.layer)` 改为 `Layer.provide(Layer.merge(PeerLinkRequests.layer, Swarm.layer))` | `+2 / −1` | 规模符合（预估上限 3 行）；**挂载位置与预估不同**：不在预估的 `:776` / `:987-991`，MCP 侧注册改由第 7 项承担            |
+| 9   | `apps/server/src/observability/RpcInstrumentation.ts` | `:1` → `:1-6`；`:288` 之后 → `:294`                                                          | 引入 `SWARM_RPC_AGGREGATES`；并入 `RPC_AGGREGATES`                                                                                                | `+6 / −1` | 建档时未登记；`RPC_AGGREGATES` 以 `satisfies Readonly<Record<WsRpcMethod, string>>` 穷举全部 WS 方法，新增 RPC 必须登记 |
+
+**本次未改动的官方文件**（与预估一致）：
+
+| 官方文件                                              | 预估行号           | 处置                                                             |
+| :---------------------------------------------------- | :----------------- | :--------------------------------------------------------------- |
+| `apps/server/src/provider/AgentContextBudget.test.ts` | `:145-148`、`:169` | **零改动**：Swarm 工具不在 `layerTools` 内，上下文预算实测值不变 |
+| `apps/server/src/provider/agentContextBudget.json`    | 全文件             | **零改动**：预算数值不变                                         |
+
+**预估与实际的出入汇总**：建档时预估「8 个文件，侵入合计上限 17 行」，实际为「9 个文件，`+29 / −3`（净增 26 行）」。出入有三类：① `RpcInstrumentation.ts` 建档时漏登记（+6 / −1）；② `McpHttpServer.ts` 与 `ws.ts` 各超出预估上限，原因是把 Swarm 注册拆成独立导出、以及 `optionalLayer` 需要获取与提供两步；③ `server.ts` 的挂载位置从预估的两处收敛为 `layerMakeRoutes` 一处。单文件改动最多的是 `McpHttpServer.ts` 与 `RpcInstrumentation.ts`（各 7 行改动），略超 ADR-002「官方原文件只留 1~5 行」原则，按现量随 `7457975cc0` 合流；上游同步时第 5、7、8 项须逐 hunk 核对。
+
+**新增独立文件（26 个，全部位于 Swarm 命名空间目录，合计 `+6352`）**：
+
+| 文件                                                | 行数 | 用途                                                                                 |
+| :-------------------------------------------------- | :--- | :----------------------------------------------------------------------------------- |
+| `packages/contracts/src/swarm/index.ts`             | 3    | 契约包出口                                                                           |
+| `packages/contracts/src/swarm/types.ts`             | 194  | Swarm、成员、消息、看板等 Schema 类型                                                |
+| `packages/contracts/src/swarm/rpc.ts`               | 200  | 10 个 WS RPC 及作用域表、客户端增量权限表、聚合映射表                                |
+| `packages/contracts/src/swarm/mcp.ts`               | 79   | `swarm` 工具的入参 / 结果契约                                                        |
+| `apps/server/src/swarm/SwarmService.ts`             | 855  | 服务层：建群、建员、发帖、看板、暂停 / 恢复、终止                                    |
+| `apps/server/src/swarm/SwarmStore.ts`               | 737  | 独立 `swarm.sqlite` 存储（WAL 校验）                                                 |
+| `apps/server/src/swarm/SwarmCircuitBreaker.ts`      | 340  | 熔断器与 2 秒防抖窗口                                                                |
+| `apps/server/src/swarm/SwarmReactor.ts`             | 286  | 停驻事件 Reactor，启动时拉起                                                         |
+| `apps/server/src/swarm/SwarmWakes.ts`               | 278  | `@mention` 唤醒投递与自动镜像                                                        |
+| `apps/server/src/swarm/SwarmRouterGuard.ts`         | 244  | 路由护栏（ADR-003 六角色与模型约束）                                                 |
+| `apps/server/src/swarm/wsHandlers.ts`               | 162  | WS 处理器（`make`）与 `optionalLayer`                                                |
+| `apps/server/src/swarm/SwarmRegistry.ts`            | 155  | 内存索引与参与者判定，启动时从 `swarm.sqlite` 重建                                   |
+| `apps/server/src/swarm/SwarmEvents.ts`              | 48   | Swarm 事件定义                                                                       |
+| `apps/server/src/swarm/SwarmWakePrompt.ts`          | 55   | 唤醒提示词与角色预设标签                                                             |
+| `apps/server/src/swarm/layer.ts`                    | 42   | `Swarm.layer` 装配（Store → Registry / Events → Wakes → 熔断器 → Reactor → Service） |
+| `apps/server/src/swarm/testkit.ts`                  | 19   | 测试辅助                                                                             |
+| `apps/server/src/swarm/mcp/handlers.ts`             | 191  | `swarm` 工具各 action 的处理器                                                       |
+| `apps/server/src/swarm/mcp/tools.ts`                | 36   | 单工具 `swarm` 的 Toolkit 与可见性门控 `enabledWhen`                                 |
+| `apps/server/src/swarm/mcp/SwarmMcpVisibility.ts`   | 23   | 可见性门控实现（非成员子代理与外部客户端不可见）                                     |
+| `apps/server/src/swarm/SwarmService.test.ts`        | 816  | 测试                                                                                 |
+| `apps/server/src/swarm/mcp/SwarmMcp.test.ts`        | 315  | 测试                                                                                 |
+| `apps/server/src/swarm/SwarmStore.test.ts`          | 310  | 测试                                                                                 |
+| `apps/server/src/swarm/SwarmCircuitBreaker.test.ts` | 283  | 测试                                                                                 |
+| `apps/server/src/swarm/SwarmReactor.test.ts`        | 260  | 测试                                                                                 |
+| `apps/server/src/swarm/SwarmRouterGuard.test.ts`    | 211  | 测试                                                                                 |
+| `apps/server/src/swarm/SwarmService.testkit.ts`     | 210  | 测试夹具                                                                             |
 
 ### 5.3 M2（web，规划）
+
+> 下表为建档时的预估挂载点，行号基于 `64fe9a63cd`；施工规格与实读行号以 [M2_SWARM_UI_SPEC.md](./M2_SWARM_UI_SPEC.md) 为准。该规格建档时 WS 只有 9 个方法并建议补 `swarm.add`，此接口已随 M1 合流落地（见 §4.2）。M2 合流后按 §5.2 的口径把本表改写为实读台账。
 
 | 官方文件                                                    | 行号（实读）                                                                                   | 职责              | 侵入上限                           |
 | :---------------------------------------------------------- | :--------------------------------------------------------------------------------------------- | :---------------- | :--------------------------------- |
@@ -321,7 +384,7 @@ M1 官方文件侵入合计上限：17 行，涉及 8 个文件。
 
 - `apps/server/src/auth/RpcAuthorization.ts:268` 以 `satisfies Readonly<Record<WsRpcMethod, AuthEnvironmentScope>>` 穷举全部 WS 方法：新增 RPC 若未登记作用域，类型检查直接失败；运行时 `requiredScopeForRpcMethod`（`:270-279`）也会抛错。
 - `packages/contracts/src/clientRpcPermissions.ts:21` 的 `CLIENT_GUARDED_RPC_SCOPES` 是客户端增量执法表：所有变更类 RPC 都要登记。
-- `apps/server/src/ws.ts:1206-1209` 注释说明处理器按前缀拆成两组以规避 TypeScript 实例化上限；新增 9 个 `swarm.*` 方法会落入 `OtherWsRpcGroup`，若出现类型实例化报错，把 `"swarm"` 加入 `SPLIT_WS_RPC_PREFIXES`（`:1211-1218`，1 行）。
+- `apps/server/src/ws.ts:1206-1209` 注释说明处理器按前缀拆成两组以规避 TypeScript 实例化上限；M1 新增的 10 个 `swarm.*` 方法已落入 `OtherWsRpcGroup`，`7457975cc0` 合流后全库 `vp run check` 通过，未触发类型实例化报错；若后续出现，把 `"swarm"` 加入 `SPLIT_WS_RPC_PREFIXES`（`:1211-1218`，1 行）。
 
 ### 7.4 MCP 注册规范
 
