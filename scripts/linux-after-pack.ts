@@ -4,6 +4,7 @@ import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 
 import { scanGlibcNeeds } from "./linux-glibc.ts";
+import { writeTarballUpdateResources } from "./swarm/tarball-post-build.ts";
 
 const prepareServerCompileCache: (context: AfterPackContext) => Promise<void> =
   NodeModule.createRequire(import.meta.url)("./prepare-server-compile-cache.cjs");
@@ -21,6 +22,7 @@ interface AfterPackContext {
 // electron-builder copies zip modes verbatim into the .deb and AppImage.
 export default async function afterPack(context: AfterPackContext): Promise<void> {
   await prepareServerCompileCache(context);
+  await writeTarballUpdateResources({ appOutDir: context.appOutDir });
   await removeSharedWriteAccess(context.appOutDir);
   const { minimum } = await scanGlibcNeeds(context.appOutDir);
   for (const target of context.targets) {

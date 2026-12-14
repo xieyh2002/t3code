@@ -21,6 +21,7 @@ import {
   replacedVersionedAppImagePath,
 } from "./DesktopLinuxUrlHandler.ts";
 import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
+import * as TarballInstall from "../swarm/tarballInstall.ts";
 
 export interface DesktopPreReadyCommandLineReader {
   readonly hasSwitch: (switchName: string) => boolean;
@@ -142,7 +143,8 @@ export const make = Effect.gen(function* () {
           } catch {}
         }
         let execTarget =
-          Option.getOrUndefined(linuxDesktopEntryConfig.launcherPath) ?? process.execPath;
+          Option.getOrUndefined(linuxDesktopEntryConfig.launcherPath) ??
+          TarballInstall.stableLinuxProcessExecTarget();
         if (Option.isNone(linuxDesktopEntryConfig.launcherPath) && Option.isSome(appImagePath)) {
           const handlerPath = appImageUrlHandlerPath(
             applicationsDir,
@@ -174,6 +176,7 @@ export const make = Effect.gen(function* () {
             execTarget,
             scheme: ElectronProtocol.getDesktopScheme(linux.isDevelopment),
             ...(iconPath === undefined ? {} : { iconPath }),
+            desktopEntryPath,
           }),
           "utf8",
         );

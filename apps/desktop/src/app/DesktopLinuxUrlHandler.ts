@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import * as TarballInstall from "../swarm/tarballInstall.ts";
 import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 import * as DesktopAssets from "./DesktopAssets.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
@@ -81,8 +82,10 @@ export function renderUrlHandlerDesktopEntry(input: {
   readonly execTarget: string;
   readonly scheme: string;
   readonly iconPath?: string;
+  readonly desktopEntryPath?: string;
+  readonly previousEntry?: string | null;
 }): string {
-  return [
+  const entry = [
     "[Desktop Entry]",
     "Type=Application",
     `Name=${escapeDesktopEntryString(input.displayName)}`,
@@ -94,6 +97,12 @@ export function renderUrlHandlerDesktopEntry(input: {
     `MimeType=x-scheme-handler/${input.scheme};`,
     "",
   ].join("\n");
+  if (input.desktopEntryPath === undefined) return entry;
+  return TarballInstall.preserveDesktopEntryExecArgs({
+    ...input,
+    entry,
+    desktopEntryPath: input.desktopEntryPath,
+  });
 }
 
 function parseUrlHandlerExecTarget(entry: string): string | null {
@@ -217,7 +226,7 @@ export const make = Effect.gen(function* () {
     // /tmp/.mount_* path — the handler must reach the AppImage itself.
     const launcherPath = Option.getOrUndefined(environment.desktopLauncherPath);
     const appImagePath = Option.getOrUndefined(environment.appImagePath);
-    let execTarget = launcherPath ?? process.execPath;
+    let execTarget = launcherPath ?? TarballInstall.stableLinuxProcessExecTarget();
     if (launcherPath === undefined && appImagePath !== undefined) {
       const script = renderAppImageUrlHandler({
         appImagePath,
@@ -238,16 +247,18 @@ export const make = Effect.gen(function* () {
       }
       execTarget = appImageHandlerPath;
     }
-    const content = renderUrlHandlerDesktopEntry({
-      displayName: environment.displayName,
-      execTarget,
-      scheme,
-      ...(environment.isPackaged ? { iconPath } : {}),
-    });
     // Avoid truncating the pre-ready entry while the portal may be reading it.
     const existing = yield* fileSystem
       .readFileString(desktopEntryPath)
       .pipe(Effect.orElseSucceed(() => null));
+    const content = renderUrlHandlerDesktopEntry({
+      displayName: environment.displayName,
+      execTarget,
+      desktopEntryPath,
+      previousEntry: existing,
+      scheme,
+      ...(environment.isPackaged ? { iconPath } : {}),
+    });
     if (existing === content) return;
     yield* fileSystem.makeDirectory(environment.linuxApplicationsDir, { recursive: true });
     yield* fileSystem.writeFileString(desktopEntryPath, content);

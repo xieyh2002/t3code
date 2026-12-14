@@ -5,6 +5,7 @@ import * as Option from "effect/Option";
 import * as Random from "effect/Random";
 
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
+import * as TarballInstall from "../swarm/tarballInstall.ts";
 import { makeComponentLogger } from "./DesktopObservability.ts";
 
 // AppImage mounts change each run; the launcher must mount the image itself.
@@ -183,7 +184,12 @@ export const install = Effect.gen(function* () {
           appImage,
           executableName: path.basename(process.execPath),
         }),
-        onNone: () => ({ kind: "direct" as const, executable: process.execPath, entry }),
+        onNone: () =>
+          TarballInstall.stabilizeDirectCliShimTarget({
+            kind: "direct" as const,
+            executable: process.execPath,
+            entry,
+          }),
       });
   const content = renderCliShim({ target, shimPath, t3Home: environment.baseDir });
 

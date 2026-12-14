@@ -1,0 +1,239 @@
+name: Sync upstream releases
+
+# Keeps the fork's `swarm-dev` close to the newest official semver release. It only ever
+# creates `sync/<tag>` branches and pull requests against `swarm-dev`; `main` is never
+# touched and nothing is merged automatically.
+
+on:
+  schedule:
+    - cron: "0 */12 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPOSITORY: https://github.com/pingdotgg/t3code.git
+
+jobs:
+  detect:
+    name: Find newest upstream tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.upstream.outputs.tag }}
+      base_sha: ${{ steps.upstream.outputs.base_sha }}
+      new: ${{ steps.upstream.outputs.new }}
+    steps:
+      - name: Fetch swarm-dev and upstream tags
+        id: upstream
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          git init .
+          git config --local http.https://github.com/.extraheader \
+            "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w 0)"
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          # A merge needs real history, not the release workflow's depth-1 clone.
+          git fetch --no-tags origin 'refs/heads/swarm-dev:refs/remotes/origin/swarm-dev'
+          base_sha="$(git rev-parse refs/remotes/origin/swarm-dev)"
+          # Saved before the upstream fetch, which would otherwise move FETCH_HEAD.
+          echo "base_sha=$base_sha" >> "$GITHUB_OUTPUT"
+          git fetch --no-tags --tags "$UPSTREAM_REPOSITORY" '+refs/tags/v*:refs/tags/v*'
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+
+          tag="$(git tag --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)"
+          if [[ -z "$tag" ]]; then
+            echo "::error::No official semver tag found upstream"
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Newest upstream release tag: $tag (base $base_sha)"
+          if git merge-base --is-ancestor "${tag}^{commit}" "$base_sha"; then
+            echo "new=false" >> "$GITHUB_OUTPUT"
+            echo "$tag is already contained in swarm-dev (the upstream-mirror state)."
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  sync:
+    name: Merge upstream tag into a sync branch
+    needs: detect
+    if: needs.detect.outputs.new == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Fetch swarm-dev at its recorded base
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          BASE_SHA: ${{ needs.detect.outputs.base_sha }}
+        run: |
+          set -euo pipefail
+          git init .
+          git config --local http.https://github.com/.extraheader \
+            "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w 0)"
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags origin 'refs/heads/swarm-dev:refs/remotes/origin/swarm-dev'
+          if [[ "$(git rev-parse refs/remotes/origin/swarm-dev)" != "$BASE_SHA" ]]; then
+            echo "::error::swarm-dev 已前进，等待下一次同步。"
+            exit 1
+          fi
+          git fetch --no-tags --tags "$UPSTREAM_REPOSITORY" '+refs/tags/v*:refs/tags/v*'
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git -c checkout.workers=0 checkout -B swarm-dev "$BASE_SHA"
+          git config user.name "t3code-upstream-sync"
+          git config user.email "upstream-sync@users.noreply.github.com"
+
+      - name: Merge upstream tag
+        id: merge
+        shell: bash
+        env:
+          TAG: ${{ needs.detect.outputs.tag }}
+          BASE_SHA: ${{ needs.detect.outputs.base_sha }}
+        run: |
+          set -euo pipefail
+          branch="sync/${TAG#v}"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          git checkout -B "$branch" "$BASE_SHA"
+          if git merge --no-ff --no-commit "$TAG"; then
+            git commit -m "chore(swarm): sync ${TAG} from upstream"
+            echo "clean=true" >> "$GITHUB_OUTPUT"
+          else
+            git diff --name-only --diff-filter=U > "$RUNNER_TEMP/conflicts.txt" || true
+            git merge --abort
+            echo "clean=false" >> "$GITHUB_OUTPUT"
+            cat "$RUNNER_TEMP/conflicts.txt"
+          fi
+
+      - name: Setup dependencies
+        if: steps.merge.outputs.clean == 'true'
+        continue-on-error: true
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/desktop... --filter=t3... --filter=@t3tools/scripts...
+        env:
+          pnpm_config_cache_dir: ${{ runner.temp }}/pnpm-metadata
+
+      - name: Check the merged branch against swarm-dev
+        id: check
+        if: steps.merge.outputs.clean == 'true'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          vp run check:changed origin/swarm-dev 2>&1 | tee "$RUNNER_TEMP/check.log"
+          status=${PIPESTATUS[0]}
+          set -e
+          tail -n 40 "$RUNNER_TEMP/check.log" > "$RUNNER_TEMP/check-tail.txt" || true
+          exit "$status"
+
+      - name: Open pull request
+        if: steps.merge.outputs.clean == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.detect.outputs.tag }}
+          BASE_SHA: ${{ needs.detect.outputs.base_sha }}
+          BRANCH: ${{ steps.merge.outputs.branch }}
+          CHECK_OUTCOME: ${{ steps.check.outcome }}
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$BASE_SHA" HEAD ||
+            { echo "::error::The sync branch lost its swarm-dev base."; exit 1; }
+
+          # A rerun needs the real remote tip for --force-with-lease.
+          git fetch --no-tags origin "refs/heads/$BRANCH:refs/remotes/origin/$BRANCH" || true
+          remote_base="$(git ls-remote --exit-code origin refs/heads/swarm-dev | cut -f1)"
+          if [[ "$remote_base" != "$BASE_SHA" ]]; then
+            echo "::error::检查期间 swarm-dev 已从 $BASE_SHA 前进至 $remote_base，取消推送，等待下一次同步。"
+            exit 1
+          fi
+          git push --force-with-lease origin "HEAD:refs/heads/$BRANCH"
+
+          body="$(mktemp)"
+          {
+            echo "Merges upstream \`$TAG\` into \`swarm-dev\` on top of \`$BASE_SHA\`."
+            echo
+            echo "Automated by \`.github/workflows/sync-upstream.yml\`. Review the fork's Linux tarball"
+            echo "paths before merging: \`scripts/swarm/\`, \`apps/desktop/src/swarm/\`, and the thin"
+            echo "mount points in \`apps/desktop/src/updates/DesktopUpdates.ts\`."
+            echo
+            echo "Checks (\`vp run check:changed origin/swarm-dev\`): **$CHECK_OUTCOME**"
+            if [[ "$CHECK_OUTCOME" != "success" ]]; then
+              echo
+              echo "<details><summary>Failed check output</summary>"
+              echo
+              echo '```'
+              cat "$RUNNER_TEMP/check-tail.txt" 2>/dev/null || echo "(no output captured)"
+              echo '```'
+              echo
+              echo "</details>"
+            fi
+          } > "$body"
+
+          existing="$(gh pr list --base swarm-dev --head "$BRANCH" --json number --jq '.[0].number // empty')"
+          if [[ -n "$existing" ]]; then
+            if [[ "$CHECK_OUTCOME" != success ]]; then
+              draft="$(gh pr view "$existing" --json isDraft --jq .isDraft)"
+              if [[ "$draft" == false ]]; then
+                gh pr ready "$existing" --undo
+              fi
+            fi
+            gh pr edit "$existing" --body-file "$body"
+          else
+            if [[ "$CHECK_OUTCOME" == "success" ]]; then
+              gh pr create --base swarm-dev --head "$BRANCH" \
+                --title "chore(swarm): sync $TAG from upstream" --body-file "$body"
+            else
+              gh pr create --draft --base swarm-dev --head "$BRANCH" \
+                --title "chore(swarm): sync $TAG from upstream" --body-file "$body"
+            fi
+          fi
+
+      - name: Report merge conflicts
+        if: steps.merge.outputs.clean != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.detect.outputs.tag }}
+        run: |
+          set -euo pipefail
+          marker="Upstream sync $TAG needs conflict resolution"
+          label=upstream-sync-conflict
+          gh label create "$label" --color D93F0B --force
+          existing="$(gh issue list --state open --label "$label" --limit 1000 --json number,title |
+            jq -r --arg marker "$marker" '[.[] | select(.title == $marker)][0].number // empty')"
+          if [[ -n "$existing" ]]; then
+            echo "Conflict issue #$existing already tracks $TAG; not repeating it."
+            exit 0
+          fi
+          body="$(mktemp)"
+          {
+            echo "Merging upstream \`$TAG\` into \`swarm-dev\` conflicts, so no pull request was opened."
+            echo "A human or an agent has to resolve it on a fresh \`sync/${TAG#v}\` branch."
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/conflicts.txt" 2>/dev/null || echo "(conflict list unavailable)"
+            echo '```'
+            echo
+            echo "Workflow run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          } > "$body"
+          gh issue create --label "$label" --title "$marker" --body-file "$body"

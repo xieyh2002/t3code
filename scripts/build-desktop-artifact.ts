@@ -44,6 +44,10 @@ import { loadRepoEnv } from "./lib/public-config.ts";
 import { selectDesktopRuntimeExternalDependencies } from "./lib/desktop-external-packages.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
 import { resolveTaggedSourceVersion } from "./lib/tagged-source-version.ts";
+import {
+  TARBALL_UPDATE_BUILD_ENV,
+  writeTarballUpdateManifest,
+} from "./swarm/tarball-post-build.ts";
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -4236,6 +4240,13 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     // fpm uses system xz through tar; threading cuts compression time on many-core runners.
     buildEnv.XZ_DEFAULTS = "-T0";
   }
+  if (options.platform === "linux" && options.target === "tar.gz") {
+    // electron-builder writes no updater metadata for tar.gz; the afterPack hook injects it.
+    buildEnv[TARBALL_UPDATE_BUILD_ENV] = yield* encodeJsonString({
+      channel: resolveDesktopUpdateChannel(appVersion),
+      publish: stagePackageJson.build.publish ?? null,
+    });
+  }
   if (options.platform === "win") {
     // Windows signs only through Azure Trusted Signing. Off Windows,
     // electron-builder's signtool manager would read CSC_LINK (the macOS
@@ -4334,6 +4345,17 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     options.outputDir,
     options.target === "dir",
   );
+
+  if (options.platform === "linux" && options.target === "tar.gz") {
+    yield* Effect.promise(() =>
+      writeTarballUpdateManifest({
+        outputDir: options.outputDir,
+        version: appVersion,
+        channel: resolveDesktopUpdateChannel(appVersion),
+        arch: options.arch,
+      }),
+    );
+  }
 
   if (copiedArtifacts.length === 0) {
     return yield* new DesktopBuildNoArtifactsProducedError({

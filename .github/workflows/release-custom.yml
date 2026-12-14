@@ -1,0 +1,219 @@
+name: Release custom Linux tarball
+
+# Fork-only release path: Linux x64 tar.gz, uploaded to this repository's Releases.
+# AppImage/deb stay with the upstream workflow; this one owns the tarball feed the
+# fork's desktop updater and the attached `t3-swarm-update.sh` script read.
+
+on:
+  push:
+    tags:
+      - "v*-swarm.*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to build, for example 0.1.16-swarm.1"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-custom
+  cancel-in-progress: false
+
+jobs:
+  tarball:
+    name: Build Linux x64 tarball
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      T3CODE_TELEMETRY_CHANNEL: dev
+      T3CODE_DESKTOP_SIGNED: "false"
+      T3CODE_DESKTOP_UPDATE_REPOSITORY: ${{ github.repository }}
+    steps:
+      # checkout's credential cleanup fails on the orphaned gitlinks in the vendored
+      # .repos tree, so fetch the ref by hand and keep .repos out of the worktree.
+      - name: Checkout
+        shell: bash
+        env:
+          CHECKOUT_REF: ${{ github.sha }}
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags --depth=1 origin "$CHECKOUT_REF"
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git -c checkout.workers=0 checkout --detach FETCH_HEAD
+
+      - name: Resolve and validate version
+        id: version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="${INPUT_VERSION:-}"
+          fi
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-swarm\.[0-9]+$ ]]; then
+            echo "::error::Version '$version' must match ^<major>.<minor>.<patch>-swarm.<n>$"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          cat > "$RUNNER_TEMP/check-release.sh" <<'CHECK'
+          set -euo pipefail
+          tag="$1"
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]] || { echo "::error::HEAD 与触发提交不一致"; exit 1; }
+          remote="$(git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}" | awk '/\^\{\}$/ { peeled=$1 } { sha=$1 } END { print peeled ? peeled : sha }')"
+          if [[ "$remote" != "$GITHUB_SHA" && ( -n "$remote" || "$GITHUB_REF_TYPE" == tag ) ]]; then
+            echo "::error::标签 $tag 与构建提交不一致"
+            exit 1
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "::error::版本 $tag 已存在，拒绝覆盖发布资产"
+            exit 1
+          fi
+          CHECK
+          bash "$RUNNER_TEMP/check-release.sh" "v$version"
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/desktop... --filter=t3... --filter=@t3tools/scripts...
+        env:
+          pnpm_config_cache_dir: ${{ runner.temp }}/pnpm-metadata
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Install Linux desktop build libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libsecret-1-dev pkg-config libgtk-3-0t64 libnss3 libasound2t64 libgbm1 imagemagick
+
+      - name: Build tarball
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          vp run dist:desktop:artifact \
+            --platform linux \
+            --target tar.gz \
+            --arch x64 \
+            --build-version "$VERSION" \
+            --verbose
+
+      - name: Verify tarball metadata
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          archive="release/T3-Code-${VERSION}-x64.tar.gz"
+          manifest="release/latest-linux-tarball.json"
+          for file in "$archive" "$archive.sha256" "$manifest"; do
+            if [[ ! -f "$file" ]]; then
+              echo "::error::Missing release asset: $file"
+              exit 1
+            fi
+          done
+          (cd release && sha256sum -c "$(basename "$archive").sha256")
+
+          unpacked="$RUNNER_TEMP/tarball-check"
+          rm -rf "$unpacked"
+          mkdir -p "$unpacked"
+          tar -xzf "$archive" -C "$unpacked"
+          update_yml="$(find "$unpacked" -path '*/resources/app-update.yml' -print -quit)"
+          package_type="$(find "$unpacked" -path '*/resources/package-type' -print -quit)"
+          if [[ -z "$update_yml" || -z "$package_type" ]]; then
+            echo "::error::The archive is missing resources/app-update.yml or resources/package-type"
+            exit 1
+          fi
+          if [[ "$(tr -d '[:space:]' < "$package_type")" != "tarball" ]]; then
+            echo "::error::resources/package-type is not tarball"
+            exit 1
+          fi
+          owner="${REPOSITORY%%/*}"
+          repo="${REPOSITORY##*/}"
+          grep -q "^owner: ${owner}$" "$update_yml" || {
+            echo "::error::app-update.yml does not point at ${owner}/${repo}"
+            cat "$update_yml"
+            exit 1
+          }
+          grep -q "^repo: ${repo}$" "$update_yml" || {
+            echo "::error::app-update.yml does not point at ${owner}/${repo}"
+            cat "$update_yml"
+            exit 1
+          }
+          if grep -qi "localhost" "$update_yml"; then
+            echo "::error::app-update.yml points at localhost"
+            exit 1
+          fi
+
+          node -e '
+            const { readFileSync } = require("node:fs");
+            const { createHash } = require("node:crypto");
+            const manifest = JSON.parse(readFileSync(process.argv[1], "utf8"));
+            const digest = createHash("sha256").update(readFileSync(process.argv[2])).digest("hex");
+            if (manifest.sha256 !== digest) throw new Error("manifest sha256 does not match the archive");
+            if (manifest.fileName !== require("node:path").basename(process.argv[2])) {
+              throw new Error("manifest fileName does not match the archive");
+            }
+          ' "$manifest" "$archive"
+
+          # Ship the installer as a release asset too, with its executable bit intact.
+          chmod 755 scripts/swarm/t3-swarm-update.sh
+          test -x scripts/swarm/t3-swarm-update.sh
+          cp scripts/swarm/t3-swarm-update.sh release/t3-swarm-update.sh
+          chmod 755 release/t3-swarm-update.sh
+
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          assets=(
+            "release/T3-Code-${VERSION}-x64.tar.gz"
+            "release/T3-Code-${VERSION}-x64.tar.gz.sha256"
+            "release/latest-linux-tarball.json"
+            "release/t3-swarm-update.sh"
+          )
+
+          bash "$RUNNER_TEMP/check-release.sh" "$TAG"
+
+          install_hint="Install or update with the attached installer: \`curl -fsSL ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${TAG}/t3-swarm-update.sh -o t3-swarm-update.sh \&\& bash t3-swarm-update.sh install ${VERSION}\`."
+
+            gh release create "$TAG" "${assets[@]}" \
+              --target "$HEAD_SHA" \
+              --title "T3 Code ${VERSION}" \
+              --notes "Linux x64 tarball build for ${VERSION}.
+
+          ${install_hint}
+
+          Existing tarball installs update themselves from this release." \
+              --latest
+
+          published_sha="$(git ls-remote origin "refs/tags/$TAG" "refs/tags/$TAG^{}" | awk '/\^\{\}$/ { peeled=$1 } { sha=$1 } END { print peeled ? peeled : sha }')"
+          if [[ "$published_sha" != "$(git rev-parse HEAD)" ]]; then
+            echo "::error::Tag $TAG points at $published_sha instead of the built commit."
+            exit 1
+          fi
