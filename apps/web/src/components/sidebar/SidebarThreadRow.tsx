@@ -93,7 +93,7 @@ import {
   useEnvironmentScope,
   useEnvironmentScopeDenied,
 } from "../../state/session";
-import { formatRelativeTime, parseTimestampDate } from "../../timestampFormat";
+import { formatRelativeTimeCompact, parseTimestampDate } from "../../timestampFormat";
 import type { SidebarThreadSummary } from "../../types";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
@@ -154,6 +154,7 @@ import {
   type SidebarRowLine,
   type SidebarRowToken,
 } from "./sidebarRowLayout";
+import { folderRowSpacing } from "./sidebarFolderSpacing";
 import { ActivityShimmerOverlay } from "../chat/TimelineRowParts";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
@@ -174,7 +175,7 @@ export type SidebarProviderEntry = Pick<
   | "models"
 >;
 function compactSidebarTimeLabel(timestamp: string, nowMs: number, resolve: MessageResolver) {
-  const parts = formatRelativeTime(timestamp, nowMs, resolve);
+  const parts = formatRelativeTimeCompact(timestamp, nowMs, resolve);
   if (parts === null) return "";
   return parts.suffix === null ? resolve(msg({ context: "relative time" })`now`) : parts.value;
 }
@@ -1841,7 +1842,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   ? "flex flex-col justify-center px-2.5 py-1.5"
                   : "flex h-9 items-center gap-2.5 px-2.5",
                 // Lines titles up with the folder name, past its chevron and icon.
-                outline ? "ps-3" : inFolder && "ps-9",
+                outline ? "ps-3" : inFolder && folderRowSpacing,
               )}
               onClick={handleClick}
               onPointerEnter={intentPrefetch.onPointerEnter}
@@ -1898,7 +1899,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               <span
                 className={cn(
                   "relative ml-auto flex h-6 shrink-0 items-center justify-end",
-                  !outline && "min-w-8",
+                  !outline && !inFolder && "min-w-8",
                   props.sweepAction !== null && "hidden",
                   jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
                 )}

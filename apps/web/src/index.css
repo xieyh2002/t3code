@@ -1055,6 +1055,10 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     max-width: var(--chat-content-max-width);
   }
 
+  [data-timeline-root] [data-t3-reply-rail] {
+    @apply relative ps-[clamp(15px,3vw,27px)] before:pointer-events-none before:absolute before:[inset-block:-1px] before:start-0 before:w-[3px] before:bg-[#93b4ff] before:content-[''];
+  }
+
   /* ChatCanvas sets these only while HTML previews run wider than the chat column. */
   .html-preview-lane {
     width: var(--html-preview-lane-width, auto);

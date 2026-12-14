@@ -1,6 +1,7 @@
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { msg } from "gt-react";
 
+import { createCompactRelativeTime as compactTime } from "./timestampFormatCompact";
 import { DEFAULT_LOCALE } from "./i18n/locales";
 import { getActiveLocale, m, type MessageResolver } from "./i18n/messages";
 
@@ -394,6 +395,8 @@ export function formatRelativeTime(
   const elapsedMs = relativeTimeElapsedMs(isoDate, nowMs);
   return elapsedMs === null ? null : formatRelativeElapsed(elapsedMs, resolve);
 }
+
+export const formatRelativeTimeCompact = compactTime(relativeTimeElapsedMs, formatRelativeElapsed);
 
 export function formatRelativeTimeLabel(
   isoDate: string,

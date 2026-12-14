@@ -1059,6 +1059,7 @@ describe("MessagesTimeline messages", () => {
         expect(groupRect?.top).toBeGreaterThanOrEqual(viewportRect.top);
         expect(groupRect?.bottom).toBeLessThanOrEqual(viewportRect.bottom - composerOverlayHeight);
       });
+      expect(group()?.closest("[data-timeline-row-kind]")).toHaveAttribute("data-t3-reply-rail");
       await click(group()!);
       await vi.waitFor(() =>
         expect(

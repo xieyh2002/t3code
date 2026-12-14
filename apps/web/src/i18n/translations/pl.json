@@ -25067,5 +25067,31 @@
   "020d18c320e5dd3f": "Przenieś niżej",
   "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
   "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]]
+  "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
+  "4b5162c46e573e03": [["count"], "d"],
+  "4db63ef15a921255": [["count"], "h"],
+  "1826779e36be2fb5": [["count"], "m"],
+  "754c1bcd19df4acc": "No context usage data yet",
+  "39269b04422c6fd2": ["Context used: ", ["percentage"], "%"],
+  "7893be8324f64dc2": ["Context used: ", ["usedTokens"], " tokens"],
+  "73756fa0c5848147": ["Context used: ", ["percentage"], "% (", ["usedTokens"], " tokens)"],
+  "b9284d1d1de63970": [
+    "Context used: ",
+    ["percentage"],
+    "% (",
+    ["usedTokens"],
+    " / ",
+    ["maxTokens"],
+    " tokens)"
+  ],
+  "74069d7563da77eb": [
+    "Whole-turn average: about ",
+    ["rate"],
+    " tokens per second, excluding identifiable tool wait time"
+  ],
+  "8cf73dcb283f1e46": [
+    "Latest segment: about ",
+    ["rate"],
+    " tokens per second, excluding identifiable tool wait time"
+  ]
 }

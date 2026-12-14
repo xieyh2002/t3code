@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { formatDayAwareTimestamp, formatUpcomingTimestamp } from "./timestampFormat";
+import { expectChineseCompactRelativeTime } from "./timestampFormatCompact.testCase";
 
 describe("timestamps in an explicit time zone", () => {
   // 23:00 UTC on July 1 is 7 PM on July 1 in New York, whatever the host zone.
@@ -19,3 +20,5 @@ describe("timestamps in an explicit time zone", () => {
     );
   });
 });
+
+it("uses separate Chinese unit labels", expectChineseCompactRelativeTime);
