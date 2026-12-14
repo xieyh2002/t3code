@@ -1,0 +1,816 @@
+import { expect, it } from "@effect/vitest";
+import {
+  AuthOrchestrationOperateScope,
+  SWARM_CLIENT_GUARDED_RPC_SCOPES,
+  SWARM_WS_REQUIRED_SCOPES,
+  SWARM_WS_METHODS,
+  type MessageId,
+  type OrchestrationV2DomainEvent,
+  type SwarmId,
+  type SwarmMember,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
+import * as Effect from "effect/Effect";
+import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+import { failureOf } from "./testkit.ts";
+import { harness, PARENT } from "./SwarmService.testkit.ts";
+import * as SwarmEvents from "./SwarmEvents.ts";
+import * as SwarmReactor from "./SwarmReactor.ts";
+import * as SwarmCircuitBreaker from "./SwarmCircuitBreaker.ts";
+import * as SwarmService from "./SwarmService.ts";
+import * as SwarmStore from "./SwarmStore.ts";
+import * as wsHandlers from "./wsHandlers.ts";
+
+const initCoordinator = (service: SwarmService.SwarmService["Service"], title = "Team") =>
+  service.init({ caller: { kind: "thread", threadId: PARENT }, title });
+
+const addTwoMembers = (service: SwarmService.SwarmService["Service"], swarmId: SwarmId) =>
+  service.addMembers({
+    caller: { kind: "coordinator", swarmId },
+    swarmId,
+    members: [
+      { name: "front", preset: "frontend", task: "Build the page" },
+      { name: "docs", preset: "docs", task: "Write the contract" },
+    ],
+  });
+
+it.effect("a thread cannot init twice", () =>
+  Effect.gen(function* () {
+    const harnessValue = yield* harness;
+    yield* Effect.gen(function* () {
+      const service = yield* SwarmService.SwarmService;
+      yield* initCoordinator(service);
+      const failure = yield* failureOf(initCoordinator(service));
+      expect(failure.code).toBe("invalid_request");
+    }).pipe(Effect.provide(harnessValue.layer));
+  }),
+);
+
+it.effect("addMembers launches each route in the right workspace and posts briefs", () =>
+  Effect.gen(function* () {
+    const harnessValue = yield* harness;
+    yield* Effect.gen(function* () {
+      const service = yield* SwarmService.SwarmService;
+      const store = yield* SwarmStore.SwarmStore;
+      const swarm = yield* initCoordinator(service);
+      const members = yield* addTwoMembers(service, swarm.id);
+      expect(members.map((member) => member.name)).toEqual(["front", "docs"]);
+
+      const launches = yield* Ref.get(harnessValue.launches);
+      expect(launches).toHaveLength(2);
+      expect(launches[0]?.workspaceStrategy).toMatchObject({
+        type: "worktree",
+        baseRef: "main",
+        startFromOrigin: false,
+      });
+      expect(launches[1]?.workspaceStrategy).toEqual({ type: "root" });
+      expect(launches[0]?.modelSelection).toMatchObject({
+        instanceId: "codex",
+        model: "gpt-6.2-sol",
+      });
+      expect(launches[1]?.modelSelection).toMatchObject({
+        instanceId: "opencode",
+        model: "magpie/workbuddy/glm-5.4",
+      });
+      expect(launches[0]?.delegatedFrom).toBeUndefined();
+      expect(launches[0]?.createdBy).toBe("agent");
+      expect(launches[0]?.creationSource).toBe("mcp");
+
+      const messages = yield* store.readMessages({ swarmId: swarm.id, afterSeq: 0 });
+      expect(messages.filter((message) => message.kind === "brief")).toHaveLength(2);
+    }).pipe(Effect.provide(harnessValue.layer));
+  }),
+);
+
+it.effect("a member cannot add members, and an unjoined thread cannot post", () =>
+  Effect.gen(function* () {
+    const harnessValue = yield* harness;
+    yield* Effect.gen(function* () {
+      const service = yield* SwarmService.SwarmService;
+      const swarm = yield* initCoordinator(service);
+      const members = yield* addTwoMembers(service, swarm.id);
+      const member = members[0] as SwarmMember;
+      const failure = yield* failureOf(
+        service.addMembers({
+          caller: { kind: "member", swarmId: swarm.id, member },
+          swarmId: swarm.id,
+          members: [{ name: "extra", preset: "docs", task: "work" }],
+        }),
+      );
+      expect(failure.code).toBe("not_coordinator");
+      const outsider = yield* failureOf(
+        service.post({
+          caller: { kind: "thread", threadId: ThreadId.make("thread:outsider") },
+          swarmId: swarm.id,
+          body: "hello",
+          mentions: [],
+        }),
+      );
+      expect(outsider.code).toBe("not_member");
+    }).pipe(Effect.provide(harnessValue.layer));
+  }),
+);
+
+it.effect("posting at a waiting member queues one wake and marks it working", () =>
+  Effect.gen(function* () {
+    const harnessValue = yield* harness;
+    yield* Effect.gen(function* () {
+      const service = yield* SwarmService.SwarmService;
+      const store = yield* SwarmStore.SwarmStore;
+      const swarm = yield* initCoordinator(service);
+      const members = yield* addTwoMembers(service, swarm.id);
+      const pending = members[1] as SwarmMember;
+      yield* store.updateMember({ memberId: pending.id, status: "waiting" });
+      harnessValue.registry.updateMember({ ...pending, status: "waiting" });
+
+      yield* service.post({
+        caller: { kind: "coordinator", swarmId: swarm.id },
+        swarmId: swarm.id,
+        body: "Please finish",
+        mentions: ["docs"],
+      });
+      yield* TestClock.adjust("2 seconds");
+      yield* Effect.yieldNow;
+
+      const sends = yield* Ref.get(harnessValue.sent);
+      expect(sends).toHaveLength(1);
+      expect(sends[0]?.mode).toBe("queue");
+      expect(sends[0]?.threadId).toBe(pending.childThreadId);
+      const roster = yield* store.listMembers(swarm.id);
+      expect(roster.find((member) => member.name === "docs")?.status).toBe("working");
+    }).pipe(Effect.provide(harnessValue.layer));
+  }),
+);
+
+it.effect("a post without mentions wakes nobody", () =>
+  Effect.gen(function* () {
+    const harnessValue = yield* harness;
+    yield* Effect.gen(function* () {
+      const service = yield* SwarmService.SwarmService;
+      const swarm = yield* initCoordinator(service);
+      yield* addTwoMembers(service, swarm.id);
+      yield* service.post({
+        caller: { kind: "coordinator", swarmId: swarm.id },
+        swarmId: swarm.id,
+        body: "Just a note",
+        mentions: [],
+      });
+      yield* TestClock.adjust("2 seconds");
+      yield* Effect.yieldNow;
+      expect(yield* Ref.get(harnessValue.sent)).toHaveLength(0);
+    }).pipe(Effect.provide(harnessValue.layer));
+  }),
+);
+
+it.effect("a member's readBoard advances its cursor", () =>
+  Effect.gen(function* () {
+    const harnessValue = yield* harness;
+    yield* Effect.gen(function* () {
+      const service = yield* SwarmService.SwarmService;
+      const store = yield* SwarmStore.SwarmStore;
+      const swarm = yield* initCoordinator(service);
+      const members = yield* addTwoMembers(service, swarm.id);
+      const member = { ...(members[1] as SwarmMember), status: "waiting" as const };
+      yield* store.updateMember({ memberId: member.id, status: "waiting" });
+      harnessValue.registry.updateMember(member);
+      yield* service.post({
+        caller: { kind: "coordinator", swarmId: swarm.id },
+        swarmId: swarm.id,
+        body: "Read this",
+        mentions: ["docs"],
+      });
+      const board = yield* service.readBoard({
+        caller: { kind: "member", swarmId: swarm.id, member },
+        swarmId: swarm.id,
+      });
+      const last = board.messages.at(-1);
+      expect(last).toBeDefined();
+      expect(yield* store.memberBoardCursor(member.id)).toBe(last?.seq);
+    }).pipe(Effect.provide(harnessValue.layer));
+  }),
+);
+
+it.effect("members kill only themselves; worktree members need force to be killed", () =>
+  Effect.gen(function* () {
+    const harnessValue = yield* harness;
+    yield* Effect.gen(function* () {
+      const service = yield* SwarmService.SwarmService;
+      const store = yield* SwarmStore.SwarmStore;
+      const swarm = yield* initCoordinator(service);
+      const members = yield* addTwoMembers(service, swarm.id);
+      const docs = { ...(members[1] as SwarmMember), status: "waiting" as const };
+      harnessValue.registry.updateMember(docs);
+
+      const notMine = yield* failureOf(
+        service.killMember({
+          caller: { kind: "member", swarmId: swarm.id, member: docs },
+          swarmId: swarm.id,
+          memberName: "front",
+        }),
+      );
+      expect(notMine.code).toBe("not_coordinator");
+
+      const killedSelf = yield* service.killMember({
+        caller: { kind: "member", swarmId: swarm.id, member: docs },
+        swarmId: swarm.id,
+        memberName: "docs",
+      });
+      expect(killedSelf.find((member) => member.name === "docs")?.status).toBe("killed");
+
+      const unmerged = yield* failureOf(
+        service.killMember({
+          caller: { kind: "coordinator", swarmId: swarm.id },
+          swarmId: swarm.id,
+          memberName: "front",
+        }),
+      );
+      expect(unmerged.code).toBe("member_unmerged");
+
+      const forced = yield* service.killMember({
+        caller: { kind: "coordinator", swarmId: swarm.id },
+        swarmId: swarm.id,
+        memberName: "front",
+        reason: "force",
+      });
+      expect(forced.find((member) => member.name === "front")?.status).toBe("killed");
+      expect(
+        (yield* store.listMembers(swarm.id)).filter((m) => m.status === "killed"),
+      ).toHaveLength(2);
+    }).pipe(Effect.provide(harnessValue.layer));
+  }),
+);
+
+it.effect(
+  "a member's coordinator mention wakes the parent, while the coordinator's all does not",
+  () =>
+    Effect.gen(function* () {
+      const harnessValue = yield* harness;
+      yield* Effect.gen(function* () {
+        const service = yield* SwarmService.SwarmService;
+        const store = yield* SwarmStore.SwarmStore;
+        const swarm = yield* initCoordinator(service);
+        const members = yield* addTwoMembers(service, swarm.id);
+        const docs = { ...(members[1] as SwarmMember), status: "waiting" as const };
+        yield* store.updateMember({ memberId: docs.id, status: "waiting" });
+        harnessValue.registry.updateMember(docs);
+
+        const explicit = yield* service.post({
+          caller: { kind: "member", swarmId: swarm.id, member: docs },
+          swarmId: swarm.id,
+          body: "Coordinator, please review",
+          mentions: ["coordinator"],
+        });
+        const receipt = { memberName: "coordinator", delivery: "queued" };
+        expect(explicit.wakes).toEqual([receipt]);
+        for (const body of ["补充一", "补充二"])
+          yield* service.post({
+            caller: { kind: "member", swarmId: swarm.id, member: docs },
+            swarmId: swarm.id,
+            body,
+            mentions: ["coordinator"],
+          });
+        expect(yield* Ref.get(harnessValue.sent)).toHaveLength(0);
+        yield* TestClock.adjust("2 seconds");
+        expect((yield* store.getSwarm(swarm.id))?.totalTurnsUsed).toBe(0);
+        expect(yield* store.coordinatorCursor(swarm.id)).toBe(
+          yield* store.latestMessageSeq(swarm.id),
+        );
+        const afterMember = yield* Ref.get(harnessValue.sent);
+        expect(afterMember.filter((send) => send.threadId === PARENT)).toHaveLength(1);
+        for (const text of ["Coordinator, please review", "补充一", "补充二"])
+          expect(afterMember[0]?.text).toContain(text);
+        expect(afterMember[0]?.mode).toBe("queue");
+
+        const broadcast = yield* service.post({
+          caller: { kind: "coordinator", swarmId: swarm.id },
+          swarmId: swarm.id,
+          body: "Everyone, continue",
+          mentions: ["all"],
+        });
+        yield* TestClock.adjust("2 seconds");
+        yield* Effect.yieldNow;
+        const afterCoordinator = yield* Ref.get(harnessValue.sent);
+        expect(afterCoordinator.filter((send) => send.threadId === PARENT)).toHaveLength(1);
+        expect(broadcast.wakes.map((item) => item.memberName)).toEqual(["front", "docs"]);
+        const memberBroadcast = yield* service.post({
+          caller: { kind: "member", swarmId: swarm.id, member: docs },
+          swarmId: swarm.id,
+          body: "全员确认",
+          mentions: ["all"],
+        });
+        expect(memberBroadcast.wakes).toEqual([
+          { memberName: "front", delivery: "queued" },
+          receipt,
+        ]);
+        yield* TestClock.adjust("2 seconds");
+        expect(
+          (yield* Ref.get(harnessValue.sent)).filter((send) => send.threadId === PARENT),
+        ).toHaveLength(2);
+      }).pipe(Effect.provide(harnessValue.layer));
+    }),
+);
+
+it.effect("a debounced wake reserves one turn even when the member is mentioned twice", () =>
+  Effect.gen(function* () {
+    const harnessValue = yield* harness;
+    yield* Effect.gen(function* () {
+      const service = yield* SwarmService.SwarmService;
+      const store = yield* SwarmStore.SwarmStore;
+      const swarm = yield* initCoordinator(service);
+      const members = yield* addTwoMembers(service, swarm.id);
+      const docs = { ...(members[1] as SwarmMember), status: "waiting" as const };
+      yield* store.updateMember({ memberId: docs.id, status: "waiting" });
+      harnessValue.registry.updateMember(docs);
+      yield* service.post({
+        caller: { kind: "coordinator", swarmId: swarm.id },
+        swarmId: swarm.id,
+        body: "one",
+        mentions: ["docs"],
+      });
+      const afterFirst = yield* store.getSwarm(swarm.id);
+      yield* service.post({
+        caller: { kind: "coordinator", swarmId: swarm.id },
+        swarmId: swarm.id,
+        body: "two",
+        mentions: ["docs", "docs"],
+      });
+      const afterSecond = yield* store.getSwarm(swarm.id);
+      expect(afterFirst?.totalTurnsUsed).toBe(1);
+      expect(afterSecond?.totalTurnsUsed).toBe(1);
+      yield* TestClock.adjust("2 seconds");
+      yield* Effect.yieldNow;
+      expect((yield* Ref.get(harnessValue.sent)).length).toBe(1);
+    }).pipe(Effect.provide(harnessValue.layer));
+  }),
+);
+
+it.effect("a wake delivery reads past fifty unread messages", () =>
+  Effect.gen(function* () {
+    const harnessValue = yield* harness;
+    yield* Effect.gen(function* () {
+      const service = yield* SwarmService.SwarmService;
+      const store = yield* SwarmStore.SwarmStore;
+      const swarm = yield* initCoordinator(service);
+      const members = yield* addTwoMembers(service, swarm.id);
+      const docs = { ...(members[1] as SwarmMember), status: "waiting" as const };
+      yield* store.updateMember({ memberId: docs.id, status: "waiting" });
+      harnessValue.registry.updateMember(docs);
+      yield* service.post({
+        caller: { kind: "coordinator", swarmId: swarm.id },
+        swarmId: swarm.id,
+        mentions: ["docs"],
+        body: "开始",
+      });
+      for (let index = 0; index < 210; index++) {
+        yield* store.appendMessage({
+          swarmId: swarm.id,
+          sender: "coordinator",
+          memberId: null,
+          mentions: ["docs"],
+          body: `note ${index}`,
+          kind: "chat",
+          autoMirrored: false,
+        });
+      }
+      yield* service.post({
+        caller: { kind: "coordinator", swarmId: swarm.id },
+        swarmId: swarm.id,
+        body: "wake",
+        mentions: ["docs"],
+      });
+      yield* TestClock.adjust("2 seconds");
+      yield* Effect.yieldNow;
+      const sends = yield* Ref.get(harnessValue.sent);
+      expect(sends).toHaveLength(1);
+      expect(sends[0]?.text).toContain("212 条");
+    }).pipe(Effect.provide(harnessValue.layer));
+  }),
+);
+
+it.effect("a failed send leaves the delivered cursor and status alone", () =>
+  Effect.gen(function* () {
+    const harnessValue = yield* harness;
+    yield* Effect.gen(function* () {
+      const service = yield* SwarmService.SwarmService;
+      const store = yield* SwarmStore.SwarmStore;
+      const swarm = yield* initCoordinator(service);
+      const members = yield* addTwoMembers(service, swarm.id);
+      const docs = { ...(members[1] as SwarmMember), status: "waiting" as const };
+      yield* store.updateMember({ memberId: docs.id, status: "waiting" });
+      harnessValue.registry.updateMember(docs);
+      yield* Ref.set(harnessValue.failSends, true);
+      yield* service.post({
+        caller: { kind: "coordinator", swarmId: swarm.id },
+        swarmId: swarm.id,
+        body: "please",
+        mentions: ["docs"],
+      });
+      yield* TestClock.adjust("2 seconds");
+      yield* Effect.yieldNow;
+      expect(yield* store.memberLastDelivered(docs.id)).toBe(0);
+      expect((yield* store.getSwarm(swarm.id))?.totalTurnsUsed).toBe(0);
+      expect(harnessValue.registry.takeAwaiting(docs.childThreadId as ThreadId)).toBe(false);
+      const roster = yield* store.listMembers(swarm.id);
+      expect(roster.find((member) => member.name === "docs")?.status).toBe("waiting");
+    }).pipe(Effect.provide(harnessValue.layer));
+  }),
+);
+
+it.effect("an invalid budget is a business failure, not a defect", () =>
+  Effect.gen(function* () {
+    const harnessValue = yield* harness;
+    yield* Effect.gen(function* () {
+      const service = yield* SwarmService.SwarmService;
+      const failure = yield* failureOf(
+        service.init({
+          caller: { kind: "thread", threadId: PARENT },
+          title: "Bad",
+          budget: { maxTurns: 0 },
+        }),
+      );
+      expect(failure.code).toBe("invalid_request");
+    }).pipe(Effect.provide(harnessValue.layer));
+  }),
+);
+
+it.effect("killing a member removes it from the registry", () =>
+  Effect.gen(function* () {
+    const harnessValue = yield* harness;
+    yield* Effect.gen(function* () {
+      const service = yield* SwarmService.SwarmService;
+      const swarm = yield* initCoordinator(service);
+      const members = yield* addTwoMembers(service, swarm.id);
+      const docs = members[1] as SwarmMember;
+      yield* service.killMember({
+        caller: { kind: "coordinator", swarmId: swarm.id },
+        swarmId: swarm.id,
+        memberName: docs.name,
+      });
+      const duplicate = yield* failureOf(
+        service.addMembers({
+          caller: { kind: "coordinator", swarmId: swarm.id },
+          swarmId: swarm.id,
+          members: [{ name: docs.name, preset: "docs", task: "复用花名" }],
+        }),
+      );
+      expect(duplicate.code).toBe("name_taken");
+      expect(yield* Ref.get(harnessValue.launches)).toHaveLength(2);
+      expect(
+        docs.childThreadId === null
+          ? true
+          : harnessValue.registry.isParticipant(docs.childThreadId),
+      ).toBe(false);
+    }).pipe(Effect.provide(harnessValue.layer));
+  }),
+);
+
+it.effect("订阅只接收指定群组的事件，读取完成后关闭", () =>
+  Effect.gen(function* () {
+    const fixture = yield* harness;
+    yield* Effect.gen(function* () {
+      const service = yield* SwarmService.SwarmService;
+      const a = yield* initCoordinator(service);
+      const b = yield* service.init({
+        caller: { kind: "thread", threadId: ThreadId.make("thread:other") },
+        title: "B",
+      });
+      const bus = yield* SwarmEvents.SwarmEvents;
+      const subscribe = Effect.fn("订阅测试群组")(function* (id: SwarmId) {
+        const ready = yield* Deferred.make<void>();
+        const fiber = yield* service.subscribe(id).pipe(
+          Stream.tap((event) =>
+            event.type === "snapshot" ? Deferred.succeed(ready, undefined) : Effect.void,
+          ),
+          Stream.take(3),
+          Stream.runCollect,
+          Effect.forkScoped,
+        );
+        yield* Deferred.await(ready);
+        return { id, fiber };
+      });
+      const subscriptions = [yield* subscribe(a.id), yield* subscribe(b.id)];
+      expect(yield* bus.subscriberCount).toBe(2);
+      for (const swarmId of [b.id, a.id, b.id, a.id]) {
+        yield* service.updateOverview({ caller: { kind: "user" }, swarmId, goalMarkdown: swarmId });
+      }
+      for (const { id, fiber } of subscriptions) {
+        expect(yield* Fiber.join(fiber)).toMatchObject([
+          { type: "snapshot", snapshot: { swarm: { id } } },
+          { type: "overview.updated", swarmId: id },
+          { type: "overview.updated", swarmId: id },
+        ]);
+      }
+      expect(yield* bus.subscriberCount).toBe(0);
+    }).pipe(Effect.provide(fixture.layer), Effect.scoped);
+  }),
+);
+
+it.effect("swarm.add 要求操作权限，返回新增成员并保留配额错误", () =>
+  Effect.gen(function* () {
+    const fixture = yield* harness;
+    yield* Effect.gen(function* () {
+      const service = yield* SwarmService.SwarmService;
+      const swarm = yield* service.init({
+        caller: { kind: "thread", threadId: PARENT },
+        title: "测试",
+        budget: { maxMembers: 1 },
+      });
+      const method = SWARM_WS_METHODS.add;
+      expect(SWARM_CLIENT_GUARDED_RPC_SCOPES[method]).toBe(AuthOrchestrationOperateScope);
+      expect(SWARM_WS_REQUIRED_SCOPES[method]).toBe(AuthOrchestrationOperateScope);
+      const add = (yield* wsHandlers.make)[method];
+      const input = {
+        swarmId: swarm.id,
+        members: [{ name: "docs", preset: "docs", workspace: "inherit", task: "编写文档" }],
+      } as const;
+      const added = yield* add(input);
+      expect(added).toMatchObject({ members: [{ name: "docs", swarmId: swarm.id }] });
+      const member = added.members[0];
+      if (!member) return yield* Effect.die("缺少新增成员");
+      expect(
+        (yield* failureOf(
+          service.addMembers({ ...input, caller: { kind: "member", swarmId: swarm.id, member } }),
+        )).code,
+      ).toBe("not_coordinator");
+      expect(yield* Effect.flip(add(input))).toMatchObject({
+        _tag: "SwarmFailure",
+        code: "invalid_request",
+        message: "成员数超过上限 1。",
+      });
+      expect(yield* Ref.get(fixture.launches)).toHaveLength(1);
+    }).pipe(Effect.provide(fixture.layer));
+  }),
+);
+
+it.effect("并发新增争抢最后一个名额只创建一个线程", () =>
+  Effect.gen(function* () {
+    const fixture = yield* harness;
+    yield* Effect.gen(function* () {
+      const service = yield* SwarmService.SwarmService;
+      const { id: swarmId } = yield* service.init({
+        caller: { kind: "thread", threadId: PARENT },
+        title: "配额",
+        budget: { maxMembers: 1 },
+      });
+      const results = yield* Effect.forEach(
+        ["alpha", "beta"],
+        (name) =>
+          service
+            .addMembers({
+              caller: { kind: "coordinator", swarmId },
+              swarmId,
+              members: [{ name, preset: "docs", task: "测试" }],
+            })
+            .pipe(Effect.match({ onSuccess: () => "成功", onFailure: (error) => error._tag })),
+        { concurrency: "unbounded" },
+      );
+      expect(results.sort()).toEqual(["SwarmFailure", "成功"]);
+      expect(yield* Ref.get(fixture.launches)).toHaveLength(1);
+    }).pipe(Effect.provide(fixture.layer));
+  }),
+);
+
+it.effect("协调者投递失败保留游标，暂停和急停均取消待发广播，急停覆盖暂停原因", () =>
+  Effect.gen(function* () {
+    const fixture = yield* harness;
+    yield* Effect.gen(function* () {
+      const service = yield* SwarmService.SwarmService;
+      const store = yield* SwarmStore.SwarmStore;
+      const breaker = yield* SwarmCircuitBreaker.SwarmCircuitBreaker;
+      const { id: swarmId } = yield* initCoordinator(service);
+      const [member] = yield* service.addMembers({
+        caller: { kind: "coordinator", swarmId },
+        swarmId,
+        members: [{ name: "docs", preset: "docs", task: "测试" }],
+      });
+      if (!member) return yield* Effect.die("缺少成员");
+      const post = service.post({
+        caller: { kind: "member", swarmId, member },
+        swarmId,
+        body: "广播",
+        mentions: ["all"],
+      });
+      yield* Ref.set(fixture.failSends, true);
+      yield* post;
+      expect(yield* breaker.pendingWakeCount).toBe(1);
+      yield* TestClock.adjust("2 seconds");
+      expect(yield* store.coordinatorCursor(swarmId)).toBe(0);
+      yield* Ref.set(fixture.failSends, false);
+      yield* post;
+      yield* service.pause({ swarmId, reason: "user" });
+      expect(yield* breaker.pendingWakeCount).toBe(0);
+      const bus = yield* SwarmEvents.SwarmEvents;
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* bus.subscribe(swarmId);
+          expect((yield* service.emergencyStop(swarmId)).haltedReason).toBe("emergency_stop");
+          expect(yield* updates.pipe(Stream.take(2), Stream.runCollect)).toMatchObject([
+            { type: "message.appended", message: { kind: "system" } },
+            { type: "swarm.updated", swarm: { haltedReason: "emergency_stop" } },
+          ]);
+        }),
+      );
+      yield* service.resume(swarmId);
+      yield* post;
+      yield* service.emergencyStop(swarmId);
+      expect(yield* breaker.pendingWakeCount).toBe(0);
+      yield* TestClock.adjust("2 seconds");
+      expect(
+        (yield* Ref.get(fixture.sent)).filter((item) => item.text.includes("广播")),
+      ).toHaveLength(0);
+      expect(yield* store.coordinatorCursor(swarmId)).toBe(0);
+      yield* service.resume(swarmId);
+      const retry = yield* post;
+      yield* TestClock.adjust("2 seconds");
+      const broadcasts = (yield* Ref.get(fixture.sent)).filter((item) =>
+        item.text.includes("广播"),
+      );
+      expect(broadcasts).toHaveLength(1);
+      expect(broadcasts[0]?.text.match(/广播/g)).toHaveLength(4);
+      expect(yield* store.coordinatorCursor(swarmId)).toBe(retry.message.seq);
+    }).pipe(Effect.provide(fixture.layer));
+  }),
+);
+
+const withMember = Effect.gen(function* () {
+  const service = yield* SwarmService.SwarmService;
+  const reactor = yield* SwarmReactor.SwarmReactor;
+  const store = yield* SwarmStore.SwarmStore;
+  const { id: swarmId } = yield* initCoordinator(service);
+  const caller = { kind: "coordinator" as const, swarmId };
+  const [member] = yield* service.addMembers({
+    caller,
+    swarmId,
+    members: [{ name: "docs", preset: "docs", task: "测试" }],
+  });
+  if (!member?.childThreadId) return yield* Effect.die("缺少成员线程");
+  const event = (type: "run.created" | "thread.settled") =>
+    reactor.handleEvent({ type, threadId: member.childThreadId } as OrchestrationV2DomainEvent);
+  const post = service.post({ caller, swarmId, body: "继续", mentions: ["docs"] });
+  const counts = Effect.gen(function* () {
+    return [
+      (yield* store.getSwarm(swarmId))?.totalTurnsUsed,
+      (yield* store.listMembers(swarmId))[0]?.turnsUsed,
+    ];
+  });
+  return {
+    service,
+    reactor,
+    store,
+    swarmId,
+    member,
+    post,
+    counts,
+    runFor: (userMessageId: MessageId) =>
+      reactor.handleEvent({
+        type: "run.created",
+        threadId: member.childThreadId,
+        payload: { userMessageId },
+      } as OrchestrationV2DomainEvent),
+    created: event("run.created"),
+    settled: event("thread.settled"),
+  };
+});
+
+it.effect("并发提及已停止成员只投递一次，投递中追加提及补排，两个排队轮次分别计费", () =>
+  Effect.gen(function* () {
+    const fixture = yield* harness;
+    yield* Effect.gen(function* () {
+      const { store, member, post, counts, runFor } = yield* withMember;
+      yield* store.updateMember({ memberId: member.id, status: "stopped" });
+      yield* Ref.set(fixture.duringSend, post.pipe(Effect.orDie, Effect.asVoid));
+      yield* Effect.all([post, post, post], { concurrency: "unbounded" });
+      expect(yield* counts).toEqual([1, 0]);
+      yield* TestClock.adjust("2 seconds");
+      expect(yield* Ref.get(fixture.sent)).toHaveLength(1);
+      expect((yield* Ref.get(fixture.sent))[0]?.text).toContain("3 条");
+      yield* TestClock.adjust("2 seconds");
+      expect(yield* Ref.get(fixture.sent)).toHaveLength(2);
+      expect((yield* Ref.get(fixture.sent))[1]?.text).toContain("1 条");
+      const [first, second] = yield* Ref.get(fixture.sent);
+      if (!first || !second) return yield* Effect.die("缺少排队唤醒");
+      yield* runFor(second.messageId);
+      expect(fixture.registry.wakeSeq(second.threadId)).toBe(5);
+      expect(yield* counts).toEqual([2, 1]);
+      yield* runFor(first.messageId);
+      expect(fixture.registry.wakeSeq(first.threadId)).toBe(4);
+      expect(yield* counts).toEqual([2, 2]);
+    }).pipe(Effect.provide(fixture.layer));
+  }),
+);
+
+it.effect.each([false, true])(
+  "发送中和返回后各计费一次，首轮发帖不抑制次轮镜像（重启 %s）",
+  (restart) =>
+    Effect.gen(function* () {
+      const fixture = yield* harness;
+      yield* Effect.gen(function* () {
+        const { service, reactor, store, swarmId, member, post, counts, created, settled } =
+          yield* withMember;
+        yield* Ref.set(fixture.duringSend, created);
+        yield* post;
+        yield* TestClock.adjust("2 seconds");
+        expect(yield* counts).toEqual([1, 1]);
+        yield* service.post({
+          caller: { kind: "member", swarmId, member },
+          swarmId,
+          body: "首轮已发帖",
+          mentions: [],
+        });
+        yield* settled;
+        const mirrors = store
+          .readMessages({ swarmId, afterSeq: 0 })
+          .pipe(Effect.map((messages) => messages.filter((message) => message.autoMirrored)));
+        expect(yield* mirrors).toHaveLength(0);
+        yield* post;
+        yield* TestClock.adjust("2 seconds");
+        yield* created;
+        expect(yield* counts).toEqual([2, 2]);
+        if (restart) {
+          fixture.registry.clear();
+          yield* reactor.reconcileOnStartup;
+        }
+        yield* settled;
+        expect(yield* mirrors).toMatchObject([
+          { body: "第二轮普通回复", autoMirrored: true, mentions: [] },
+        ]);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+);
+
+it.effect("后一次投递失败只退还自己的预留，先前排队的运行仍只计费一次", () =>
+  Effect.gen(function* () {
+    const fixture = yield* harness;
+    yield* Effect.gen(function* () {
+      const { post, counts, runFor } = yield* withMember;
+      yield* post;
+      yield* TestClock.adjust("2 seconds");
+      const [first] = yield* Ref.get(fixture.sent);
+      if (!first) return yield* Effect.die("缺少首轮投递");
+      yield* Ref.set(fixture.failSends, true);
+      yield* post;
+      yield* TestClock.adjust("2 seconds");
+      expect(yield* counts).toEqual([1, 0]);
+      yield* runFor(first.messageId);
+      expect(yield* counts).toEqual([1, 1]);
+      expect(fixture.registry.takeAwaiting(first.threadId)).toBe(false);
+    }).pipe(Effect.provide(fixture.layer));
+  }),
+);
+
+it.effect.each(["直接", "防抖"])("%s唤醒在运行创建后返回失败仍保留已消费轮次", (path) =>
+  Effect.gen(function* () {
+    const fixture = yield* harness;
+    yield* Effect.gen(function* () {
+      const { service, swarmId, post, counts, created } = yield* withMember;
+      yield* Ref.set(fixture.failSends, true);
+      const direct = service.wake({ swarmId, memberName: "docs", mode: "steer" });
+      if (path === "直接") {
+        expect((yield* failureOf(direct)).code).toBe("member_busy");
+        expect(yield* counts).toEqual([0, 0]);
+      }
+      yield* Ref.set(fixture.duringSend, created);
+      if (path === "直接") {
+        expect((yield* failureOf(direct)).code).toBe("member_busy");
+      } else {
+        yield* post;
+        yield* TestClock.adjust("2 seconds");
+      }
+      expect(yield* counts).toEqual([1, 1]);
+    }).pipe(Effect.provide(fixture.layer));
+  }),
+);
+
+it.effect("仅剩一轮时定向 steer 落盘并立即投递一次，不遗留防抖任务", () =>
+  Effect.gen(function* () {
+    const fixture = yield* harness;
+    yield* Effect.gen(function* () {
+      const service = yield* SwarmService.SwarmService;
+      const store = yield* SwarmStore.SwarmStore;
+      const breaker = yield* SwarmCircuitBreaker.SwarmCircuitBreaker;
+      const { id: swarmId } = yield* service.init({
+        caller: { kind: "thread", threadId: PARENT },
+        title: "测试",
+        budget: { maxTurns: 1 },
+      });
+      const members = yield* addTwoMembers(service, swarmId);
+      const member = members[1] as SwarmMember;
+      yield* store.updateMember({ memberId: member.id, status: "waiting" });
+      const dispatch = (yield* wsHandlers.make)[SWARM_WS_METHODS.dispatch];
+      const target = { swarmId, memberName: "docs" };
+      const { message } = yield* dispatch({ ...target, text: "立即处理", mode: "steer" });
+      expect(yield* store.readMessages({ swarmId, afterSeq: message.seq - 1 })).toEqual([message]);
+      expect(yield* breaker.hasPendingWake(target)).toBe(false);
+      expect(yield* Ref.get(fixture.sent)).toMatchObject([
+        { threadId: member.childThreadId, mode: "steer" },
+      ]);
+      yield* TestClock.adjust("2 seconds");
+      expect(yield* Ref.get(fixture.sent)).toHaveLength(1);
+      expect(yield* store.getSwarm(swarmId)).toMatchObject({ status: "active", totalTurnsUsed: 1 });
+    }).pipe(Effect.provide(fixture.layer));
+  }),
+);

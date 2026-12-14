@@ -33,6 +33,8 @@ import {
 } from "@t3tools/contracts";
 
 import packageJson from "../../package.json" with { type: "json" };
+import * as SwarmHandlers from "../swarm/mcp/handlers.ts";
+import { SwarmToolkit } from "../swarm/mcp/tools.ts";
 import * as PendingUploadOwners from "../assets/PendingUploadOwners.ts";
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
@@ -1685,6 +1687,9 @@ export const layerTools = Layer.mergeAll(
   layerMessageToolkit,
 );
 
+/** Swarm is deliberately outside `layerTools`: the agent context budget never measures it. */
+export const layerSwarmRegistration = toolkitRegistration(SwarmToolkit, SwarmHandlers.layer);
+
 const enabledWhenFallbackClient = {
   protocolVersion: "2025-06-18",
   capabilities: {},
@@ -1950,7 +1955,7 @@ export const layerMilestoneEvents = Layer.effectDiscard(
 );
 
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents).pipe(
+  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents, layerSwarmRegistration).pipe(
     Layer.provide(ToolFailures.layer),
   ),
 );
