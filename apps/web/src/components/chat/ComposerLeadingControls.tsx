@@ -4,7 +4,7 @@ import type { ComposerControlsBar } from "./ComposerControlsBar";
 import { ComposerFooterModeControls } from "./ComposerFooterControls";
 import { ContextUsageRing } from "./contextUsage/ContextUsageRing";
 
-type LeadingControlsProps = Pick<
+type LeadingControlsProps = { hideContextUsageRing?: boolean } & Pick<
   ComponentProps<typeof ComposerControlsBar>,
   | "routeThreadRef"
   | "compatibleRuntimeMode"
@@ -35,7 +35,7 @@ export function ComposerLeadingControls(props: LeadingControlsProps) {
     ) : null;
   return (
     <>
-      {contextUsageRing}
+      {props.hideContextUsageRing ? null : contextUsageRing}
       {inlineRuntimeMode}
     </>
   );

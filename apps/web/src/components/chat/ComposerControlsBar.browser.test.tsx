@@ -99,3 +99,20 @@ it("keeps one inline permissions shortcut when the resting block is folded", asy
   );
   await expect.element(permissions).not.toBeInTheDocument();
 });
+
+it("提供商不可用时保留设置入口、单个上下文圆环和单个内联权限按钮", async () => {
+  const open = vi.fn();
+  await using screen = await render(
+    <ComposerControlsBar
+      {...props}
+      showProviderUnavailable
+      providerSetupInstanceId={codex}
+      onOpenProviderSetup={open}
+      handleRuntimeModeChange={noop}
+    />,
+  );
+  expect(screen.getByRole("img", { name: "No context usage data yet" }).all()).toHaveLength(1);
+  expect(screen.getByRole("button", { name: "Permissions: Full access" }).all()).toHaveLength(1);
+  await userEvent.click(screen.getByRole("button", { name: "Open provider settings" }));
+  expect(open).toHaveBeenCalledExactlyOnceWith(codex);
+});

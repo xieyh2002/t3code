@@ -6,7 +6,7 @@ import { useGT, useMessages } from "gt-react";
 import { CircleAlertIcon } from "lucide-react";
 import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
 import { composerShortcuts, ComposerLeadingControls } from "./ComposerLeadingControls";
-import { ComposerControl } from "./ComposerControl";
+import { ModelCapsule, UnavailableProviderControl } from "./capsule/ModelCapsule";
 import {
   ComposerFooterModeControls,
   ComposerModelPicker,
@@ -252,7 +252,8 @@ export function ComposerControlsBar(props: {
     />
   );
   return showProviderUnavailable ? (
-    <ComposerControl
+    <UnavailableProviderControl
+      leading={<ComposerLeadingControls {...props} />}
       type="button"
       disabled={!providerSetupInstanceId}
       onClick={() => {
@@ -265,11 +266,10 @@ export function ComposerControlsBar(props: {
     >
       <CircleAlertIcon className="size-4" />
       {providerSetupInstanceId ? gt`Open provider settings` : gt`No provider available`}
-    </ComposerControl>
+    </UnavailableProviderControl>
   ) : (
     <>
-      <ComposerLeadingControls {...props} />
-      {composerModelPicker}
+      <ModelCapsule {...props} traitsInput={traitsInput} nativePicker={composerModelPicker} />
 
       <>
         {restingBlockDefs.map((def, index) => {

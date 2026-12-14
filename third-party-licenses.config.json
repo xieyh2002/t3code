@@ -238,6 +238,13 @@
           ]
         }
       ]
+    },
+    {
+      "name": "t3-model-capsule (agy-capsule & antigravity-Codex-Claude-effort-slider)",
+      "bundles": ["web", "desktop", "mobile"],
+      "license": "MIT",
+      "sourceUrl": "https://github.com/LLYSH-HANNARI/antigravity-Codex-Claude-effort-slider/tree/c45c3fccaba43d238bce22d5023d7233e4be5ec1",
+      "noticeFile": "third-party-licenses/t3-model-capsule-THIRD-PARTY-NOTICES.md"
     }
   ],
   "packageOverrides": [
