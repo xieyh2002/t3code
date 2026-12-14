@@ -1,0 +1,262 @@
+# T3 Code Swarm Fork · 项目开发文档（实时）
+
+> 本文档随每个波次持续刷新，是全队子代理的**单一事实来源**。施工规格见 [M1_SWARM_SPEC.md](./M1_SWARM_SPEC.md)。
+> 所有行号均基于提交 `64fe9a63cd`（上游 Tag `v0.1.16`）实读核对，上游同步后须重新核对。
+> 最后更新：2026-12-14（波次 1 · 建档）
+
+---
+
+## 1. 项目定位与 Git/Fork 分支纪律
+
+### 1.1 项目定位
+
+T3 Code Swarm Fork 是在官方 `pingdotgg/t3code` 源码上建立的独立定制分支，目标是在 T3 Code 内原生实现跨 Provider 多 Agent 蜂群协作（Swarm）：独立面板、成员间 `@mention` 自动唤醒、`worktree` 隔离开发，并把本机既有的定制增强逐步收口进源码管理。
+
+### 1.2 远端约定
+
+| 远端名     | 地址                                      | 性质                    | 用途                                     |
+| :--------- | :---------------------------------------- | :---------------------- | :--------------------------------------- |
+| `upstream` | `https://github.com/pingdotgg/t3code.git` | 官方上游                | 只读；只抓取正式 Release Tag             |
+| `origin`   | `https://github.com/xieyh2002/t3code`     | 自有 Fork（**Public**） | 日常推送、GitHub Actions 构建与 Releases |
+
+**公开仓库红线**：仓库内不得出现任何真实密钥、Token、本机密码或 `~/.t3/userdata/` 下的配置文件。
+
+### 1.3 三层分支
+
+| 分支              | 当前指向                  | 角色                   | 纪律                                                         |
+| :---------------- | :------------------------ | :--------------------- | :----------------------------------------------------------- |
+| `upstream-mirror` | `64fe9a63cd`（`v0.1.16`） | 纯镜像上游 Release Tag | 绝不在此分支改代码；追版只合并正式 Tag，不追 `upstream/main` |
+| `swarm-dev`       | `64fe9a63cd`              | 日常集成分支           | 所有波次成果最终合入这里；子代理的 `worktree` 分支以它为基线 |
+| `main`            | `8a83968cde`              | 发布分支               | **严格锁定**：未经用户确认绝不合并、绝不改写                 |
+
+子代理工作分支示例：`t3/linux-tarball-self-update`、`t3/swarm-design-docs`（均从 `swarm-dev` 当前提交切出）。合流顺序固定为：子代理 `worktree` → Coordinator 审阅 diff → 串行合入 `swarm-dev`。
+
+### 1.4 操作红线（对全队子代理生效）
+
+1. 严禁 `git push` 到 `main`；严禁对 `main` 做任何写操作。
+2. 严禁触碰 `/home/aoko/.t3/userdata/`（只读复制测试数据除外，且只能复制 `statev2.sqlite`，不得打开为读写）。
+3. 严禁在 `swarm-dev` 上直接并行写入；写代码任务一律 `isolation: "worktree"`。
+4. 严禁手工 `git worktree add`，worktree 由 T3 的 `delegate_task` 创建。
+5. 严禁 `pkill -f` / 按名称匹配杀进程（见根目录 `AGENTS.md`「三种自伤方式」）。
+
+---
+
+## 2. 核心架构决策日志（ADR）
+
+### ADR-001 · Linux 发版与自更新：放弃 AppImage，改用 tar.gz + 独立 TarballUpdater
+
+**状态**：已决策（取代交接文档 §5.3 的 AppImage 路线）
+
+**背景**：交接文档原定复用 `electron-updater` + Linux `AppImage`。实读源码后放弃，原因：
+
+- 官方更新链路只为 AppImage / deb 服务：`apps/desktop/src/updates/DesktopUpdates.ts:380-382` 明确「Linux 自动更新要求 AppImage 或 .deb 包」。
+- 官方构建脚本默认产出 AppImage 并附带 deb（`scripts/build-desktop-artifact.ts:169`、`:3002`），发版元数据按是否 nightly 决定 prerelease（`:2784`），整套流程围绕官方仓库设计，改造面大且与上游冲突。
+- 本机当前是解包 deb 安装（`resources/package-type` 为 `deb`），`app-update.yml` 指向官方 `pingdotgg/t3code`，存在被官方新版本一键覆盖定制功能的风险。
+
+**决策**：
+
+1. **构建物**：由 GitHub Actions 构建 Linux x64 `tar.gz`，发布到 `xieyh2002/t3code` 的 GitHub Releases。Release **必须是非 prerelease、非 draft，且为 `latest`**（GitHub 的 `releases/latest` 只返回这类 Release；预发布不会被更新脚本取到）。
+2. **本机安装布局**：每个版本解包到 `~/.local/opt/t3-code/<version>/`，`~/.local/opt/t3-code/current` 软链指向当前版本；回滚即改软链。
+3. **独立更新器**：新增 `apps/desktop/src/swarm/TarballUpdater.ts`，只对接 `xieyh2002/t3code` GitHub Releases；同时支持本地 mock server 冒烟（沿用官方已有的 mock 更新服务器机制，见 `apps/desktop/src/updates/DesktopUpdates.ts:1437-1441`）。
+4. **CLI 更新/回滚脚本**：新增 `scripts/swarm/t3-swarm-update.sh`，负责下载校验、解包到版本目录、切换 `current` 软链、回滚。
+5. **彻底屏蔽官方更新源**：桌面端不再走 `electron-updater` 的 GitHub feed；以 `T3CODE_DISABLE_AUTO_UPDATE`（`apps/desktop/src/app/DesktopConfig.ts:60`）作为兜底开关，由启动包装/更新脚本设置。
+
+**挂载点**：见 §5「M0」部分。官方 `scripts/install.sh:20` 写死 `repo="pingdotgg/t3code"`，Swarm 版本不得使用该脚本安装。
+
+**后果**：macOS / Windows 的更新路线本阶段不处理（仍为官方逻辑）；如后续需要，另立 ADR。
+
+### ADR-002 · 三大防崩铁律
+
+**状态**：已决策，最高架构原则
+
+1. **独立目录隔离**：95% 以上新增代码放在独立命名空间目录，官方原文件只留 1~5 行「极薄挂载点」（总台账见 §5）。
+   - `packages/contracts/src/swarm/*`：Schema、WS RPC、MCP 参数契约
+   - `apps/server/src/swarm/*`：SQLite Store、状态机、唤醒 Reactor、熔断器、路由校验器、WS 处理器、MCP 工具
+   - `apps/web/src/components/swarm/*`、`apps/web/src/stores/swarm*`：独立面板与状态（M2）
+   - `apps/desktop/src/swarm/*`、`scripts/swarm/*`：TarballUpdater 与更新脚本
+2. **数据库彻底解耦**：Swarm 独立落库 `join(ServerConfig.stateDir, "swarm.sqlite")`（`stateDir` 定义于 `apps/server/src/config.ts:39`），使用私有 `Layer.provide(NodeSqliteClient.layer({ filename }))`（`packages/shared/src/nodeSqliteClient.ts:1178`），WAL 由该客户端统一管理（`:218-221` 校验 journal_mode 必须为 wal）。**绝不修改 `statev2.sqlite` 的表结构，绝不向其插入自定义 migration。**
+3. **Worktree 合流单点负责**：写代码的 Worker 强制 `worktree` 隔离，diff 审阅与合并只由 Coordinator 单点串行执行。
+
+### ADR-003 · `$team` 跨 Provider 6 角色路由与护栏
+
+**状态**：已决策；M1 由 `SwarmRouterGuard.ts` 在服务端强制执行
+
+| 角色预设 `preset`                                          | `role`                                  | `providerInstanceId` | `model`                            | `options`（固定）                                       | 默认 `isolation`                                  | 职责边界                                                                   |
+| :--------------------------------------------------------- | :-------------------------------------- | :------------------- | :--------------------------------- | :------------------------------------------------------ | :------------------------------------------------ | :------------------------------------------------------------------------- |
+| `ui-design` 视觉审美 / UI 设计 / 视觉验收 / 代码与架构审查 | `design` / `review`                     | `codex`              | `gpt-6.3-astra`                    | `{"reasoningEffort":"medium","serviceTier":"priority"}` | `shared`（仅写样式骨架且并发冲突时用 `worktree`） | UI/UX 视觉规范、布局与配色、设计稿审定、截图还原度验收、关键代码与架构评审 |
+| `frontend` 前端设计与实现                                  | `implementation`                        | `codex`              | `gpt-6.2-sol`                      | `{"reasoningEffort":"high","serviceTier":"priority"}`   | `worktree`                                        | 前端页面、组件、响应式布局、交互状态、动效、按验收意见返修                 |
+| `backend` 后端代码 & 默认工程执行主力                      | `implementation` / `test` / `research`  | `opencode`           | `magpie/group/deepseek-v4.1-flash` | `{"variant":"high"}`                                    | 只读 `shared` / 写入 `worktree`                   | 后端业务与 API、数据库、脚手架与 CLI、单测/集成测试、常规检索与排障        |
+| `docs` 中文文档 / 需求拆解 / 技术方案与接口契约            | `design` / `research` / `general`       | `opencode`           | `magpie/workbuddy/glm-5.4`         | `{"variant":"high"}`                                    | `shared`                                          | 需求分析、RFC、接口契约与数据模型、验收清单                                |
+| `summary` 长文本归纳 / 大范围梳理 / 多路成果汇总           | `research` / `review` / `general`       | `opencode`           | `magpie/workbuddy/minimax-m4`      | `{"variant":"high"}`                                    | `shared`                                          | 长文档归纳、多路子代理结果汇总、PR/CHANGELOG 润色                          |
+| `escalation` 疑难升级（连续 2 轮未解）                     | `general` / `review` / `implementation` | `codex`              | `gpt-6.3-astra`                    | `{"reasoningEffort":"low","serviceTier":"priority"}`    | 只读排障 `shared` / 直接修补 `worktree`           | 高难度根因排查、并发竞态、复杂类型/构建故障、跨模块冲突                    |
+
+**硬性护栏**：
+
+1. **严禁继承主模型**：所有子代理必须显式带 `target`；成员模型不得与 Coordinator 的（`providerInstanceId`, `model`）相同。
+2. **严禁派发 `aoko` 系列**：`claudeAgent` 的 `group/aoko[1m]`、`opencode` 的 `magpie/group/aoko`、`antigravity` 的 `gemini-pro-orchestrator-*`，除非用户当轮显式点名。
+3. **Codex 档位**：Fast Mode 参数写作 `"serviceTier": "priority"`（不是 `fastMode`），不可省略；`gpt-6.3-astra` 只允许 `medium`（设计/审查）或 `low`（疑难升级）；`gpt-6.2-sol` 固定 `high` + `priority`。
+4. **OpenCode 档位**：三个 `magpie/*` 模型固定 `{"variant":"high"}`。
+5. **按需组队**：只拉起任务真正需要的角色。
+6. **全简体中文**：标题、角色标签、看板、任务拆解、报告一律简体中文（路径、命令、模型 ID 除外）。
+7. **禁止套娃**：子代理严禁再启动子代理或调用 `delegate_task`。
+
+---
+
+## 3. 本地环境与构建基线
+
+已核实（2026-12-14）：
+
+| 项                | 值                                | 备注                                                                                                                                                       |
+| :---------------- | :-------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 操作系统          | CachyOS（Arch Linux 系）          | Linux 构建库已齐备                                                                                                                                         |
+| `vp`（Vite Plus） | `v1.10.0`                         | 路径 `/home/aoko/.local/share/vite-plus/bin/vp`（软链到 `current/bin/vp`）；**非交互 bash 需先 `source /home/aoko/.config/vite-plus/env`**，否则命令不可见 |
+| Node              | `v26.15.0`                        |                                                                                                                                                            |
+| pnpm              | `12.26.0`                         |                                                                                                                                                            |
+| 基线提交          | `64fe9a63cd` = 上游 Tag `v0.1.16` | `swarm-dev` 与 `upstream-mirror` 同指此提交                                                                                                                |
+
+常用命令（在仓库根目录执行）：
+
+```bash
+source /home/aoko/.config/vite-plus/env
+vp run check <paths>        # 格式、lint、类型与 Effect 规则一次跑完
+vp run check:changed        # 推送前必跑
+vp test run <files>         # 迭代单个测试文件（大文件加 -t "<名称>"）
+vp run i18n:check           # 翻译完整性
+vp run knip:check           # 未使用导出/依赖检查
+```
+
+注意：直接运行 `vp lint` / `vp check`（不带 `run`）会因找不到 `effecttsgo` 插件失败，只能通过上述脚本运行（见根目录 `package.json:30-39`）。
+
+---
+
+## 4. 里程碑看板（M0 → M4）
+
+| 里程碑     | 范围                                                                                         | 状态      | 说明                                          |
+| :--------- | :------------------------------------------------------------------------------------------- | :-------- | :-------------------------------------------- |
+| 准备阶段   | Fork 建仓、`upstream` / `origin` 配置、三层分支、Provider 能力核验、`$team` 技能落地         | ✅ 已完成 | 基线 `v0.1.16`（`64fe9a63cd`）                |
+| **波次 1** | ① 建档（本文档 + M1 规格）② 本机魔改盘点 ③ M0：Linux tar.gz 构建与自更新实现                 | 🔄 进行中 | 建档子任务进行中；M0 按 ADR-001 施工          |
+| M1         | Swarm 服务端内核与跨 Provider `@mention` 闭环                                                | ⏳ 待开始 | 规格见 [M1_SWARM_SPEC.md](./M1_SWARM_SPEC.md) |
+| M2         | 独立 Swarm 面板（Overview / Board / Roster / 成员详情）                                      | ⏳ 待开始 | 依赖 M1 的 WS 契约                            |
+| M3         | 截图时间线、服务端 Watchdog、`fork` 摘要继承、`model` 热切换、Coordinator 辅助 Worktree 合流 | ⏳ 待开始 |                                               |
+| M4         | 本机魔改 `t3-model-capsule` 与现网 `app.asar` 补丁原生收口；上游自动同步演练                 | ⏳ 待开始 |                                               |
+
+### 4.1 各里程碑范围
+
+- **M0**：按 ADR-001 跑通 tar.gz 构建 → GitHub Release（非 prerelease、latest）→ `t3-swarm-update.sh` 更新与回滚 → `TarballUpdater` 本机提示；验证无损读取现有 `~/.t3/userdata/`。
+- **M1**：`packages/contracts/src/swarm/*`、`apps/server/src/swarm/*`、独立 `swarm.sqlite`、单工具 `swarm` 的 MCP 入口、`@mention` 投递队列、熔断器、普通输出自动镜像。验收：在一条 Antigravity 主线程内拉起 `codex`（`gpt-6.2-sol`）与 `opencode`（`magpie/group/deepseek-v4.1-flash`）两个 `worktree` 成员，完成一次真实的跨模型 `@mention` 协同，且 `statev2.sqlite` 结构零改动。
+- **M2**：`apps/web/src/components/swarm/*`、`RightPanel` 的 Swarm Tab 与主区展开视图、Overview / Board（含 `@` 补全、人类插话、急停）/ Roster（状态灯、模型标签、跳子线程/Diff）、6 角色快速选单。
+- **M3**：截图/产物时间线渲染、服务端轻量 Watchdog、`fork`（结构化上下文继承）、`model`（同 Provider 保留会话 / 跨 Provider 摘要接棒）、Coordinator 侧 Diff 审查与逐个合流辅助、端到端集成测试。
+- **M4**：盘点本机既有魔改（`/home/aoko/.t3/projects/t3/t3-model-capsule/` 与 `app.asar` 历史补丁主题：额度、回复展示、侧栏/托盘、全中文适配与模型胶囊），以原生 React/TS 源码迁入；停用 `app.asar` 热补丁；上线上游自动同步工作流并演练一次 Tag 升级。
+
+### 4.2 实时进展日志
+
+| 日期       | 波次   | 事项                                                              | 结果           |
+| :--------- | :----- | :---------------------------------------------------------------- | :------------- |
+| 2026-12-14 | 准备   | Fork、远端、分支、能力核验                                        | 完成           |
+| 2026-12-14 | 波次 1 | 建立 `docs/swarm/PROJECT_DEV.md` 与 `docs/swarm/M1_SWARM_SPEC.md` | 完成（本文档） |
+| 2026-12-14 | 波次 1 | 本机魔改盘点                                                      | 进行中         |
+| 2026-12-14 | 波次 1 | M0 tar.gz 构建与自更新实现                                        | 进行中         |
+
+---
+
+## 5. 官方原文件极薄挂载点总台账
+
+> 原则：每处挂载 1~5 行；行号为 `64fe9a63cd` 实读值，上游同步后由同步工作流按本表逐项核对。 Swarm 自身代码一律不得写进这些文件。
+
+### 5.1 M0（tar.gz 构建与自更新，ADR-001）
+
+| 官方文件                                                    | 行号                                   | 现状（实读）                                                                                                                                        | Swarm 挂载/处置                                                                                                                       | 侵入上限                              |
+| :---------------------------------------------------------- | :------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------ | :------------------------------------ |
+| `apps/desktop/src/updates/DesktopUpdates.ts`                | `:371-382`                             | 判定「自动更新不可用」的原因；`:380-382` 规定 Linux 仅 AppImage/deb 可自动更新；`:1437-1441` mock 更新服务器分支                                    | tar.gz 安装形态天然落入「不可用」分支；在该判定处挂接 `TarballUpdater` 的检查结果（提示新版本）                                       | 3 行                                  |
+| `apps/desktop/src/app/DesktopConfig.ts`                     | `:60`                                  | 读取 `T3CODE_DISABLE_AUTO_UPDATE`                                                                                                                   | 不改代码；由启动包装/更新脚本设置该环境变量，兜底关闭官方自动更新                                                                     | 0 行                                  |
+| `apps/desktop/src/main.ts`                                  | 行号待 M0 施工时实读确定               | 桌面主进程入口                                                                                                                                      | 启动时挂载 `apps/desktop/src/swarm/TarballUpdater.ts`                                                                                 | 3 行                                  |
+| `scripts/build-desktop-artifact.ts`                         | `:169`、`:3002`、`:4410`、`:2763-2787` | 默认目标 AppImage（并附带 deb）；`--build-version` 为必填 Flag；GitHub publish 配置由 `T3CODE_DESKTOP_UPDATE_REPOSITORY` / `GITHUB_REPOSITORY` 解析 | tar.gz 由新增 `scripts/swarm/*` 独立产出；版本号形如 `0.1.16-swarm.N`，**构建时必须传 `--build-version`**，不能依赖 package.json 版本 | 0 行（如需复用其内部函数再加 1~3 行） |
+| `scripts/install.sh`                                        | `:20-21`                               | `repo="pingdotgg/t3code"`，下载与 latest 查询均指向官方 Release                                                                                     | Swarm 版本不使用该脚本；安装/更新走 `scripts/swarm/t3-swarm-update.sh`                                                                | 0 行                                  |
+| `apps/web/src/lib/bootError.ts`                             | `:5`                                   | 问题反馈链接指向官方仓库 issue                                                                                                                      | M0 盘点项：是否改指 Fork 仓库（待拍板，见 §6.3）                                                                                      | 1 行                                  |
+| `apps/web/src/components/settings/MultipleAccountsNote.tsx` | `:10`                                  | 指向官方仓库文档                                                                                                                                    | 文档链接仍有效，默认保留                                                                                                              | 0 行                                  |
+| `apps/web/src/components/workflows/WorkflowInbox.tsx`       | `:99`                                  | 指向官方仓库文档                                                                                                                                    | 同上，默认保留                                                                                                                        | 0 行                                  |
+| `.github/workflows/ci.yml`                                  | `:40-52`                               | checkout 使用 sparse-checkout 并排除 `!/.repos/`                                                                                                    | 新增的 Swarm 发版工作流必须照抄该 checkout 写法（见 §6.1）                                                                            | 0 行（新增独立 workflow 文件）        |
+
+### 5.2 M1（contracts / server）
+
+| #   | 官方文件                                              | 行号                                                                                   | 职责                                                                     | 挂载内容                                                                                      | 侵入上限 |
+| :-- | :---------------------------------------------------- | :------------------------------------------------------------------------------------- | :----------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------- | :------- |
+| 1   | `packages/contracts/src/index.ts`                     | `:84`（文件末行，现有最后一条导出）                                                    | 契约包出口                                                               | `export * from "./swarm/index.ts";`                                                           | 1 行     |
+| 2   | `packages/contracts/src/rpc.ts`                       | `:2698-2973`（`WsRpcGroup.make`），插入点 `:2972` 之后                                 | WS RPC 分组                                                              | import 1 行 + `...SWARM_WS_RPCS,` 1 行                                                        | 2 行     |
+| 3   | `packages/contracts/src/clientRpcPermissions.ts`      | `:115`                                                                                 | 客户端增量权限表 `CLIENT_GUARDED_RPC_SCOPES`                             | import 1 行 + `...SWARM_CLIENT_GUARDED_RPC_SCOPES,` 1 行                                      | 2 行     |
+| 4   | `apps/server/src/auth/RpcAuthorization.ts`            | `:267`                                                                                 | 服务端权限表 `RPC_REQUIRED_SCOPES`（`:268` 用 `satisfies` 穷举全部 RPC） | import 1 行 + `...SWARM_WS_REQUIRED_SCOPES,` 1 行                                             | 2 行     |
+| 5   | `apps/server/src/ws.ts`                               | `:2677`（`ServerWsRpcGroup.of({...})`）；`:4746` 附近的服务 provide 区                 | WS 处理器注册                                                            | import 1 行 + `...swarmWsHandlers,` 1 行（必要时再 +1 行 provide）                            | 3 行     |
+| 6   | `apps/server/src/mcp/McpToolAccess.ts`                | `:446-449`（`THREAD_ONLY`）                                                            | 线程绑定工具的可见性注解白名单（`:469-475` 不在白名单即 `Effect.die`）   | import 1 行 + `SwarmMcpVisibility.enabledWhen,` 1 行                                          | 2 行     |
+| 7   | `apps/server/src/mcp/McpHttpServer.ts`                | `:1952-1956`（`layer` 的 `Layer.mergeAll`）                                            | MCP 传输层装配                                                           | import 1 行 + `SwarmMcp.layer,` 1 行（**不加进 `:1669` 的 `layerTools`**，理由见 M1 规格 §2） | 2 行     |
+| 8   | `apps/server/src/server.ts`                           | `:776`（`layerRuntimeCoreDependenciesBase`）；`:987-991`（`McpHttpServer.layer.pipe`） | 服务端启动装配                                                           | import 1 行 + `SwarmService.layer,` 1 行 + `Layer.provide(SwarmMcp.layer)` 1 行               | 3 行     |
+| 9   | `apps/server/src/provider/AgentContextBudget.test.ts` | `:145-148`、`:169`                                                                     | Agent 上下文预算测试                                                     | **无需改动**（Swarm 工具不在 `layerTools` 内）                                                | 0 行     |
+| 10  | `apps/server/src/provider/agentContextBudget.json`    | 全文件                                                                                 | 预算数值                                                                 | **无需改动**                                                                                  | 0 行     |
+
+M1 官方文件侵入合计上限：17 行，涉及 8 个文件。
+
+### 5.3 M2（web，规划）
+
+| 官方文件                                                    | 行号（实读）                                                                                   | 职责              | 侵入上限                           |
+| :---------------------------------------------------------- | :--------------------------------------------------------------------------------------------- | :---------------- | :--------------------------------- |
+| `apps/web/src/components/RightPanelTabs.tsx`                | `:685`、`:789`（`case "subagents":` 所在的分发链）                                             | 右侧面板 Tab 分发 | 新增 `swarm` case，预计 2~4 行     |
+| `apps/web/src/components/chat/ChatRightPanel.tsx`           | 行号待 M2 施工时实读确定                                                                       | 右侧面板内容区    | 渲染 `SwarmPanel`，≤3 行           |
+| `apps/web/src/components/chat/RightPanelSurfaceContent.tsx` | `:266`（`case "subagents":`）                                                                  | 面板内容切换      | ≤3 行                              |
+| `packages/client-runtime/src/state/server.ts`               | `:2218`、`:2569`（现有 RPC 命令注册处，如 `scheduledTasksSubscribe` / `scheduledTasksUpsert`） | 客户端 RPC 命令   | 追加 Swarm 命令注册，按方法数计    |
+| `apps/web/src/i18n/translations/*.json`                     | 全部 11 个语言文件（含 `zh.json`）                                                             | 用户可见文案      | 新增键；须通过 `vp run i18n:check` |
+
+---
+
+## 6. 已知风险与静态检查避坑清单
+
+### 6.1 构建与 CI
+
+| 风险点                                                                      | 后果                                                                                                                 | 防线                                                                                                                                           |
+| :-------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`.repos` 下是 mode `120000` 的软链/gitlink 条目，且仓库无 `.gitmodules`** | 新增的 GitHub Actions 工作流用普通 `actions/checkout` 会失败                                                         | 所有新 workflow 的 checkout 必须照抄 `.github/workflows/ci.yml:40-52`：sparse-checkout 并排除 `!/.repos/`、`sparse-checkout-cone-mode: false`  |
+| **版本号 `-swarm.N` 必须传 `--build-version`**                              | 不传时版本取自环境/package.json（`scripts/build-desktop-artifact.ts:1756` 的合并逻辑），产物版本号错乱，更新比对失效 | 构建命令固定携带 `--build-version "<version>"`（官方工作流同样如此，见 `.github/workflows/release-desktop.yml:624`、`:899`）                   |
+| **Release 必须为非 prerelease 的 `latest`**                                 | 预发布/草稿不会被 `releases/latest` 返回，更新脚本取不到新版本                                                       | 发版后用 `gh release view --json isPrerelease,isDraft` 复核；稳定渠道本身也忽略 prerelease（`apps/desktop/src/updates/DesktopUpdates.ts:591`） |
+| 公开 Fork 泄露凭据                                                          | 密钥外泄                                                                                                             | 仓库不放任何密钥；推送前 `git diff` 自查；文档中不写 Token                                                                                     |
+
+### 6.2 Agent 上下文预算（`AgentContextBudget.test.ts:169`）
+
+- 测试把三项实测值与 `apps/server/src/provider/agentContextBudget.json` 逐字节比对（当前 `mcpToolListJsonBytes` 为 64165）。任何进入 `McpHttpServer.layerTools`（`McpHttpServer.ts:1669`）且对线程可见的工具都会让该值上升，测试即失败。
+- 上游的 `.github/workflows/agent-context-budget.yml` 还会阻止预算值相对基线增长（除非加 `agent-context-increase` 标签）。
+- **M1 对策**：Swarm 的 MCP 工具注册在 `layerTools` **之外**（`McpHttpServer.ts:1952-1956` 的 `layer`），并用独立的可见性门控保证非 Swarm 参与者的真实上下文成本为零；Swarm 工具自身的字节上限由专属测试锁定。详见 M1 规格 §2。
+
+### 6.3 RPC 权限穷举
+
+- `apps/server/src/auth/RpcAuthorization.ts:268` 以 `satisfies Readonly<Record<WsRpcMethod, AuthEnvironmentScope>>` 穷举全部 WS 方法：新增 RPC 若未登记作用域，类型检查直接失败；运行时 `requiredScopeForRpcMethod`（`:270-279`）也会抛错。
+- `packages/contracts/src/clientRpcPermissions.ts:21` 的 `CLIENT_GUARDED_RPC_SCOPES` 是客户端增量执法表：所有变更类 RPC 都要登记。
+- `apps/server/src/ws.ts:1206-1209` 注释说明处理器按前缀拆成两组以规避 TypeScript 实例化上限；新增 9 个 `swarm.*` 方法会落入 `OtherWsRpcGroup`，若出现类型实例化报错，把 `"swarm"` 加入 `SPLIT_WS_RPC_PREFIXES`（`:1211-1218`，1 行）。
+
+### 6.4 MCP 注册规范
+
+- 自定义 lint 规则 `t3code/no-raw-mcp-registration`（`vite.config.ts:509`）只对 `apps/server/src/mcp/McpHttpServer.ts` 关闭（`:646-649`）。其他文件只能通过 `McpToolAccess.toLayer` 构建处理器，并调用 `McpHttpServer.toolkitRegistration`（`McpHttpServer.ts:1518`）完成注册。
+- 线程绑定工具（如 `McpToolAccess.actsAsCaller`）的 `EnabledWhen` 注解必须在 `McpToolAccess.ts:446-449` 的 `THREAD_ONLY` 白名单内，否则启动时 `Effect.die`（`:469-475`）。
+
+### 6.5 前端与静态检查（M2 起）
+
+| 检查                        | 要求                                                                                                                                   |
+| :-------------------------- | :------------------------------------------------------------------------------------------------------------------------------------- |
+| React Compiler              | 不手写 `useMemo` / `useCallback`；effect 只用于同步外部系统，派生在渲染中完成，动作在事件处理器中完成（见根目录 `AGENTS.md`「Taste」） |
+| knip（`vp run knip:check`） | 未被使用的导出会被报出：Swarm 契约通过 `export *` 暴露的每个符号都必须有消费者                                                         |
+| i18n（`vp run i18n:check`） | 用户可见文案必须同时写入 `apps/web/src/i18n/translations` 下全部语言文件，键名一致                                                     |
+| Effect 类型检查             | `vp run check` 通过 `effect-tsgo vp check` 运行；服务一律 `Effect.fn("Service.operation")` 命名                                        |
+| `shadcn/no-restyle`         | 不得在 Swarm 组件内覆盖 `apps/web/src/components/ui` 导出组件的样式                                                                    |
+| 翻译预算                    | 模型可见文本（MCP 工具描述、Swarm 唤醒模板）改动前先读 `evals/README.md`                                                               |
+
+### 6.6 其他
+
+- 子代理不得访问 `~/.t3/userdata/`；需要测试数据时复制 `statev2.sqlite`（不复制 `state.sqlite`）。
+- 待拍板事项（需 Coordinator 决定后更新本文档）：
+  1. `apps/web/src/lib/bootError.ts:5` 的问题反馈链接是否改指 `xieyh2002/t3code`。
+  2. M1 阶段 `swarm` 工具对「非 Swarm 参与者的顶层线程」是否默认可见（见 M1 规格 §2.6）。
+  3. 是否允许用户通过面板显式点名使用护栏外的模型（见 M1 规格 §3.4）。
+
+---
+
+## 7. 文档维护约定
+
+- 每个波次结束由 Coordinator 更新 §4 的状态与 §4.2 进展日志；挂载点行号在上游同步后重新实读并刷新 §5。
+- 新增架构决策按 `ADR-00N` 追加到 §2；推翻旧决策时改写旧条目的状态与指向，不叠加叙述。
+- 本文档只记录「读代码得不到的信息」：决策理由、跨模块约束、行号台账。实现细节以代码与 M1 规格为准，不在此重复。
