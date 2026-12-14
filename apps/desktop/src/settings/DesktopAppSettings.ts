@@ -36,6 +36,7 @@ export type CustomFrontend = typeof CustomFrontend.Type;
 export interface DesktopSettings {
   readonly customFrontend: CustomFrontend | null;
   readonly localEnvironmentEnabled: boolean;
+  readonly linuxGlassWindow: boolean;
   readonly linuxPasswordStore: LinuxPasswordStorePreference;
   readonly mainWindowBounds: DesktopWindowBounds | null;
   readonly mainWindowMaximized: boolean;
@@ -78,6 +79,7 @@ export const DEFAULT_MAIN_WINDOW_SIZE = {
 export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   customFrontend: null,
   localEnvironmentEnabled: true,
+  linuxGlassWindow: false,
   linuxPasswordStore: DEFAULT_LINUX_PASSWORD_STORE,
   mainWindowBounds: null,
   mainWindowMaximized: false,
@@ -106,6 +108,7 @@ const optionalReadableKey = <S extends Schema.Top>(schema: S) =>
 const DesktopSettingsDocument = Schema.Struct({
   customFrontend: optionalReadableKey(CustomFrontend),
   localEnvironmentEnabled: optionalReadableKey(Schema.Boolean),
+  linuxGlassWindow: optionalReadableKey(Schema.Boolean),
   linuxPasswordStore: optionalReadableKey(Schema.Unknown),
   mainWindowBounds: optionalReadableKey(Schema.NullOr(DesktopWindowBoundsDocument)),
   mainWindowMaximized: optionalReadableKey(Schema.Boolean),
@@ -239,6 +242,7 @@ function normalizeDesktopSettingsDocument(
   return {
     customFrontend: parsed.customFrontend ?? null,
     localEnvironmentEnabled: parsed.localEnvironmentEnabled !== false,
+    linuxGlassWindow: parsed.linuxGlassWindow === true,
     linuxPasswordStore: normalizeLinuxPasswordStorePreference(parsed.linuxPasswordStore),
     mainWindowBounds,
     mainWindowMaximized: mainWindowBounds !== null && parsed.mainWindowMaximized === true,
@@ -266,6 +270,7 @@ function toDesktopSettingsDocument(
   if (settings.localEnvironmentEnabled !== defaults.localEnvironmentEnabled) {
     document.localEnvironmentEnabled = settings.localEnvironmentEnabled;
   }
+  if (settings.linuxGlassWindow) document.linuxGlassWindow = true;
 
   if (settings.linuxPasswordStore !== defaults.linuxPasswordStore) {
     document.linuxPasswordStore = settings.linuxPasswordStore;

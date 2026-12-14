@@ -166,6 +166,7 @@ import {
   clipboardImageNotReady,
 } from "./composerAttachmentFiles";
 import { prepareImageForAttachment } from "../../lib/imageCompression";
+import { rememberWaylandPasteSnapshot } from "../../lib/waylandPaste";
 import {
   releaseAttachmentUpload,
   releaseDraftAttachment,
@@ -3725,6 +3726,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     readClipboard: (plainTextOnly: boolean) => PastedComposerClipboard,
   ) => {
     const { files, folders, unreadyImages } = splitTransferredFiles(event.clipboardData);
+    rememberWaylandPasteSnapshot(event, files);
     const bypassAutoAttachment = consumePasteAsTextShortcut(pasteAsTextShortcutUntilRef);
     if (
       clipboardImageNotReady({

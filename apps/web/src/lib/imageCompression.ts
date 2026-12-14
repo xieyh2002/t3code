@@ -24,6 +24,7 @@ import type {
   ImageWorkerResults,
   ImageWorkerTask,
 } from "./imageCompression.worker";
+import { compressWithWaylandPngFallback as compressPaste } from "./waylandPaste";
 
 const MAX_DIMENSION = IMAGE_ATTACHMENT_MAX_EDGE;
 /** Attachment contracts cap names at 255 characters. */
@@ -661,7 +662,7 @@ export async function prepareImageForAttachment(
   file: File,
   maxBytes: number,
 ): Promise<CompressImageFileResult> {
-  if (!isHeicImageFile(file)) return compressImageToByteLimit(file, maxBytes);
+  if (!isHeicImageFile(file)) return compressPaste(file, maxBytes, compressImageToByteLimit);
   const prepared = await prepareHeicImage(file).image;
   if (!prepared.ok || prepared.file.size <= maxBytes) return prepared;
   const result = await compressImageToByteLimit(prepared.file, maxBytes, {

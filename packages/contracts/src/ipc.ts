@@ -21,6 +21,7 @@ import type {
   DesktopAppActivationRequest,
   DesktopAppActivationResponse,
 } from "./desktopAppActivation.ts";
+import type { WindowControlAction, WindowControlsState } from "./desktopWindowControls.ts";
 
 export interface ContextMenuItem<T extends string = string> {
   id: T;
@@ -1165,6 +1166,10 @@ export interface DesktopBridge {
   getPreferredSystemLanguages: () => readonly string[];
   /** False when the OS turned off middle-click PRIMARY paste (`gtk-enable-primary-paste`). */
   getPrimaryPasteEnabled?: () => boolean;
+  getWindowControlsState: () => WindowControlsState;
+  windowControl: (action: WindowControlAction) => Promise<void>;
+  onWindowControlsStateChange: (listener: (state: WindowControlsState) => void) => () => void;
+  readClipboardPngSnapshot?: () => Promise<Uint8Array | null>;
   getLocalEnvironmentBootstraps: () => readonly DesktopEnvironmentBootstrap[];
   getLocalEnvironmentEnabled: () => boolean;
   setLocalEnvironmentEnabled: (enabled: boolean) => Promise<void>;
