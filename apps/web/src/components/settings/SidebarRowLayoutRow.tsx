@@ -34,6 +34,7 @@ import {
 import { createPortal } from "react-dom";
 import { useAtomValue } from "@effect/atom-react";
 import { ProviderInstanceId } from "@t3tools/contracts";
+import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 
 import * as Schema from "effect/Schema";
 
@@ -49,7 +50,10 @@ import {
   useEnvironmentMachines,
   usePrimaryEnvironmentId,
 } from "../../state/environments";
-import { projectGroupsSpanEnvironments } from "../../sidebarProjectGrouping";
+import {
+  projectGroupsSpanEnvironments,
+  type SidebarProjectSnapshot,
+} from "../../sidebarProjectGrouping";
 import { sidebarProviderEntriesAtom } from "../Sidebar";
 import { SidebarPointerSensor } from "../Sidebar.pointer";
 import { SidebarThreadRow } from "../sidebar/SidebarThreadRow";
@@ -59,11 +63,14 @@ import {
 } from "@t3tools/client-runtime/thread-row-preview-threads";
 
 import { cn } from "~/lib/utils";
-import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
+import {
+  getClientSettings,
+  updateClientSettings,
+  useClientSettings,
+} from "../../hooks/useSettings";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import {
-  DEFAULT_SIDEBAR_ROW_LAYOUT,
   SIDEBAR_ROW_ITEMS,
   type SidebarRowItemForm,
   type SidebarRowItemId,
@@ -71,14 +78,19 @@ import {
   type SidebarRowLine,
   type SidebarRowToken,
   findSidebarRowToken,
+  hasSidebarRowLayoutOverrides,
+  hasStoredSidebarRowLayout,
   insertSidebarRowSpacer,
   isDefaultSidebarRowLayout,
   moveSidebarRowToken,
+  resolveProjectSidebarRowLayout,
   resolveSidebarRowLayout,
+  serializeSidebarRowLayout,
   setSidebarRowLineKept,
   setSidebarRowTokenForm,
   sidebarRowItemForms,
   storedSidebarRowLayout,
+  withProjectSidebarRowLayoutOverride,
 } from "../sidebar/sidebarRowLayout";
 import { Button } from "../ui/button";
 import {
@@ -106,9 +118,21 @@ import {
 } from "../ui/dialog";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+import { SidebarRowLayoutScope } from "./SidebarRowLayoutScope";
+import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
 
-function saveLayout(layout: SidebarRowLayout) {
-  updateClientSettings({ sidebarRowLayout: storedSidebarRowLayout(layout) });
+function resetDefaultLayout() {
+  void updateClientSettings({ sidebarRowLayout: {} });
+}
+
+function saveProjectLayout(projectKey: string, layout: SidebarRowLayout | null) {
+  void updateClientSettings({
+    sidebarRowLayoutOverrides: withProjectSidebarRowLayoutOverride(
+      getClientSettings().sidebarRowLayoutOverrides,
+      projectKey,
+      layout,
+    ),
+  });
 }
 
 function useItemLabel() {
@@ -123,81 +147,226 @@ export function SidebarRowLayoutRow() {
   const isDefault = isDefaultSidebarRowLayout(
     resolveSidebarRowLayout(useClientSettings((settings) => settings.sidebarRowLayout)),
   );
-  const reset = () => saveLayout(DEFAULT_SIDEBAR_ROW_LAYOUT);
-  const doneRef = useRef<HTMLButtonElement>(null);
-  const sensorRef = useRef<SidebarPointerSensor | null>(null);
+  const hasOverrides = useClientSettings((settings) =>
+    hasSidebarRowLayoutOverrides(settings.sidebarRowLayoutOverrides),
+  );
+  const resetLabel = gt`Reset the default thread row layout`;
   return (
     <SettingsRow
       {...searchableSetting("sidebar-row-layout")}
-      description={gt`Choose what sidebar thread cards show, and where.`}
+      description={
+        <>
+          <T>Choose the default thread row layout or customize it for a project.</T>
+          {hasOverrides && (
+            <>
+              {" "}
+              <T>Some projects use custom layouts.</T>
+            </>
+          )}
+        </>
+      }
       resetAction={
         isDefault ? null : (
           <SettingResetButton
-            ariaLabel={gt`Reset sidebar thread rows to default`}
-            onClick={reset}
+            ariaLabel={resetLabel}
+            tooltip={resetLabel}
+            onClick={resetDefaultLayout}
           />
         )
       }
-      control={
-        <Dialog
-          onOpenChange={(open) => {
-            // The editor stays mounted during the exit transition.
-            if (!open) sensorRef.current?.cancel();
+      control={<SidebarRowLayoutDialog />}
+    />
+  );
+}
+
+export function ProjectSidebarRowLayoutRow({
+  projectGroup,
+}: {
+  projectGroup: SidebarProjectSnapshot;
+}) {
+  const gt = useGT();
+  const { projectKey } = projectGroup;
+  const hasOverride = useClientSettings((settings) =>
+    hasStoredSidebarRowLayout(settings.sidebarRowLayoutOverrides?.[projectKey]),
+  );
+  const resetLabel = gt`Use the default thread row layout for this project`;
+  return (
+    <SettingsRow
+      title={gt`Sidebar thread rows`}
+      description={
+        hasOverride
+          ? gt`This project uses a custom layout.`
+          : gt`This project uses the default layout.`
+      }
+      resetAction={
+        hasOverride ? (
+          <SettingResetButton
+            ariaLabel={resetLabel}
+            tooltip={resetLabel}
+            onClick={() => saveProjectLayout(projectKey, null)}
+          />
+        ) : null
+      }
+      control={<SidebarRowLayoutDialog initialProjectKey={projectKey} />}
+    />
+  );
+}
+
+export function SidebarRowLayoutDialog(props: {
+  initialProjectKey?: string | null;
+  trigger?: ReactNode;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+}) {
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = props.open ?? internalOpen;
+  const [opening, setOpening] = useState({ open, count: 0 });
+  if (opening.open !== open) {
+    setOpening({ open, count: open ? opening.count + 1 : opening.count });
+  }
+  const sensorRef = useRef<SidebarPointerSensor | null>(null);
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        // The editor stays mounted during the exit transition.
+        if (!nextOpen) sensorRef.current?.cancel();
+        if (props.open === undefined) setInternalOpen(nextOpen);
+        props.onOpenChange?.(nextOpen);
+      }}
+    >
+      {props.trigger ?? (
+        <DialogTrigger
+          render={<Button type="button" variant="outline" size="sm" className="w-full sm:w-40" />}
+        >
+          <T>Customize</T>
+        </DialogTrigger>
+      )}
+      <DialogPopup className="max-w-3xl">
+        <DialogHeader>
+          <DialogTitle>
+            <T>Sidebar thread rows</T>
+          </DialogTitle>
+          <DialogDescription>
+            <T>Choose what each thread row shows, and where.</T>
+          </DialogDescription>
+        </DialogHeader>
+        <SidebarRowLayoutDialogBody
+          key={opening.count}
+          initialProjectKey={props.initialProjectKey ?? null}
+          sensorRef={sensorRef}
+        />
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
+function SidebarRowLayoutDialogBody({
+  initialProjectKey,
+  sensorRef,
+}: {
+  initialProjectKey: string | null;
+  sensorRef: RefObject<SidebarPointerSensor | null>;
+}) {
+  const [selectedProjectKey, setSelectedProjectKey] = useState(initialProjectKey);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const groups = useSettingsProjectGroups();
+  const storedLayout = useClientSettings((settings) => settings.sidebarRowLayout);
+  const overrides = useClientSettings((settings) => settings.sidebarRowLayoutOverrides);
+  const doneRef = useRef<HTMLButtonElement>(null);
+  const selectedProject = groups.find((group) => group.projectKey === selectedProjectKey) ?? null;
+  const projectOverride = selectedProjectKey === null ? undefined : overrides?.[selectedProjectKey];
+  const layout = resolveProjectSidebarRowLayout(storedLayout, projectOverride);
+  const isDefaultScope = selectedProjectKey === null;
+  const canEdit = isDefaultScope || selectedProject !== null;
+  const canReset = isDefaultScope
+    ? !isDefaultSidebarRowLayout(layout)
+    : selectedProject !== null && hasStoredSidebarRowLayout(projectOverride);
+  const changeScope = (projectKey: string | null) => {
+    if (projectKey === selectedProjectKey) return;
+    sensorRef.current?.cancel();
+    setSelectedId(null);
+    setSelectedProjectKey(projectKey);
+  };
+  const onSaveLayout = (next: SidebarRowLayout) => {
+    if (isDefaultScope) {
+      void updateClientSettings({ sidebarRowLayout: storedSidebarRowLayout(next) });
+    } else if (selectedProject !== null) {
+      saveProjectLayout(selectedProject.projectKey, next);
+    }
+  };
+  const resolveSavedLayout = (next: SidebarRowLayout) =>
+    isDefaultScope
+      ? resolveSidebarRowLayout(storedSidebarRowLayout(next))
+      : resolveProjectSidebarRowLayout(storedLayout, serializeSidebarRowLayout(next));
+
+  return (
+    <>
+      <DialogPanel>
+        <SidebarRowLayoutScope
+          groups={groups}
+          overrides={overrides}
+          selectedProject={selectedProject}
+          selectedProjectKey={selectedProjectKey}
+          onChange={changeScope}
+        />
+        {canEdit && (
+          <>
+            <section className="flex flex-col gap-2">
+              <PreviewSidebar
+                layout={layout}
+                project={selectedProject}
+                selectedId={selectedId}
+                onSelect={(id) => setSelectedId((current) => (current === id ? null : id))}
+              />
+            </section>
+            <SidebarRowLayoutEditor
+              key={selectedProjectKey}
+              layout={layout}
+              onSaveLayout={onSaveLayout}
+              resolveSavedLayout={resolveSavedLayout}
+              sensorRef={sensorRef}
+            />
+          </>
+        )}
+      </DialogPanel>
+      <DialogFooter variant="bare" className="flex-row justify-between sm:justify-between">
+        <Button
+          type="button"
+          variant="ghost"
+          disabled={!canReset}
+          onClick={() => {
+            if (isDefaultScope) resetDefaultLayout();
+            else if (selectedProject !== null) saveProjectLayout(selectedProject.projectKey, null);
+            // Reset disables itself, which would drop focus out of the dialog.
+            doneRef.current?.focus();
           }}
         >
-          <DialogTrigger
-            render={<Button type="button" variant="outline" size="sm" className="w-full sm:w-40" />}
-          >
-            <T>Customize</T>
-          </DialogTrigger>
-          <DialogPopup className="max-w-3xl">
-            <DialogHeader>
-              <DialogTitle>
-                <T>Sidebar thread rows</T>
-              </DialogTitle>
-              <DialogDescription>
-                <T>Choose what each thread row shows, and where.</T>
-              </DialogDescription>
-            </DialogHeader>
-            <DialogPanel>
-              <SidebarRowLayoutEditor sensorRef={sensorRef} />
-            </DialogPanel>
-            <DialogFooter variant="bare">
-              <Button
-                type="button"
-                variant="ghost"
-                disabled={isDefault}
-                onClick={() => {
-                  reset();
-                  // Reset disables itself, which would drop focus out of the dialog.
-                  doneRef.current?.focus();
-                }}
-              >
-                <T>Reset</T>
-              </Button>
-              <DialogClose render={<Button ref={doneRef} type="button" />}>
-                <T>Done</T>
-              </DialogClose>
-            </DialogFooter>
-          </DialogPopup>
-        </Dialog>
-      }
-    />
+          {isDefaultScope ? <T>Reset</T> : <T>Use default</T>}
+        </Button>
+        <DialogClose render={<Button ref={doneRef} type="button" />}>
+          <T>Done</T>
+        </DialogClose>
+      </DialogFooter>
+    </>
   );
 }
 
 const LINES = ["top", "middle", "bottom", "hidden"] as const;
 
 function SidebarRowLayoutEditor({
+  layout,
+  onSaveLayout,
+  resolveSavedLayout,
   sensorRef,
 }: {
+  layout: SidebarRowLayout;
+  onSaveLayout: (layout: SidebarRowLayout) => void;
+  resolveSavedLayout: (layout: SidebarRowLayout) => SidebarRowLayout;
   sensorRef: RefObject<SidebarPointerSensor | null>;
 }) {
   const gt = useGT();
   const label = useItemLabel();
-  const layout = resolveSidebarRowLayout(
-    useClientSettings((settings) => settings.sidebarRowLayout),
-  );
   // Nothing moves while dragging: an insertion mark shows the drop spot, and the layout changes once
   // on drop. Positions are measured when the drag starts so the mark cannot shift its own target.
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -205,6 +374,7 @@ function SidebarRowLayoutEditor({
   const geometryRef = useRef<DragGeometry | null>(null);
   const releaseRef = useRef<{ x: number; y: number } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const spacerButtonRef = useRef<HTMLButtonElement>(null);
   const focusKeyRef = useRef<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const targetAt = (key: string, point: { x: number; y: number }) => {
@@ -283,8 +453,15 @@ function SidebarRowLayoutEditor({
     const current = dragRef.current;
     const release = releaseRef.current;
     const target = current && release ? targetAt(current.key, release) : current?.target;
-    if (current && target)
-      saveLayout(moveSidebarRowToken(layout, current.key, target.line, target.index));
+    const source = current && findSidebarRowToken(layout, current.key);
+    if (
+      current &&
+      source &&
+      target &&
+      (source.line !== target.line || source.index !== target.index)
+    ) {
+      onSaveLayout(moveSidebarRowToken(layout, current.key, target.line, target.index));
+    }
     endDrag();
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A moved item remounts in its new line; refocus it before workspace focus recovery scrolls to an older control.
@@ -322,22 +499,23 @@ function SidebarRowLayoutEditor({
     event.preventDefault();
     if (target === null) return;
     const next = moveSidebarRowToken(layout, key, target.line, target.index);
+    const saved = resolveSavedLayout(next);
+    const moved = findSidebarRowToken(next, key);
     const item = label(found.token.id);
-    if (findSidebarRowToken(next, key) === null) {
+    if (moved === null) {
       // A spacer moved to Hidden is removed, so focus goes to what now sits in its place.
-      const saved = resolveSidebarRowLayout(storedSidebarRowLayout(next))[found.line];
-      focusKeyRef.current = (saved[found.index] ?? saved[found.index - 1])?.key ?? null;
+      const line = saved[found.line];
+      focusKeyRef.current = (line[found.index] ?? line[found.index - 1])?.key ?? null;
+      if (focusKeyRef.current === null) spacerButtonRef.current?.focus({ preventScroll: true });
       setAnnouncement(gt`Removed ${{ item }}.`);
     } else {
       // Saving renumbers spacers by position, so focus the token now at the moved one's place.
-      const moved = findSidebarRowToken(next, key)!;
-      focusKeyRef.current =
-        resolveSidebarRowLayout(storedSidebarRowLayout(next))[moved.line][moved.index]?.key ?? key;
+      focusKeyRef.current = saved[moved.line][moved.index]?.key ?? key;
       setAnnouncement(
-        gt`${{ item }} moved to ${{ line: lineLabels[target.line] }}, position ${{ position: (findSidebarRowToken(next, key)?.index ?? 0) + 1 }} of ${{ count: next[target.line].length }}.`,
+        gt`${{ item }} moved to ${{ line: lineLabels[target.line] }}, position ${{ position: moved.index + 1 }} of ${{ count: next[target.line].length }}.`,
       );
     }
-    saveLayout(next);
+    onSaveLayout(next);
   };
   const draggedToken = drag ? findSidebarRowToken(layout, drag.key)?.token : undefined;
   const lineLabels: Record<SidebarRowLine, string> = {
@@ -379,19 +557,17 @@ function SidebarRowLayoutEditor({
           {announcement}
         </div>
         <section className="flex flex-col gap-2">
-          <PreviewSidebar layout={layout} />
-        </section>
-        <section className="flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs text-muted-foreground">
               <T>Layout · drag items to move them</T>
             </span>
             <Button
+              ref={spacerButtonRef}
               type="button"
               size="xs"
               variant="ghost-muted"
               onClick={() =>
-                saveLayout(
+                onSaveLayout(
                   insertSidebarRowSpacer(layout, "bottom", Number.POSITIVE_INFINITY).layout,
                 )
               }
@@ -412,6 +588,7 @@ function SidebarRowLayoutEditor({
                 insertAt={drag?.target?.line === line ? drag.target.index : null}
                 refusesDrag={line === "hidden" && draggedToken?.id === "title"}
                 onKeyMove={moveWithKey}
+                onSaveLayout={onSaveLayout}
               />
             ))}
           </div>
@@ -422,7 +599,7 @@ function SidebarRowLayoutEditor({
             hidden, the status stays at the end of the top line.
           </T>
         </p>
-        <RowHeightChoice layout={layout} />
+        <RowHeightChoice layout={layout} onSaveLayout={onSaveLayout} />
       </div>
       {/* The dialog animates with a transform, which would offset a fixed overlay inside it.
           Outside it, the overlay must let the release through, or the next click closes the dialog. */}
@@ -448,6 +625,7 @@ function Lane(props: {
   insertAt: number | null;
   refusesDrag: boolean;
   onKeyMove: (key: string, event: ReactKeyboardEvent) => void;
+  onSaveLayout: (layout: SidebarRowLayout) => void;
 }) {
   const hidden = props.line === "hidden";
   // The insertion index skips the dragged item, matching how a move removes it first.
@@ -465,6 +643,7 @@ function Lane(props: {
         line={props.line}
         dragging={token.key === props.draggingKey}
         onKeyMove={props.onKeyMove}
+        onSaveLayout={props.onSaveLayout}
       />,
     );
   }
@@ -500,6 +679,7 @@ function DraggableChip(props: {
   line: SidebarRowLine;
   dragging: boolean;
   onKeyMove: (key: string, event: ReactKeyboardEvent) => void;
+  onSaveLayout: (layout: SidebarRowLayout) => void;
 }) {
   const gt = useGT();
   const label = useItemLabel();
@@ -539,7 +719,12 @@ function DraggableChip(props: {
       )}
     >
       {tooltip}
-      <ItemFormMenu layout={props.layout} token={props.token} name={name} />
+      <ItemFormMenu
+        layout={props.layout}
+        token={props.token}
+        name={name}
+        onSaveLayout={props.onSaveLayout}
+      />
     </span>
   );
 }
@@ -558,7 +743,12 @@ function useFormLabel() {
 }
 
 /** Icon only keeps a name, such as a computer's, off the sidebar; hover still shows it. */
-function ItemFormMenu(props: { layout: SidebarRowLayout; token: SidebarRowToken; name: string }) {
+function ItemFormMenu(props: {
+  layout: SidebarRowLayout;
+  token: SidebarRowToken;
+  name: string;
+  onSaveLayout: (layout: SidebarRowLayout) => void;
+}) {
   const gt = useGT();
   const formLabel = useFormLabel();
   return (
@@ -581,7 +771,7 @@ function ItemFormMenu(props: { layout: SidebarRowLayout; token: SidebarRowToken;
           <MenuRadioGroup
             value={props.token.form}
             onValueChange={(form: SidebarRowItemForm) =>
-              saveLayout(setSidebarRowTokenForm(props.layout, props.token.key, form))
+              props.onSaveLayout(setSidebarRowTokenForm(props.layout, props.token.key, form))
             }
           >
             {sidebarRowItemForms(props.token.id).map((form) => (
@@ -690,10 +880,16 @@ function PreviewWidthHandle(props: {
 }
 
 /** Sample threads drawn by the sidebar's own row, so the preview cannot drift from the sidebar. */
-function PreviewSidebar(props: { layout: SidebarRowLayout }) {
+function PreviewSidebar(props: {
+  layout: SidebarRowLayout;
+  project: SidebarProjectSnapshot | null;
+  selectedId: string | null;
+  onSelect: (id: string | null) => void;
+}) {
   const gt = useGT();
   const m = useMessages();
-  const environmentId = usePrimaryEnvironmentId();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const environmentId = props.project?.environmentId ?? primaryEnvironmentId;
   const multiplePullRequestsSupported = useSupportsMultiplePullRequests(environmentId);
   const environments = useEnvironmentIdentities();
   const machines = useEnvironmentMachines();
@@ -702,7 +898,6 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
   const spansEnvironments = projectGroupsSpanEnvironments(useSidebarProjectGroups());
   const [several, setSeveral] = useState<boolean | null>(null);
   const [seed, setSeed] = useState<number | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
   // Starts at the sidebar's own width, so the preview wraps and truncates where the sidebar does.
   const [width, setWidth] = useState(readSidebarWidth);
   const [now] = useState(() => Date.now());
@@ -711,6 +906,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
   const threads = previewThreads({
     environmentId,
     providerInstanceId: ProviderInstanceId.make(entries.keys().next().value ?? "codex"),
+    project: props.project,
     resolve: m,
     now,
     random: seed === null ? null : seededPreviewRandom(seed),
@@ -720,6 +916,9 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
   const { layout } = props;
   const localLabel =
     environments.find((environment) => environment.environmentId === environmentId)?.label ?? null;
+  const projectIconFallbacks = props.project
+    ? groupIconFallbacks(props.project.memberProjects, props.project)
+    : undefined;
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
@@ -766,7 +965,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
               event.stopPropagation();
               const row = (event.target as Element).closest<HTMLElement>("[data-thread-item]");
               const id = row?.dataset.threadItem?.split(":").at(-1) ?? null;
-              setSelectedId((current) => (current === id ? null : id));
+              props.onSelect(id);
             }}
             onContextMenuCapture={(event) => {
               event.preventDefault();
@@ -795,7 +994,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
                 sweepAction={null}
                 snoozeWakeLabelText={null}
                 wokeAt={sample.wokeAt}
-                isActive={sample.thread.id === selectedId}
+                isActive={sample.thread.id === props.selectedId}
                 isRouteThread={false}
                 readOpensPullRequestsInRightPanel={() => false}
                 jumpLabel={null}
@@ -810,7 +1009,8 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
                     : (machines.get(environmentId) ?? "server")
                 }
                 project={sample.project}
-                projectDisplayName={sample.project.title}
+                projectDisplayName={props.project?.displayName ?? sample.project.title}
+                projectIconFallbacks={projectIconFallbacks}
                 providerEntryByInstanceId={entries}
                 timestampFormat={timestampFormat}
                 onThreadClick={noop}
@@ -874,11 +1074,14 @@ function ItemFace(props: { token: SidebarRowToken }) {
 }
 
 /** Two sketched choices: rows that fold empty lines, or rows that all keep every line. */
-function RowHeightChoice(props: { layout: SidebarRowLayout }) {
+function RowHeightChoice(props: {
+  layout: SidebarRowLayout;
+  onSaveLayout: (layout: SidebarRowLayout) => void;
+}) {
   const gt = useGT();
   const fixed = props.layout.keepLines.length > 0;
   const setFixed = (kept: boolean) =>
-    saveLayout(
+    props.onSaveLayout(
       setSidebarRowLineKept(setSidebarRowLineKept(props.layout, "middle", kept), "bottom", kept),
     );
   return (

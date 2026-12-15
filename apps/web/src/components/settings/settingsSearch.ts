@@ -436,6 +436,7 @@ const SETTINGS_SEARCH_ITEMS = [
       msg(
         "customize layout sidebar thread row card line branch worktree environment machine project pull request issues terminals agents hide move",
       ),
+      msg("sidebar layout per project project override default all projects"),
     ],
   },
   {
