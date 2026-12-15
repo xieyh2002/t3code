@@ -1634,3 +1634,83 @@ it.effect.each(["换模", "直接唤醒", "防抖投递"])("%s成功后中断仍
     }).pipe(Effect.provide(fixture.layer));
   }),
 );
+
+it.effect.each(["stopped", "completed"] as const)(
+  "终态 %s 拒绝切换模型和合流操作，暂停状态仍允许",
+  (terminalStatus) =>
+    Effect.gen(function* () {
+      const fixture = yield* harness;
+      yield* Effect.gen(function* () {
+        const service = yield* SwarmService.SwarmService;
+        const store = yield* SwarmStore.SwarmStore;
+        const { id: swarmId } = yield* initCoordinator(service);
+        const caller = { kind: "coordinator" as const, swarmId };
+        const [front] = yield* service.addMembers({
+          caller,
+          swarmId,
+          members: [{ name: "front", preset: "frontend", task: "页面" }],
+        });
+        if (!front) return yield* Effect.die("缺少成员");
+        yield* store.updateMember({ memberId: front.id, status: "waiting" });
+        yield* service.mergeControl({ caller, swarmId, memberName: "front", action: "begin" });
+        yield* store.updateSwarm({ swarmId, status: "paused" });
+
+        const switchedPaused = yield* service.switchModel({
+          caller,
+          swarmId,
+          memberName: "front",
+          target: {
+            role: "implementation",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            model: "gpt-6.3-astra",
+            options: [{ id: "reasoningEffort", value: "low" }],
+          },
+        });
+        expect(switchedPaused.model).toBe("gpt-6.3-astra");
+
+        const abortedPaused = yield* service.mergeControl({
+          caller,
+          swarmId,
+          memberName: "front",
+          action: "abort",
+        });
+        expect(abortedPaused.find((m) => m.id === front.id)?.mergeStartedAt).toBeNull();
+        yield* service.mergeControl({ caller, swarmId, memberName: "front", action: "begin" });
+
+        const beforeDispatched = (yield* Ref.get(fixture.dispatched)).length;
+        const beforeMerging = (yield* store.listMembers(swarmId)).find(
+          (m) => m.id === front.id,
+        )?.mergeStartedAt;
+        expect(beforeMerging).toBeTruthy();
+
+        yield* store.updateSwarm({ swarmId, status: terminalStatus });
+
+        const modelAttempt = yield* failureOf(
+          service.switchModel({
+            caller,
+            swarmId,
+            memberName: "front",
+            target: {
+              role: "implementation",
+              providerInstanceId: ProviderInstanceId.make("codex"),
+              model: "gpt-6.2-sol",
+              options: [{ id: "reasoningEffort", value: "high" }],
+            },
+          }),
+        );
+        expect(modelAttempt.code).toBe("swarm_halted");
+        expect(yield* Ref.get(fixture.dispatched)).toHaveLength(beforeDispatched);
+
+        for (const action of ["begin", "done", "abort"] as const) {
+          const mergeAttempt = yield* failureOf(
+            service.mergeControl({ caller, swarmId, memberName: "front", action }),
+          );
+          expect(mergeAttempt.code).toBe("swarm_halted");
+        }
+        const afterMember = (yield* store.listMembers(swarmId)).find((m) => m.id === front.id);
+        expect(afterMember?.model).toBe("gpt-6.3-astra");
+        expect(afterMember?.mergeStartedAt).toEqual(beforeMerging);
+        expect(afterMember?.mergedAt).toBeNull();
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+);

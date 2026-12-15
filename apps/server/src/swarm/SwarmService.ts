@@ -226,6 +226,16 @@ const make = Effect.gen(function* () {
     return swarm;
   });
 
+  const requireMutableSwarm = Effect.fn("SwarmService.requireMutableSwarm")(function* (
+    swarmId: SwarmId,
+  ) {
+    const swarm = yield* requireSwarm(swarmId);
+    if (swarm.status === "stopped" || swarm.status === "completed") {
+      return yield* new SwarmFailure({ code: "swarm_halted", message: "Swarm 已结束。" });
+    }
+    return swarm;
+  });
+
   const requireSameSwarm = Effect.fn("SwarmService.requireSameSwarm")(function* (
     caller: SwarmCaller,
     swarmId: SwarmId,
@@ -479,7 +489,7 @@ const make = Effect.gen(function* () {
     }) {
       yield* requireSameSwarm(input.caller, input.swarmId);
       yield* requireCoordinator(input.caller, input.swarmId);
-      const swarm = yield* requireSwarm(input.swarmId);
+      const swarm = yield* requireMutableSwarm(input.swarmId);
       if (swarm.status !== "active") {
         return yield* new SwarmFailure({ code: "swarm_halted", message: "Swarm 已暂停或结束。" });
       }
@@ -988,7 +998,7 @@ const make = Effect.gen(function* () {
   }) {
     yield* requireSameSwarm(input.caller, input.swarmId);
     yield* requireCoordinator(input.caller, input.swarmId);
-    const swarm = yield* requireSwarm(input.swarmId);
+    const swarm = yield* requireMutableSwarm(input.swarmId);
     const roster = yield* store.listMembers(swarm.id);
     const member = roster.find(
       (candidate) => candidate.name === input.memberName && candidate.status !== "killed",
@@ -1003,7 +1013,8 @@ const make = Effect.gen(function* () {
     return yield* wakes.withMemberTurnLock(
       memberId,
       Effect.gen(function* () {
-        const current = (yield* store.listMembers(swarm.id)).find(
+        const latestSwarm = yield* requireMutableSwarm(swarm.id);
+        const current = (yield* store.listMembers(latestSwarm.id)).find(
           (candidate) => candidate.id === memberId,
         );
         if (!current || current.status === "killed")
@@ -1020,7 +1031,7 @@ const make = Effect.gen(function* () {
             message: `成员 ${current.name} 还没有分配线程，无法切换模型。`,
           });
         }
-        const parent = yield* loadProjection(swarm.parentThreadId);
+        const parent = yield* loadProjection(latestSwarm.parentThreadId);
         const route = yield* SwarmRouterGuard.validateTarget(
           {
             role: current.role,
@@ -1182,7 +1193,7 @@ const make = Effect.gen(function* () {
     }) {
       yield* requireSameSwarm(input.caller, input.swarmId);
       yield* requireCoordinator(input.caller, input.swarmId);
-      const swarm = yield* requireSwarm(input.swarmId);
+      const swarm = yield* requireMutableSwarm(input.swarmId);
       const roster = yield* store.listMembers(swarm.id);
       const member = roster.find(
         (candidate) => candidate.name === input.memberName && candidate.status !== "killed",
