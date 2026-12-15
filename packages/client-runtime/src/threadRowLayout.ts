@@ -117,7 +117,14 @@ export const MOBILE_DEFAULT_STORED_LAYOUT: DefaultStoredLayout = {
 };
 
 export function hasStoredSidebarRowLayout(stored: StoredSidebarRowLayout | undefined): boolean {
-  return stored !== undefined && SIDEBAR_ROW_LINES.some((line) => (stored[line]?.length ?? 0) > 0);
+  if (stored === undefined) return false;
+  for (const line of SIDEBAR_ROW_LINES) {
+    for (const value of stored[line] ?? []) {
+      const token = parseToken(value);
+      if (token !== null && !(token.id === "spacer" && line === "hidden")) return true;
+    }
+  }
+  return false;
 }
 
 export function resolveSidebarRowLayout(

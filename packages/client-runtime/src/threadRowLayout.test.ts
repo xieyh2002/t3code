@@ -165,27 +165,48 @@ describe("project sidebar row layout overrides", () => {
     expect(ids(resolved.hidden)).not.toContain("projectName");
   });
 
-  it("falls back to the global layout for empty or invalid project overrides", () => {
-    const customizedGlobal = moveSidebarRowToken(
-      resolveSidebarRowLayout({}),
-      "projectName",
-      "hidden",
-      Number.POSITIVE_INFINITY,
-    );
-    const globalStored = storedSidebarRowLayout(customizedGlobal);
-    const expected = resolveSidebarRowLayout(globalStored);
-    const overrides: ReadonlyArray<StoredSidebarRowLayoutOverrides[string] | undefined> = [
-      undefined,
-      {},
-      { top: [] },
-      { top: [], bottom: [] },
-    ];
-    for (const override of overrides) {
-      const resolved = resolveProjectSidebarRowLayout(globalStored, override);
-      expect(resolved).toEqual(expected);
-      expect(ids(resolved.hidden)).toContain("projectName");
-    }
-  });
+  it.each([
+    { name: "web", defaults: undefined },
+    { name: "mobile", defaults: MOBILE_DEFAULT_STORED_LAYOUT },
+  ])(
+    "falls back to the $name global layout for empty or invalid project overrides",
+    ({ defaults }) => {
+      const customizedGlobal = moveSidebarRowToken(
+        resolveSidebarRowLayout({}, defaults),
+        "projectName",
+        "hidden",
+        Number.POSITIVE_INFINITY,
+      );
+      const globalStored = storedSidebarRowLayout(customizedGlobal, defaults);
+      const expected = resolveSidebarRowLayout(globalStored, defaults);
+      const overrides: ReadonlyArray<StoredSidebarRowLayoutOverrides[string] | undefined> = [
+        undefined,
+        {},
+        { top: [] },
+        { top: [], bottom: [] },
+        { top: ["unknown"] },
+        { hidden: ["spacer"] },
+      ];
+      for (const override of overrides) {
+        const resolved = resolveProjectSidebarRowLayout(globalStored, override, defaults);
+        expect(resolved).toEqual(expected);
+        expect(ids(resolved.hidden)).toContain("projectName");
+        expect(resolved.keepLines).toEqual(expected.keepLines);
+        expect(
+          LINES.flatMap((line) =>
+            resolved[line].filter((token) => token.id === "spacer").map((token) => token.key),
+          ),
+        ).toEqual(
+          LINES.flatMap((line) =>
+            expected[line].filter((token) => token.id === "spacer").map((token) => token.key),
+          ),
+        );
+      }
+      expect(LINES.flatMap((line) => expected[line]).some((token) => token.id === "spacer")).toBe(
+        true,
+      );
+    },
+  );
 
   it("fills an item missing from an older project override from the global layout's line", () => {
     const globalLayout = moveSidebarRowToken(
