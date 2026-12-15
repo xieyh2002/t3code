@@ -5,7 +5,7 @@ import * as Option from "effect/Option";
 import * as Random from "effect/Random";
 
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
-import * as TarballInstall from "../swarm/tarballInstall.ts";
+import * as TarballInstall from "../crew/tarballInstall.ts";
 import { makeComponentLogger } from "./DesktopObservability.ts";
 
 // AppImage mounts change each run; the launcher must mount the image itself.

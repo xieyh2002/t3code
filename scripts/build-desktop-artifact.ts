@@ -44,10 +44,7 @@ import { loadRepoEnv } from "./lib/public-config.ts";
 import { selectDesktopRuntimeExternalDependencies } from "./lib/desktop-external-packages.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
 import { resolveTaggedSourceVersion } from "./lib/tagged-source-version.ts";
-import {
-  TARBALL_UPDATE_BUILD_ENV,
-  writeTarballUpdateManifest,
-} from "./swarm/tarball-post-build.ts";
+import { TARBALL_UPDATE_BUILD_ENV, writeTarballUpdateManifest } from "./crew/tarball-post-build.ts";
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";

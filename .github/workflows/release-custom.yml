@@ -2,16 +2,16 @@ name: Release custom Linux tarball
 
 # Fork-only release path: Linux x64 tar.gz, uploaded to this repository's Releases.
 # AppImage/deb stay with the upstream workflow; this one owns the tarball feed the
-# fork's desktop updater and the attached `t3-swarm-update.sh` script read.
+# fork's desktop updater and the attached `t3-crew-update.sh` script read.
 
 on:
   push:
     tags:
-      - "v*-swarm.*"
+      - "v*-crew.*"
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to build, for example 0.1.16-swarm.1"
+        description: "Version to build, for example 0.1.16-crew.1"
         required: true
         type: string
 
@@ -61,8 +61,8 @@ jobs:
           else
             version="${INPUT_VERSION:-}"
           fi
-          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-swarm\.[0-9]+$ ]]; then
-            echo "::error::Version '$version' must match ^<major>.<minor>.<patch>-swarm.<n>$"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-crew\.[0-9]+$ ]]; then
+            echo "::error::Version '$version' must match ^<major>.<minor>.<patch>-crew.<n>$"
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -176,10 +176,10 @@ jobs:
           ' "$manifest" "$archive"
 
           # Ship the installer as a release asset too, with its executable bit intact.
-          chmod 755 scripts/swarm/t3-swarm-update.sh
-          test -x scripts/swarm/t3-swarm-update.sh
-          cp scripts/swarm/t3-swarm-update.sh release/t3-swarm-update.sh
-          chmod 755 release/t3-swarm-update.sh
+          chmod 755 scripts/crew/t3-crew-update.sh
+          test -x scripts/crew/t3-crew-update.sh
+          cp scripts/crew/t3-crew-update.sh release/t3-crew-update.sh
+          chmod 755 release/t3-crew-update.sh
 
       - name: Publish release
         shell: bash
@@ -195,12 +195,12 @@ jobs:
             "release/T3-Code-${VERSION}-x64.tar.gz"
             "release/T3-Code-${VERSION}-x64.tar.gz.sha256"
             "release/latest-linux-tarball.json"
-            "release/t3-swarm-update.sh"
+            "release/t3-crew-update.sh"
           )
 
           bash "$RUNNER_TEMP/check-release.sh" "$TAG"
 
-          install_hint="Install or update with the attached installer: \`curl -fsSL ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${TAG}/t3-swarm-update.sh -o t3-swarm-update.sh \&\& bash t3-swarm-update.sh install ${VERSION}\`."
+          install_hint="Install or update with the attached installer: \`curl -fsSL ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${TAG}/t3-crew-update.sh -o t3-crew-update.sh \&\& bash t3-crew-update.sh install ${VERSION}\`."
 
             gh release create "$TAG" "${assets[@]}" \
               --target "$HEAD_SHA" \

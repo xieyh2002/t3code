@@ -111,7 +111,7 @@ jobs:
           echo "branch=$branch" >> "$GITHUB_OUTPUT"
           git checkout -B "$branch" "$BASE_SHA"
           if git merge --no-ff --no-commit "$TAG"; then
-            git commit -m "chore(swarm): sync ${TAG} from upstream"
+            git commit -m "chore(crew): sync ${TAG} from upstream"
             echo "clean=true" >> "$GITHUB_OUTPUT"
           else
             git diff --name-only --diff-filter=U > "$RUNNER_TEMP/conflicts.txt" || true
@@ -172,7 +172,7 @@ jobs:
             echo "Merges upstream \`$TAG\` into \`swarm-dev\` on top of \`$BASE_SHA\`."
             echo
             echo "Automated by \`.github/workflows/sync-upstream.yml\`. Review the fork's Linux tarball"
-            echo "paths before merging: \`scripts/swarm/\`, \`apps/desktop/src/swarm/\`, and the thin"
+            echo "paths before merging: \`scripts/crew/\`, \`apps/desktop/src/crew/\`, and the thin"
             echo "mount points in \`apps/desktop/src/updates/DesktopUpdates.ts\`."
             echo
             echo "Checks (\`vp run check:changed origin/swarm-dev\`): **$CHECK_OUTCOME**"
@@ -200,10 +200,10 @@ jobs:
           else
             if [[ "$CHECK_OUTCOME" == "success" ]]; then
               gh pr create --base swarm-dev --head "$BRANCH" \
-                --title "chore(swarm): sync $TAG from upstream" --body-file "$body"
+                --title "chore(crew): sync $TAG from upstream" --body-file "$body"
             else
               gh pr create --draft --base swarm-dev --head "$BRANCH" \
-                --title "chore(swarm): sync $TAG from upstream" --body-file "$body"
+                --title "chore(crew): sync $TAG from upstream" --body-file "$body"
             fi
           fi
 

@@ -4,7 +4,7 @@ import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 
 import { scanGlibcNeeds } from "./linux-glibc.ts";
-import { writeTarballUpdateResources } from "./swarm/tarball-post-build.ts";
+import { writeTarballUpdateResources } from "./crew/tarball-post-build.ts";
 
 const prepareServerCompileCache: (context: AfterPackContext) => Promise<void> =
   NodeModule.createRequire(import.meta.url)("./prepare-server-compile-cache.cjs");

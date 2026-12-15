@@ -2,7 +2,7 @@ import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
-import { swarmFooter, SwarmEntryBarSlot } from "./swarm/entry";
+import { crewFooter, CrewEntryBarSlot } from "./crew/entry";
 import {
   draftRuntimeModeLimitsInstance,
   draftSupportedRuntimeModes,
@@ -2836,7 +2836,7 @@ export default function ChatView(props: ChatViewProps) {
     addPullRequestSurfaceStable,
     addPullRequestsSurfaceStable,
     addSubagentsSurfaceStable,
-    addSwarmSurfaceStable,
+    addCrewSurfaceStable,
     closePreviewPanelStable,
     copyRightPanelFilePathStable,
     createBrowserSurface,
@@ -3885,7 +3885,7 @@ export default function ChatView(props: ChatViewProps) {
       serverThreadRef={routeKind === "server" ? routeThreadRef : null}
       environmentId={activeThread.environmentId}
       visible={rightPanelOpen}
-      swarmMounted={renderedRightPanelSurfaces.some((surface) => surface.kind === "swarm")}
+      crewMounted={renderedRightPanelSurfaces.some((surface) => surface.kind === "crew")}
       composerDraftTarget={composerDraftTarget}
       keybindings={keybindings}
       previewScripts={activeProject ? activeProjectScripts : undefined}
@@ -4111,7 +4111,7 @@ export default function ChatView(props: ChatViewProps) {
             >
               <WorkspaceMutationIdContext value={workspaceMutationId}>
                 <ThreadTimeline
-                  timelineFooterSlot={isServerThread && swarmFooter(activeThreadRef)}
+                  timelineFooterSlot={isServerThread && crewFooter(activeThreadRef)}
                   pendingApprovals={pendingApprovals}
                   heldApprovalRequestIds={heldApprovalRequestIds}
                   respondingRequestIds={respondingRequestIds}
@@ -4290,7 +4290,7 @@ export default function ChatView(props: ChatViewProps) {
                     }
                   >
                     <ChildThreadApprovals threadRef={activeThreadRef} />
-                    {isServerThread && <SwarmEntryBarSlot refKey={activeThreadRef} />}
+                    {isServerThread && <CrewEntryBarSlot refKey={activeThreadRef} />}
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host
@@ -4768,8 +4768,8 @@ export default function ChatView(props: ChatViewProps) {
           onAddPullRequest={addPullRequestSurfaceStable}
           onAddPullRequests={addPullRequestsSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}
-          onAddSwarm={isServerThread ? addSwarmSurfaceStable : undefined}
-          swarmThreadRef={isServerThread ? activeThreadRef : undefined}
+          onAddCrew={isServerThread ? addCrewSurfaceStable : undefined}
+          crewThreadRef={isServerThread ? activeThreadRef : undefined}
           onAddSubagents={isServerThread ? addSubagentsSurfaceStable : undefined}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
           browserAvailable={canOperatePreview && browserAvailable}

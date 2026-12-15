@@ -32,7 +32,7 @@ import {
   callerLinkOrigin,
 } from "./linkOrigin.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
-import { enabledWhen as swarmEnabledWhen } from "../swarm/mcp/tools.ts";
+import { enabledWhen as crewEnabledWhen } from "../crew/mcp/tools.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import {
   assertBroadestAccess,
@@ -447,7 +447,7 @@ const linksUnavailable = new OrchestratorMcpFailure({
 const THREAD_ONLY = new Set<unknown>([
   McpInvocationContext.hiddenFromOutsideClients,
   McpInvocationContext.hiddenWithoutBackgroundWait,
-  swarmEnabledWhen,
+  crewEnabledWhen,
 ]);
 
 /**

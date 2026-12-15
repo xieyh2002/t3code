@@ -21,7 +21,7 @@ import {
   replacedVersionedAppImagePath,
 } from "./DesktopLinuxUrlHandler.ts";
 import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
-import * as TarballInstall from "../swarm/tarballInstall.ts";
+import * as TarballInstall from "../crew/tarballInstall.ts";
 
 export interface DesktopPreReadyCommandLineReader {
   readonly hasSwitch: (switchName: string) => boolean;

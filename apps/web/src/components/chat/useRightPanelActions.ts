@@ -1,4 +1,4 @@
-import { openSwarm } from "../swarm/entry";
+import { openCrew } from "../crew/entry";
 import { msg } from "gt-react";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
@@ -191,8 +191,8 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     useRightPanelStore.getState().open(activeThreadRef, "pull-requests");
   };
   const addPullRequestsSurfaceStable = useStableCallback(addPullRequestsSurface);
-  const addSwarmSurfaceStable = useStableCallback(() => {
-    if (activeThreadRef) openSwarm(activeThreadRef);
+  const addCrewSurfaceStable = useStableCallback(() => {
+    if (activeThreadRef) openCrew(activeThreadRef);
   });
 
   const addSubagentsSurface = () => {
@@ -392,7 +392,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     addPullRequestSurfaceStable,
     addPullRequestsSurfaceStable,
     addSubagentsSurfaceStable,
-    addSwarmSurfaceStable,
+    addCrewSurfaceStable,
     closePreviewPanelStable,
     copyRightPanelFilePathStable,
     createBrowserSurface,

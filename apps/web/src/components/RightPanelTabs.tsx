@@ -1,4 +1,4 @@
-import { SwarmBadgeSlot, SwarmIcon, swarmMenuActions, swarmTitle } from "./swarm/entry";
+import { CrewBadgeSlot, CrewIcon, crewMenuActions, crewTitle } from "./crew/entry";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import {
@@ -192,7 +192,7 @@ export interface RightPanelTabsProps {
   onAddDevice: () => void;
   /** Absent where subagents are not offered (e.g. non-thread pages). */
   onAddSubagents?: (() => void) | undefined;
-  onAddSwarm?: (() => void) | undefined;
+  onAddCrew?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
   browserAvailable: boolean;
@@ -202,7 +202,7 @@ export interface RightPanelTabsProps {
   pullRequestAvailable: boolean;
   pullRequestsAvailable: boolean;
   deviceAvailable: boolean;
-  swarmThreadRef?: ScopedThreadRef | undefined;
+  crewThreadRef?: ScopedThreadRef | undefined;
   subagentsAvailable?: boolean;
   subagentsStatus?: "approval" | "user_input" | "running" | null | undefined;
   sideChatAvailable?: boolean;
@@ -388,7 +388,7 @@ function RightPanelEmptyState(props: {
   onAddDevice: () => void;
   /** Absent where subagents are not offered. */
   onAddSubagents?: (() => void) | undefined;
-  onAddSwarm?: (() => void) | undefined;
+  onAddCrew?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
   browserAvailable: boolean;
@@ -466,7 +466,7 @@ function RightPanelEmptyState(props: {
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.device),
       onClick: props.onAddDevice,
     },
-    ...swarmMenuActions(props.onAddSwarm),
+    ...crewMenuActions(props.onAddCrew),
     ...(props.onAddSubagents
       ? [
           {
@@ -688,8 +688,8 @@ function surfaceTitle(
       return `#${surface.number}`;
     case "pull-requests":
       return resolve(msg("Linked items"));
-    case "swarm":
-      return resolve(swarmTitle);
+    case "crew":
+      return resolve(crewTitle);
     case "subagents":
       return resolve(msg("Subagents"));
     case "issue":
@@ -794,8 +794,8 @@ function SurfaceIcon({
       );
     case "pull-requests":
       return <PullRequestGlyph.link className="size-3 shrink-0" />;
-    case "swarm":
-      return <SwarmIcon className="size-3 shrink-0" />;
+    case "crew":
+      return <CrewIcon className="size-3 shrink-0" />;
     case "subagents":
       return (
         <>
@@ -1441,7 +1441,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       disabledReason: messages(SURFACE_DISABLED_REASONS.device),
       onClick: props.onAddDevice,
     },
-    ...swarmMenuActions(props.onAddSwarm),
+    ...crewMenuActions(props.onAddCrew),
     ...(props.onAddSubagents
       ? [
           {
@@ -1832,8 +1832,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                       pullRequestStatusSeed={props.pullRequestStatusSeeds?.[surface.id]}
                       subagentsStatus={props.subagentsStatus}
                       badge={
-                        surface.kind === "swarm" && props.open !== false && props.swarmThreadRef ? (
-                          <SwarmBadgeSlot threadRef={props.swarmThreadRef} />
+                        surface.kind === "crew" && props.open !== false && props.crewThreadRef ? (
+                          <CrewBadgeSlot threadRef={props.crewThreadRef} />
                         ) : null
                       }
                       renaming={renamingDevice === surface.id}
@@ -2012,7 +2012,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}
             onAddSubagents={props.onAddSubagents}
-            onAddSwarm={props.onAddSwarm}
+            onAddCrew={props.onAddCrew}
             onAddSideChat={props.onAddSideChat}
             browserAvailable={props.browserAvailable}
             terminalAvailable={props.terminalAvailable}

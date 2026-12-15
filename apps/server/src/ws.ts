@@ -154,7 +154,7 @@ import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
-import * as SwarmWsHandlers from "./swarm/wsHandlers.ts";
+import * as CrewWsHandlers from "./crew/wsHandlers.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
@@ -2676,7 +2676,7 @@ export const layerWsRpc = (
       );
 
       const handlers = ServerWsRpcGroup.of({
-        ...(yield* SwarmWsHandlers.make),
+        ...(yield* CrewWsHandlers.make),
         [WS_METHODS.issuesList]: (input) => issues.list(input),
         [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
         [WS_METHODS.issuesComments]: (input) => issues.comments(input),
@@ -4747,7 +4747,7 @@ export const layer = Layer.unwrap(
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
     const sql = yield* SqlClient.SqlClient;
-    const swarmLayer = yield* SwarmWsHandlers.optionalLayer;
+    const crewLayer = yield* CrewWsHandlers.optionalLayer;
     return HttpRouter.add(
       "GET",
       "/ws",
@@ -4866,7 +4866,7 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
               Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
-              Layer.provide(swarmLayer),
+              Layer.provide(crewLayer),
               Layer.provide(
                 SourceControlDiscovery.layer.pipe(
                   Layer.provide(

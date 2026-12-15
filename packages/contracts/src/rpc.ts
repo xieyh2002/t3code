@@ -49,7 +49,7 @@ import {
   ChatGptHandoffState,
 } from "./providerSetup.ts";
 import * as Schema from "effect/Schema";
-import { SWARM_WS_RPCS } from "./swarm/rpc.ts";
+import { CREW_WS_RPCS } from "./crew/rpc.ts";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
@@ -2971,5 +2971,5 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeThreadRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
-  ...SWARM_WS_RPCS,
+  ...CREW_WS_RPCS,
 ).middleware(RpcScopeAuthorization);

@@ -33,8 +33,8 @@ import {
 } from "@t3tools/contracts";
 
 import packageJson from "../../package.json" with { type: "json" };
-import * as SwarmHandlers from "../swarm/mcp/handlers.ts";
-import { SwarmToolkit } from "../swarm/mcp/tools.ts";
+import * as CrewHandlers from "../crew/mcp/handlers.ts";
+import { CrewToolkit } from "../crew/mcp/tools.ts";
 import * as PendingUploadOwners from "../assets/PendingUploadOwners.ts";
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
@@ -1687,8 +1687,8 @@ export const layerTools = Layer.mergeAll(
   layerMessageToolkit,
 );
 
-/** Swarm is deliberately outside `layerTools`: the agent context budget never measures it. */
-export const layerSwarmRegistration = toolkitRegistration(SwarmToolkit, SwarmHandlers.layer);
+/** Crew is deliberately outside `layerTools`: the agent context budget never measures it. */
+export const layerCrewRegistration = toolkitRegistration(CrewToolkit, CrewHandlers.layer);
 
 const enabledWhenFallbackClient = {
   protocolVersion: "2025-06-18",
@@ -1955,7 +1955,7 @@ export const layerMilestoneEvents = Layer.effectDiscard(
 );
 
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents, layerSwarmRegistration).pipe(
+  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents, layerCrewRegistration).pipe(
     Layer.provide(ToolFailures.layer),
   ),
 );

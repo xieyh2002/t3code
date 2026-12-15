@@ -15,7 +15,7 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { lazy, Suspense } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
-import { SwarmSurfaceSlot } from "../swarm/entry";
+import { CrewSurfaceSlot } from "../crew/entry";
 import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
@@ -80,15 +80,15 @@ interface RightPanelFileProps {
 
 export function RightPanelSurfaceContent(
   props: Parameters<typeof SurfaceContent>[0] & {
-    readonly swarmMounted?: boolean;
+    readonly crewMounted?: boolean;
   },
 ) {
   const { serverThreadRef, visible, surface } = props;
   return (
     <>
-      {serverThreadRef && visible && props.swarmMounted ? (
-        <div className={surface?.kind === "swarm" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
-          <SwarmSurfaceSlot key={scopedThreadKey(serverThreadRef)} threadRef={serverThreadRef} />
+      {serverThreadRef && visible && props.crewMounted ? (
+        <div className={surface?.kind === "crew" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
+          <CrewSurfaceSlot key={scopedThreadKey(serverThreadRef)} threadRef={serverThreadRef} />
         </div>
       ) : null}
       <SurfaceContent {...props} />
@@ -282,7 +282,7 @@ function SurfaceContent(props: {
           <ThreadPullRequestsPanel threadRef={threadRef} />
         </Suspense>
       );
-    case "swarm":
+    case "crew":
       return null;
     case "subagents":
       return <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;

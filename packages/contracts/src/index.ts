@@ -84,4 +84,4 @@ export * from "./clientRpcPermissions.ts";
 
 export * from "./readAloud.ts";
 
-export * from "./swarm/index.ts";
+export * from "./crew/index.ts";

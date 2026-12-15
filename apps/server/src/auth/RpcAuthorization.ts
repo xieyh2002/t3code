@@ -1,6 +1,6 @@
 import {
   CLIENT_GUARDED_RPC_SCOPES,
-  SWARM_WS_REQUIRED_SCOPES,
+  CREW_WS_REQUIRED_SCOPES,
   type DeviceListInput,
   clientRpcRequiredScopes,
   containsSecretReference,
@@ -266,7 +266,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.subscribeServerConfig]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeServerLifecycle]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeAuthAccess]: AuthAccessReadScope,
-  ...SWARM_WS_REQUIRED_SCOPES,
+  ...CREW_WS_REQUIRED_SCOPES,
 } as const satisfies Readonly<Record<WsRpcMethod, AuthEnvironmentScope>>;
 
 export function requiredScopeForRpcMethod(method: string): AuthEnvironmentScope {
