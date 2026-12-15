@@ -1,14 +1,15 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { msg, T } from "gt-react";
-import { UsersIcon } from "lucide-react";
 import { lazy, Suspense } from "react";
 
 import { trackRequiredChunkLoad } from "~/lib/chunkReloadGuard";
 import { useRightPanelStore } from "~/rightPanelStore";
 
+import { SwarmIcon } from "./SwarmIcons";
+
 export const swarmTitle = msg("Swarm");
 export const swarmShow = msg("Show Swarm");
-export { UsersIcon as SwarmIcon };
+export { SwarmIcon } from "./SwarmIcons";
 
 export function openSwarm(threadRef: ScopedThreadRef) {
   useRightPanelStore.getState().open(threadRef, "swarm");
@@ -20,7 +21,7 @@ export function swarmMenuActions(onClick: (() => void) | undefined) {
         {
           label: swarmTitle,
           description: msg("View goals, shared messages, and members."),
-          icon: UsersIcon,
+          icon: SwarmIcon,
           shortcut: "W",
           available: true,
           disabledReason: "",
