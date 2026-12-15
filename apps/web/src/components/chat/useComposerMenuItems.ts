@@ -287,7 +287,7 @@ export function useComposerMenuItems({
           type: "slash-command",
           command: "crew",
           label: "/crew",
-          description: messages(msg("Show Crew")),
+          description: messages(msg("Describe the task after /crew.")),
         },
         ...(sideChatAvailable
           ? ([
