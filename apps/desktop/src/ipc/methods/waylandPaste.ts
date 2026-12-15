@@ -2,11 +2,7 @@
 
 import * as NodeChildProcess from "node:child_process";
 
-import {
-  mainWaylandSession,
-  supportsWaylandPaste,
-  type WaylandSession,
-} from "../../waylandSession.ts";
+import { mainWaylandSession, isNativeWayland, type WaylandSession } from "../../waylandSession.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as DesktopIpc from "../DesktopIpc.ts";
@@ -38,7 +34,7 @@ function toBytes(stdout: unknown): Uint8Array | null {
 export function readWaylandClipboardPng(
   input: WaylandClipboardReadInput,
 ): Promise<Uint8Array | null> {
-  if (!supportsWaylandPaste(input)) return Promise.resolve(null);
+  if (!isNativeWayland(input)) return Promise.resolve(null);
   const execFile = input.execFile ?? NodeChildProcess.execFile;
   return new Promise((resolve) => {
     execFile(
@@ -81,7 +77,7 @@ function isMainFrameEvent(event: DesktopIpc.DesktopIpcInvokeEvent | undefined): 
 export const installWaylandPaste = Effect.fn("desktop.ipc.installWaylandPaste")(function* () {
   const ipc = yield* DesktopIpc.DesktopIpc;
   const session = mainWaylandSession(yield* HostProcess.Platform);
-  if (!supportsWaylandPaste(session)) return;
+  if (!isNativeWayland(session)) return;
   yield* ipc.handle({
     channel: READ_CLIPBOARD_PNG_SNAPSHOT_CHANNEL,
     handler: (_raw, event) =>

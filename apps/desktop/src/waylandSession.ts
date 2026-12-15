@@ -7,12 +7,7 @@ export interface WaylandSession {
   readonly ozoneHint?: string | undefined;
 }
 
-export function supportsWaylandPaste({
-  platform,
-  waylandDisplay,
-  argv,
-  ozoneHint,
-}: WaylandSession) {
+export function isNativeWayland({ platform, waylandDisplay, argv, ozoneHint }: WaylandSession) {
   return (
     platform === "linux" &&
     Boolean(waylandDisplay) &&
@@ -32,5 +27,5 @@ export function mainWaylandSession(platform: NodeJS.Platform): WaylandSession {
 }
 
 export function pastePreferences(session: WaylandSession) {
-  return supportsWaylandPaste(session) ? { additionalArguments: [WAYLAND_PASTE_ARGUMENT] } : {};
+  return isNativeWayland(session) ? { additionalArguments: [WAYLAND_PASTE_ARGUMENT] } : {};
 }

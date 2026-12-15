@@ -5,6 +5,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as Effect from "effect/Effect";
 import * as Electron from "electron";
 
+import { isNativeWayland, mainWaylandSession } from "../waylandSession.ts";
 import { WINDOW_CONTROLS_STATE_CHANNEL } from "../ipc/channels.ts";
 import { DISABLED_WINDOW_CONTROLS_STATE, type WindowControlsState } from "@t3tools/contracts";
 
@@ -43,13 +44,9 @@ function sendWindowControlsState(window: Electron.BrowserWindow): void {
   window.webContents.send(WINDOW_CONTROLS_STATE_CHANNEL, readWindowControlsState(window));
 }
 
-/**
- * The compositor blurs what the transparent window leaves unpainted. Only X11 carries this hint,
- * and only an existing `DISPLAY` has an X server to receive it; Wayland keeps its own compositor
- * (and the launch proxy's `--ozone-platform` stays untouched because nothing here reads it).
- */
-function applyBlurRegion(window: Electron.BrowserWindow): void {
-  if (!process.env.DISPLAY) return;
+function applyBlurRegion(window: Electron.BrowserWindow, platform: NodeJS.Platform): void {
+  // XWayland also exports DISPLAY on native Wayland. Its XIDs cannot address a Wayland surface.
+  if (!process.env.DISPLAY || isNativeWayland(mainWaylandSession(platform))) return;
   let windowId: number;
   try {
     windowId = window.getNativeWindowHandle().readUInt32LE(0);
@@ -90,7 +87,7 @@ export function bindLinuxWindowControls(
 ): void {
   if (platform !== "linux" || options.transparent !== true || window === undefined) return;
   glassWindows.add(window);
-  applyBlurRegion(window);
+  applyBlurRegion(window, platform);
   window.on("maximize", () => sendWindowControlsState(window));
   window.on("unmaximize", () => sendWindowControlsState(window));
   window.on("focus", () => sendWindowControlsState(window));

@@ -157,9 +157,7 @@ describe("t3-crew-update.sh", () => {
       NodePath.join(applications, "com.t3tools.T3Code.desktop"),
       "utf8",
     );
-    expect(entry).toContain(
-      `Exec="${NodePath.join(root, "current", "t3code")}" --ozone-platform=x11 %U`,
-    );
+    expect(entry).toContain(`Exec="${NodePath.join(root, "current", "t3code")}" %U`);
 
     const previous = run(["--root", root, "rollback"]);
     expect(previous.status).toBe(0);

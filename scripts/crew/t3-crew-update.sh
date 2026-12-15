@@ -560,7 +560,7 @@ cmd_setup_desktop() {
   [ -x "$ROOT/current/t3code" ] || die "$ROOT/current/t3code is missing; install a version first"
   mkdir -p "$APPLICATIONS_DIR"
 
-  local no_display="false" args=" --ozone-platform=x11 %U" line
+  local no_display="false" args=" %U" line
   local exec_pattern='^Exec=[[:blank:]]*("([^"\\]|\\.)*"|[^"[:space:]]+)([[:blank:]].*)?$'
   if [ -f "$DESKTOP_FILE" ]; then
     cp -pnT "$DESKTOP_FILE" "$DESKTOP_FILE.bak"
