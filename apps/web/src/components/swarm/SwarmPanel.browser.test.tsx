@@ -10,11 +10,20 @@ import {
   type PreparedConnection,
   type SupervisorConnectionState,
 } from "@t3tools/client-runtime/connection";
+import { presentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
 import {
+  AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  type AssetCreateUrlInput,
   type AuthSessionState,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ReviewDiffPreviewInput,
+  type ReviewDiffPreviewResult,
+  type ServerProvider,
+  type SwarmMember,
   SwarmFailure,
   SwarmMemberId,
   SwarmStreamEvent,
@@ -24,6 +33,7 @@ import {
   type SwarmSnapshot,
   type SWARM_WS_RPCS,
 } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -33,6 +43,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import type { RpcGroup } from "effect/rpc";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
+import { vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { environmentCatalog } from "~/connection/catalog";
@@ -46,8 +57,10 @@ import {
 import { markUnsupported, swarmSession, swarmCapabilities, swarmLive } from "./state";
 import { connectionAtomRuntime } from "~/connection/runtime";
 import { useRightPanelStore } from "~/rightPanelStore";
+import { environmentThreadShells } from "~/state/threads";
 import { environmentPresentations } from "~/state/presentation";
 import { environmentSession } from "~/state/session";
+import { serverEnvironment } from "~/state/server";
 import { render } from "../../../test/render";
 import { member, message, snapshot, threadRef } from "./swarm.test-fixtures";
 import SwarmPanel, { SwarmTabBadge } from "./SwarmPanel";
@@ -56,17 +69,106 @@ const otherRef = { ...threadRef, environmentId: EnvironmentId.make("other") };
 const decodeEvent = Schema.decodeUnknownSync(SwarmStreamEvent);
 type SwarmClient = RpcGroup.HandlersFrom<(typeof SWARM_WS_RPCS)[number]>;
 
+type M3Client = SwarmClient & {
+  "assets.createUrl": (input: AssetCreateUrlInput) => unknown;
+  "review.getDiffPreview": (input: ReviewDiffPreviewInput) => unknown;
+};
+
+const childThreadId = ThreadId.make("builder-thread");
+const worktreeMember: SwarmMember = {
+  ...member,
+  childThreadId,
+  status: "waiting",
+  baseRef: "1234567890abcdef1234567890abcdef12345678",
+  forkedFrom: "coordinator",
+  options: [
+    { id: "serviceTier", value: "priority" },
+    { id: "reasoningEffort", value: "high" },
+  ],
+};
+const openCodeModel = "magpie/group/deepseek-v4.1-flash";
+const coordinatorInstance = ProviderInstanceId.make("opencode");
+const coordinator = presentThreadShell(threadRef.environmentId, {
+  id: threadRef.threadId,
+  projectId: snapshot.swarm.projectId,
+  title: "Coordinator",
+  createdBy: "user",
+  creationSource: "web",
+  providerInstanceId: coordinatorInstance,
+  modelSelection: { instanceId: coordinatorInstance, model: openCodeModel },
+  runtimeMode: "full-access",
+  interactionMode: "default",
+  branch: null,
+  worktreePath: null,
+  lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadRef.threadId },
+  forkedFrom: null,
+  activeProviderThreadId: null,
+  latestRunId: null,
+  activeRunId: null,
+  status: "idle",
+  pendingRuntimeRequest: null,
+  latestVisibleMessage: null,
+  latestUserMessageAt: null,
+  hasActionableProposedPlan: false,
+  pendingBackgroundTasks: [],
+  providerInstanceHistory: [],
+  itemCount: 0,
+  visibleItemCount: 0,
+  createdAt: snapshot.swarm.createdAt,
+  updatedAt: snapshot.swarm.updatedAt,
+  archivedAt: null,
+  deletedAt: null,
+  settledOverride: null,
+  settledAt: null,
+});
+
+function provider(instanceId: string, driver: string, models: string[]): ServerProvider {
+  return {
+    instanceId: ProviderInstanceId.make(instanceId),
+    driver: ProviderDriverKind.make(driver),
+    enabled: true,
+    installed: true,
+    status: "ready",
+    auth: { status: "authenticated" },
+    availability: "available",
+    version: null,
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    models: models.map((slug) => ({ slug, name: slug, isCustom: false, capabilities: null })),
+    slashCommands: [],
+    skills: [],
+  };
+}
+
+const providers = [
+  provider("codex", "codex", ["gpt-6.3-astra", "gpt-6.2-sol", "aoko", "gpt-5"]),
+  provider("opencode", "opencode", [
+    openCodeModel,
+    "magpie/workbuddy/glm-5.4",
+    "magpie/workbuddy/minimax-m4",
+  ]),
+  provider("another-codex", "codex", ["gpt-6.3-astra"]),
+  provider("claude", "claude", ["gpt-6.3-astra"]),
+];
+
 const harness = Effect.fn("SwarmTest.harness")(function* (
   input: {
     uncertain?: boolean;
     earlyDefect?: boolean;
     legacyList?: boolean;
     legacyAdd?: boolean;
-    terminal?: boolean;
+    terminal?: "stopped" | "completed";
     longList?: boolean;
     listFails?: boolean;
     empty?: boolean;
     readOnly?: boolean;
+    filesAllowed?: boolean;
+    m3?: boolean;
+    modelBusy?: boolean;
+    legacyModel?: boolean;
+    legacyMerge?: boolean;
+    reviewFails?: boolean;
+    preview?: "missing" | "truncated" | "empty" | "no-sources" | "no-merge-base";
+    timeline?: SwarmSnapshot["overview"]["timeline"];
   } = {},
 ) {
   const auth: AuthSessionState = {
@@ -77,9 +179,11 @@ const harness = Effect.fn("SwarmTest.harness")(function* (
       sessionMethods: [],
       sessionCookieName: "test",
     },
-    scopes: input.readOnly
-      ? [AuthOrchestrationReadScope]
-      : [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+    permissions: [
+      AuthOrchestrationReadScope,
+      ...(input.readOnly ? [] : [AuthOrchestrationOperateScope]),
+      ...(input.filesAllowed ? [AuthFilesystemReadScope] : []),
+    ],
   };
   const state = yield* SubscriptionRef.make<SupervisorConnectionState>({
     ...AVAILABLE_CONNECTION_STATE,
@@ -99,9 +203,33 @@ const harness = Effect.fn("SwarmTest.harness")(function* (
   const unsubscribed = Promise.withResolvers<void>();
   const killed: Parameters<SwarmClient["swarm.kill"]>[0][] = [];
   const added: Parameters<SwarmClient["swarm.add"]>[0][] = [];
+  const modelRequests: Parameters<SwarmClient["swarm.model"]>[0][] = [];
+  const mergeRequests: Parameters<SwarmClient["swarm.merge"]>[0][] = [];
+  const assetRequests: AssetCreateUrlInput[] = [];
+  const reviewRequests: ReviewDiffPreviewInput[] = [];
+  let assetActive = 0;
+  let assetPeak = 0;
+  const assetBatchStarted = Promise.withResolvers<void>();
+  const releaseAssets = Promise.withResolvers<void>();
   const failure = new SwarmFailure({ code: "not_available", message: "test failure" });
   let value: SwarmSnapshot = { ...snapshot, messages: [message(1)], nextSeq: 2 };
-  if (input.terminal) value = { ...value, swarm: { ...value.swarm, status: "completed" } };
+  if (input.timeline)
+    value = { ...value, overview: { ...value.overview, timeline: input.timeline } };
+  if (input.m3)
+    value = {
+      ...value,
+      members: [
+        worktreeMember,
+        {
+          ...worktreeMember,
+          name: "reviewer",
+          id: SwarmMemberId.make("reviewer"),
+          status: "stopped",
+        },
+        { ...worktreeMember, name: "worker", id: SwarmMemberId.make("worker"), status: "working" },
+      ],
+    };
+  if (input.terminal) value = { ...value, swarm: { ...value.swarm, status: input.terminal } };
   if (input.longList)
     value = {
       ...value,
@@ -120,7 +248,136 @@ const harness = Effect.fn("SwarmTest.harness")(function* (
   let creates = 0;
   let goalWrites = 0;
   let repairs = 0;
+  function updateMember(name: string, update: Partial<SwarmMember>) {
+    const previous = value.members.find((entry) => entry.name === name);
+    if (!previous) throw new Error("Missing fixture member");
+    const next = { ...previous, ...update };
+    value = {
+      ...value,
+      members: value.members.map((entry) => (entry === previous ? next : entry)),
+    };
+    Queue.offerUnsafe(frames, { type: "member.updated", member: next });
+    return next;
+  }
+
   const client = {
+    "assets.createUrl": (request: AssetCreateUrlInput) =>
+      Effect.gen(function* () {
+        assetRequests.push(request);
+        assetActive++;
+        assetPeak = Math.max(assetPeak, assetActive);
+        if (assetActive === 6) assetBatchStarted.resolve();
+        const resource = request.resource;
+        const path = resource._tag === "media-file" ? resource.path : "";
+        return yield* Effect.promise(() => releaseAssets.promise).pipe(
+          Effect.as({
+            relativeUrl:
+              path === "shots/preview.png" ? "/favicon-32x32.png" : "/missing-swarm-fixture.png",
+            expiresAt: 2_000_000_000_000,
+            imageDimensions: { width: 32, height: 32 },
+          }),
+          Effect.ensuring(
+            Effect.sync(() => {
+              assetActive--;
+            }),
+          ),
+        );
+      }),
+    "review.getDiffPreview": (request: ReviewDiffPreviewInput) =>
+      Effect.sync(() => {
+        reviewRequests.push(request);
+        if (input.reviewFails) throw new Error("Worktree permission refused");
+        if (input.preview === "no-sources") {
+          return {
+            cwd: request.cwd,
+            generatedAt: snapshot.swarm.createdAt,
+            sources: [],
+          } satisfies ReviewDiffPreviewResult;
+        }
+        if (input.preview === "no-merge-base") {
+          return {
+            cwd: request.cwd,
+            generatedAt: snapshot.swarm.createdAt,
+            sources: [
+              {
+                id: "branch",
+                kind: "branch-range",
+                title: "Changes",
+                baseRef: request.baseRef ?? null,
+                headRef: "fixture",
+                diff: "",
+                diffHash: "fixture",
+                truncated: false,
+                files: [],
+              },
+            ],
+          } satisfies ReviewDiffPreviewResult;
+        }
+        return {
+          cwd: request.cwd,
+          generatedAt: snapshot.swarm.createdAt,
+          sources: [
+            {
+              id: "branch",
+              kind: "branch-range",
+              title: "Changes",
+              baseRef: request.baseRef ?? null,
+              headRef: "fixture",
+              mergeBase: request.baseRef ?? "HEAD",
+              diff:
+                input.preview === "missing" || input.preview === "empty" ? "" : "+patched content",
+              diffHash: "fixture",
+              truncated: input.preview === "truncated",
+              ...(input.preview === "missing" || input.preview === "truncated"
+                ? {}
+                : {
+                    files:
+                      input.preview === "empty"
+                        ? []
+                        : [{ path: "fixture.txt", previousPath: null, additions: 4, deletions: 2 }],
+                  }),
+            },
+            {
+              id: "working",
+              kind: "working-tree",
+              title: "Uncommitted",
+              baseRef: null,
+              headRef: "HEAD",
+              diff: "+overlapping content",
+              diffHash: "working",
+              truncated: false,
+              files: [{ path: "fixture.txt", previousPath: null, additions: 4, deletions: 2 }],
+            },
+          ],
+        } satisfies ReviewDiffPreviewResult;
+      }),
+    "swarm.model": (request: Parameters<SwarmClient["swarm.model"]>[0]) =>
+      Effect.suspend(() => {
+        modelRequests.push(request);
+        if (input.legacyModel) return Effect.die(new Error("Unknown request tag: swarm.model"));
+        if (input.modelBusy && modelRequests.length === 1) {
+          return Effect.fail(
+            new SwarmFailure({ code: "member_busy", message: "Member is working" }),
+          );
+        }
+        return Effect.succeed(
+          updateMember(request.memberName, {
+            providerInstanceId: request.target.providerInstanceId,
+            model: request.target.model,
+            options: Array.isArray(request.target.options) ? request.target.options : [],
+          }),
+        );
+      }),
+    "swarm.merge": (request: Parameters<SwarmClient["swarm.merge"]>[0]) =>
+      Effect.sync(() => {
+        mergeRequests.push(request);
+        if (input.legacyMerge) throw new Error("Unknown request tag: swarm.merge");
+        updateMember(request.memberName, {
+          mergeStartedAt: request.action === "begin" ? snapshot.swarm.createdAt : null,
+          ...(request.action === "done" ? { mergedAt: snapshot.swarm.createdAt } : {}),
+        });
+        return { members: value.members };
+      }),
     "swarm.list": () =>
       Effect.suspend(() =>
         input.legacyList
@@ -212,7 +469,12 @@ const harness = Effect.fn("SwarmTest.harness")(function* (
       Effect.suspend(() => {
         killed.push(request);
         if (request.memberName !== undefined) {
-          if (request.reason !== "force") {
+          const entry = value.members.find((candidate) => candidate.name === request.memberName);
+          if (
+            entry?.workspace === "worktree" &&
+            entry.mergedAt == null &&
+            request.reason !== "force"
+          ) {
             return Effect.fail(
               new SwarmFailure({ code: "member_unmerged", message: "Confirm the worktree first" }),
             );
@@ -251,7 +513,7 @@ const harness = Effect.fn("SwarmTest.harness")(function* (
         Queue.offerUnsafe(frames, { type: "swarm.updated", swarm: value.swarm });
         return value.swarm;
       }),
-  } satisfies Partial<SwarmClient>;
+  } satisfies Partial<M3Client>;
   const session = yield* SubscriptionRef.make(
     Option.some({
       client,
@@ -290,6 +552,48 @@ const harness = Effect.fn("SwarmTest.harness")(function* (
   >;
   const registry = AtomRegistry.make({
     initialValues: [
+      ...(input.m3
+        ? ([
+            [
+              environmentThreadShells.quietThreadShellAtom(threadRef),
+              coordinator,
+              { skipInitialRun: true },
+            ],
+            [
+              serverEnvironment.settingsValueAtom(threadRef.environmentId),
+              {
+                ...DEFAULT_SERVER_SETTINGS,
+                projectSettingsOverrides: {
+                  [snapshot.swarm.projectId]: {
+                    providerInstances: { opencode: { enabled: true } },
+                  },
+                },
+              },
+              { skipInitialRun: true },
+            ],
+            [
+              environmentPresentations.providersByEnvironmentAtom,
+              new Map([[threadRef.environmentId, providers]]),
+              { skipInitialRun: true },
+            ],
+          ] as const)
+        : []),
+      ...(input.timeline
+        ? ([
+            [
+              environmentSession.preparedConnectionValueAtom(threadRef.environmentId),
+              Option.some({
+                environmentId: threadRef.environmentId,
+                target,
+                label: "Swarm test",
+                httpBaseUrl: window.location.origin,
+                socketUrl: target.wsBaseUrl,
+                httpAuthorization: null,
+              }),
+              { skipInitialRun: true },
+            ],
+          ] as const)
+        : []),
       [
         environmentSession.sessionStateAtom(otherRef.environmentId),
         AsyncResult.success(auth),
@@ -333,6 +637,19 @@ const harness = Effect.fn("SwarmTest.harness")(function* (
       ],
     ],
   });
+  // Harness values must survive between renders, including when reconnect tests close the panel.
+  registry.mount(connectionAtomRuntime);
+  registry.mount(environmentCatalog.catalogValueAtom);
+  registry.mount(environmentSession.sessionStateAtom(threadRef.environmentId));
+  registry.mount(environmentPresentations.connectionPhaseAtom(threadRef.environmentId));
+  if (input.timeline) {
+    registry.mount(environmentSession.preparedConnectionValueAtom(threadRef.environmentId));
+  }
+  if (input.m3) {
+    registry.mount(environmentThreadShells.quietThreadShellAtom(threadRef));
+    registry.mount(environmentPresentations.providersByEnvironmentAtom);
+    registry.mount(serverEnvironment.settingsValueAtom(threadRef.environmentId));
+  }
   registry.mount(environmentSession.sessionStateAtom(otherRef.environmentId));
   registry.mount(environmentPresentations.connectionPhaseAtom(otherRef.environmentId));
   yield* Effect.acquireRelease(
@@ -345,10 +662,18 @@ const harness = Effect.fn("SwarmTest.harness")(function* (
   );
   return {
     registry,
+    updateMember,
     started,
     rejectPost,
     killed,
     added,
+    modelRequests,
+    mergeRequests,
+    assetRequests,
+    reviewRequests,
+    assetPeak: () => assetPeak,
+    assetBatchStarted: assetBatchStarted.promise,
+    releaseAssets: releaseAssets.resolve,
     unsubscribed,
     opened,
     closed,
@@ -370,7 +695,7 @@ const harness = Effect.fn("SwarmTest.harness")(function* (
     access(scopes: NonNullable<AuthSessionState["scopes"]>) {
       registry
         .ensureNode(environmentSession.sessionStateAtom(threadRef.environmentId))
-        .setInitialValue(AsyncResult.success({ ...auth, scopes }));
+        .setInitialValue(AsyncResult.success({ ...auth, permissions: scopes }));
     },
     subscriptions: () => subscriptions,
     creates: () => creates,
@@ -535,7 +860,7 @@ it.effect(
           .element(dialog.getByText("Review worktree changes before forcing termination."))
           .toBeVisible();
         await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-        expect(killed).toEqual([{ swarmId: snapshot.swarm.id, memberName: "builder" }]);
+        expect(killed).toEqual([]);
         await screen.getByRole("button", { name: "Terminate member", exact: true }).click();
         dialog = page.getByRole("alertdialog");
         await dialog.getByRole("button", { name: "Terminate member", exact: true }).click();
@@ -610,7 +935,7 @@ it.effect("空白创建表单刷新后显示其他设备创建的群", () =>
 
 it.effect("终态群新建后即使列表刷新失败也只保留新群订阅", () =>
   Effect.gen(function* () {
-    const h = yield* harness({ terminal: true });
+    const h = yield* harness({ terminal: "completed" });
     yield* Effect.promise(async () => {
       await using screen = await render(panels(h.registry));
       await screen.getByRole("button", { name: "Initialize Swarm" }).click();
@@ -709,7 +1034,7 @@ it.effect.each(["撤权", "移除环境"])("面板卸载后%s清除草稿和滚�
         [environmentSession.sessionStateAtom(id), environmentCatalog.catalogValueAtom, session].map(
           (atom) => h.registry.getNodes().get(atom)?.listeners.size ?? 0,
         );
-      expect(listeners()).toEqual([1, 1, 1]);
+      expect(listeners()).toEqual([2, 2, 1]);
       await screen.rerender(<div />);
       const key = swarmViewKey(threadRef, snapshot.swarm.id);
       saveBoardPosition(key, { id: "anchor", offset: 8 }, h.registry);
@@ -728,10 +1053,12 @@ it.effect.each(["撤权", "移除环境"])("面板卸载后%s清除草稿和滚�
         node.setInitialValue({ isReady: true, entries: new Map() });
         node.setInitialValue(previous);
       }
-      expect(listeners()).toEqual([0, 0, 0]);
+      expect(listeners()).toEqual([1, 1, 0]);
       expect(h.registry.get(swarmCapabilities(id))).toEqual({
         subscribeUnsupported: false,
         addUnsupported: false,
+        modelUnsupported: false,
+        mergeUnsupported: false,
       });
       await screen.rerender(probe);
       await expect.element(screen.getByRole("button", { name: "/", exact: true })).toBeVisible();
@@ -897,6 +1224,404 @@ it.effect.each([true, false])("未知订阅缺陷停用写入，刷新恢复，�
       await expect.element(pause).toBeEnabled();
       await expect.element(badge).toBeInTheDocument();
       expect(h.subscriptions()).toBe(2);
+    });
+  }),
+);
+
+it.effect("按页签发时间线文件，拒绝无效路径并在 404 后回退到文本", () =>
+  Effect.gen(function* () {
+    const at = snapshot.overview.updatedAt;
+    const h = yield* harness({
+      m3: true,
+      filesAllowed: true,
+      timeline: [
+        {
+          at,
+          kind: "screenshot",
+          path: "shots/preview.png",
+          caption: "Preview",
+          memberName: "builder",
+        },
+        { at, kind: "artifact", path: "out/report.html", memberName: "missing" },
+        { at, kind: "screenshot", path: "shots/missing.png" },
+        { at, kind: "note", path: "", caption: "Review complete" },
+        { at, kind: "artifact", path: "../x" },
+        { at, kind: "screenshot", path: "/abs.png" },
+        ...Array.from({ length: 18 }, (_, i) => ({
+          at,
+          kind: "artifact" as const,
+          path: `out/file-${i}.txt`,
+        })),
+      ],
+    });
+    yield* Effect.promise(async () => {
+      await using screen = await render(panels(h.registry));
+      expect(h.assetRequests).toHaveLength(0);
+      await screen.getByText("Timeline", { exact: true }).click();
+      await h.assetBatchStarted;
+      expect(h.assetPeak()).toBeLessThanOrEqual(20);
+      h.releaseAssets();
+      const image = screen.getByRole("img", { name: "Preview", exact: true });
+      await expect.element(image).toHaveAttribute("loading", "lazy");
+      await expect.element(image).toHaveAttribute("width", "32");
+      await expect.element(image).toHaveAttribute("height", "32");
+      const original = screen.getByRole("link", { name: "Preview", exact: true });
+      await expect
+        .element(original)
+        .toHaveAttribute("href", `${window.location.origin}/favicon-32x32.png`);
+      await expect.element(original).toHaveAttribute("target", "_blank");
+      await expect.element(original).toHaveAttribute("rel", "noopener noreferrer");
+      const download = screen.getByRole("link", { name: "report.html", exact: true });
+      await expect.element(download).toHaveAttribute("download", "report.html");
+      await expect.element(screen.getByText("Review complete", { exact: true })).toBeVisible();
+      await expect.element(screen.getByText("../x", { exact: true })).toBeVisible();
+      await expect.element(screen.getByText("/abs.png", { exact: true })).toBeVisible();
+      await expect.element(screen.getByText("shots/missing.png", { exact: true })).toBeVisible();
+      const fetch = globalThis.fetch;
+      const pending = Promise.withResolvers<Response>();
+      const probes = [503, 200, 0, 200, 404, 410];
+      let signal: AbortSignal | null | undefined;
+      using checkDownload = vi.spyOn(globalThis, "fetch").mockImplementation((url, init) => {
+        if (init?.method !== "HEAD" || !String(url).endsWith("/missing-swarm-fixture.png"))
+          return fetch(url, init);
+        const status = probes.shift();
+        if (status === undefined) {
+          signal = init.signal;
+          return pending.promise;
+        }
+        if (status === 0) return Promise.reject(new TypeError("offline"));
+        return Promise.resolve(new Response(null, { status }));
+      });
+      using downloads = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+      const retry = screen.getByText("Could not reach the file. Click again to retry.");
+      for (const count of [1, 2]) {
+        await download.click();
+        await expect.element(retry).toBeVisible();
+        await download.click();
+        await expect.element(retry).not.toBeInTheDocument();
+        await vi.waitFor(() => expect(downloads).toHaveBeenCalledTimes(count));
+      }
+      await download.click();
+      await expect.element(screen.getByText("out/report.html", { exact: true })).toBeVisible();
+      await expect.element(download).not.toBeInTheDocument();
+      expect(checkDownload).toHaveBeenCalledWith(
+        `${window.location.origin}/missing-swarm-fixture.png`,
+        { method: "HEAD", credentials: "omit", signal: expect.any(AbortSignal) },
+      );
+      await screen.getByRole("link", { name: "file-0.txt", exact: true }).click();
+      await expect.element(screen.getByText("out/file-0.txt", { exact: true })).toBeVisible();
+      await expect
+        .element(screen.getByRole("link", { name: "file-13.txt", exact: true }))
+        .toBeVisible();
+      expect(h.assetRequests.map(({ resource }) => resource)).toEqual(
+        expect.arrayContaining([
+          { _tag: "media-file", path: "shots/preview.png", threadId: childThreadId },
+          {
+            _tag: "media-file",
+            path: "out/report.html",
+            threadId: threadRef.threadId,
+            disposition: "attachment",
+          },
+        ]),
+      );
+      expect(h.assetRequests).toHaveLength(17);
+      await screen.getByRole("button", { name: "Next", exact: true }).click();
+      await expect.element(screen.getByText("Page 2 of 2", { exact: true })).toBeVisible();
+      await expect
+        .element(screen.getByRole("link", { name: "file-17.txt", exact: true }))
+        .toBeVisible();
+      expect(h.assetRequests).toHaveLength(21);
+      const last = screen.getByRole("link", { name: "file-17.txt", exact: true });
+      const node = last.element();
+      const container = node.closest("details")?.parentElement;
+      if (!container) throw new Error("找不到时间线容器");
+      await last.click();
+      await expect.element(last).toHaveAttribute("aria-busy", "true");
+      container.style.display = "none";
+      await vi.waitFor(() => expect(node.isConnected).toBe(false));
+      await vi.waitFor(() => expect(signal?.aborted).toBe(true));
+      pending.resolve(new Response(null, { status: 200 }));
+      await pending.promise;
+      expect(h.assetRequests).toHaveLength(21);
+      container.style.removeProperty("display");
+      await expect.element(last).toBeVisible();
+      expect(downloads).toHaveBeenCalledTimes(2);
+    });
+  }),
+);
+
+it.effect("仅为停驻成员显示 ADR-003 模型，并提示模型切换时收到的忙碌状态", () =>
+  Effect.gen(function* () {
+    const h = yield* harness({ m3: true, modelBusy: true });
+    yield* Effect.promise(async () => {
+      await using screen = await render(panels(h.registry));
+      await screen.getByRole("button", { name: "Members", exact: true }).click();
+      await screen.getByLabelText("View details for worker").click();
+      await expect
+        .element(screen.getByRole("button", { name: "Switch model" }))
+        .not.toBeInTheDocument();
+      const shell = h.registry.ensureNode(environmentThreadShells.quietThreadShellAtom(threadRef));
+      const catalog = h.registry.ensureNode(environmentPresentations.providersByEnvironmentAtom);
+      shell.setInitialValue(null);
+      await screen.getByLabelText("View details for reviewer").click();
+      const empty = screen.getByText("No compatible models available");
+      const switcher = screen.getByRole("button", { name: "Switch model" });
+      await expect.element(empty).not.toBeInTheDocument();
+      await expect.element(switcher).not.toBeInTheDocument();
+      catalog.setInitialValue(new Map());
+      shell.setInitialValue(coordinator);
+      await expect.element(empty).not.toBeInTheDocument();
+      await expect.element(switcher).not.toBeInTheDocument();
+      catalog.setInitialValue(new Map([[threadRef.environmentId, providers]]));
+      await expect.element(switcher).toBeVisible();
+      await screen.getByLabelText("View details for reviewer").click();
+      await screen.getByLabelText("View details for builder").click();
+      await screen.getByRole("combobox", { name: "Choose a model" }).click();
+      const options = page.getByRole("option");
+      await expect.element(options).toHaveLength(4);
+      await expect
+        .element(page.getByRole("option", { name: /gpt-6.3-astra.*medium.*priority/ }))
+        .toBeVisible();
+      await expect
+        .element(page.getByRole("option", { name: /gpt-6.3-astra.*low.*priority/ }))
+        .toBeVisible();
+      await expect
+        .element(page.getByRole("option", { name: /magpie\/workbuddy\/minimax-m4.*high/ }))
+        .toBeVisible();
+      await page.getByRole("option", { name: /magpie\/workbuddy\/glm-5.4.*high/ }).click();
+      await screen.getByRole("button", { name: "Switch model" }).click();
+      await expect
+        .element(
+          screen.getByText("The member is working. Wait until it is idle before switching models."),
+        )
+        .toBeVisible();
+      expect(h.modelRequests[0]).toEqual({
+        swarmId: snapshot.swarm.id,
+        memberName: "builder",
+        target: {
+          role: worktreeMember.role,
+          providerInstanceId: "opencode",
+          model: "magpie/workbuddy/glm-5.4",
+          options: [{ id: "variant", value: "high" }],
+        },
+      });
+      await screen.getByRole("combobox", { name: "Choose a model" }).click();
+      await page.getByRole("option", { name: /gpt-6.3-astra.*medium.*priority/ }).click();
+      await screen.getByRole("button", { name: "Switch model" }).click();
+      await expect
+        .element(screen.getByText("reasoningEffort=medium · serviceTier=priority", { exact: true }))
+        .toBeVisible();
+      expect(h.modelRequests[1]?.target.options).toEqual([
+        { id: "reasoningEffort", value: "medium" },
+        { id: "serviceTier", value: "priority" },
+      ]);
+    });
+  }),
+);
+
+it.effect.each(["stopped", "completed"] as const)(
+  "终态 %s 禁止切换模型和合流，保留只读预览",
+  (terminal) =>
+    Effect.gen(function* () {
+      const h = yield* harness({ m3: true, filesAllowed: true, terminal });
+      yield* Effect.promise(async () => {
+        await using screen = await render(panels(h.registry));
+        await screen.getByRole("button", { name: "Members", exact: true }).click();
+        await screen.getByLabelText("View details for builder").click();
+        await screen.getByLabelText("View details for reviewer").click();
+        h.updateMember("reviewer", { mergeStartedAt: snapshot.swarm.createdAt });
+        await expect.element(screen.getByText("Merging", { exact: true })).toBeVisible();
+        await expect
+          .element(screen.getByRole("combobox", { name: "Choose a model" }))
+          .not.toBeInTheDocument();
+        await expect
+          .element(
+            screen.getByRole("button", {
+              name: /Switch model|Start merge|Confirm merged|Cancel merge/,
+            }),
+          )
+          .not.toBeInTheDocument();
+        await screen.getByRole("button", { name: "View changes" }).first().click();
+        const dialog = page.getByRole("dialog", { name: "Worktree changes" });
+        await expect.element(dialog.getByText("+patched content")).toBeVisible();
+        await dialog.getByRole("button", { name: "Close", exact: true }).click();
+      });
+    }),
+);
+
+it.effect.each(["missing", "truncated", "empty", "no-sources", "no-merge-base"] as const)(
+  "区分文件清单缺失、补丁截断和无改动（%s）",
+  (preview) =>
+    Effect.gen(function* () {
+      const h = yield* harness({ m3: true, filesAllowed: true, preview });
+      yield* Effect.promise(async () => {
+        await using screen = await render(panels(h.registry));
+        await screen.getByRole("button", { name: "Members", exact: true }).click();
+        await screen.getByLabelText("View details for builder").click();
+        await screen.getByRole("button", { name: "View changes" }).click();
+        const dialog = page.getByRole("dialog", { name: "Worktree changes" });
+        const empty = dialog.getByText("No changes", { exact: true });
+        if (preview === "empty") {
+          await expect.element(empty).toBeVisible();
+        } else {
+          await expect
+            .element(dialog.getByText(/Could not collect the full file list/))
+            .toBeVisible();
+          await expect.element(empty).not.toBeInTheDocument();
+          if (preview === "truncated") {
+            await expect.element(dialog.getByText("+patched content")).toBeVisible();
+            await expect.element(dialog.getByText("The patch was truncated.")).toBeVisible();
+          }
+        }
+        await dialog.getByRole("button", { name: "Close", exact: true }).click();
+      });
+    }),
+);
+
+it.effect("按文件读取权限打开 Worktree Diff，并渲染文件统计与补丁", () =>
+  Effect.gen(function* () {
+    const h = yield* harness({ m3: true });
+    yield* Effect.promise(async () => {
+      await using screen = await render(panels(h.registry));
+      await screen.getByRole("button", { name: "Members", exact: true }).click();
+      await screen.getByLabelText("View details for builder").click();
+      const view = screen.getByRole("button", { name: "View changes" });
+      await expect.element(view).toBeDisabled();
+      await expect
+        .element(screen.getByText("File read access is required to view changes."))
+        .toBeVisible();
+      expect(h.reviewRequests).toEqual([]);
+      h.access([
+        AuthOrchestrationReadScope,
+        AuthOrchestrationOperateScope,
+        AuthFilesystemReadScope,
+      ]);
+      await view.click();
+      const dialog = page.getByRole("dialog", { name: "Worktree changes" });
+      for (const text of ["fixture.txt", "+4", "−2", "+patched content"]) {
+        await expect.element(dialog.getByText(text, { exact: true })).toBeVisible();
+      }
+      await expect.element(dialog.getByText("Uncommitted")).not.toBeInTheDocument();
+      await expect.element(dialog.getByText("+overlapping content")).not.toBeInTheDocument();
+      expect(h.reviewRequests).toEqual([
+        {
+          cwd: member.worktreePath,
+          baseRef: worktreeMember.baseRef,
+          includeFileFingerprints: true,
+        },
+      ]);
+      await dialog.getByRole("button", { name: "Close", exact: true }).click();
+      await expect.element(dialog).not.toBeInTheDocument();
+    });
+  }),
+);
+
+it.effect("在 Worktree Diff 中显示服务器拒绝原因", () =>
+  Effect.gen(function* () {
+    const h = yield* harness({ m3: true, filesAllowed: true, reviewFails: true });
+    yield* Effect.promise(async () => {
+      await using screen = await render(panels(h.registry));
+      await screen.getByRole("button", { name: "Members", exact: true }).click();
+      await screen.getByLabelText("View details for builder").click();
+      await screen.getByRole("button", { name: "View changes" }).click();
+      await expect
+        .element(page.getByRole("alert").filter({ hasText: "Worktree permission refused" }))
+        .toBeVisible();
+    });
+  }),
+);
+
+it.effect("工作中可取消或确认合流，合流后仍需点名确认终止", () =>
+  Effect.gen(function* () {
+    const h = yield* harness({ m3: true });
+    yield* Effect.promise(async () => {
+      await using screen = await render(panels(h.registry));
+      await screen.getByRole("button", { name: "Members", exact: true }).click();
+      const builder = screen.getByLabelText("View details for builder");
+      const reviewer = screen.getByLabelText("View details for reviewer");
+      await builder.click();
+      await expect.element(builder.getByText("Inherited from coordinator")).toBeVisible();
+      const begin = screen.getByRole("button", { name: "Start merge", exact: true });
+      await begin.click();
+      await reviewer.click();
+      await expect.element(begin).toBeDisabled();
+      await expect.element(screen.getByText("Wait for builder to finish merging.")).toBeVisible();
+      h.updateMember("builder", { status: "working" });
+      await expect.element(builder.getByText("Working", { exact: true })).toBeVisible();
+      await screen.getByRole("button", { name: "Cancel merge", exact: true }).click();
+      await expect.element(begin.last()).toBeEnabled();
+      await begin.last().click();
+      await expect.element(reviewer.getByText("Merging", { exact: true })).toBeVisible();
+      h.updateMember("reviewer", { status: "working" });
+      await expect.element(reviewer.getByText("Working", { exact: true })).toBeVisible();
+      await screen.getByRole("button", { name: "Confirm merged", exact: true }).click();
+      await expect.element(reviewer.getByText("Merged", { exact: true })).toBeVisible();
+      const terminate = screen
+        .getByRole("button", { name: "Terminate member", exact: true })
+        .last();
+      await terminate.click();
+      const normal = page.getByRole("alertdialog", { name: "Terminate reviewer?" });
+      await expect
+        .element(normal.getByText("This member cannot be woken again after termination."))
+        .toBeVisible();
+      expect(h.killed).toEqual([]);
+      await normal.getByRole("button", { name: "Cancel" }).click();
+      await expect.element(normal).not.toBeInTheDocument();
+      expect(h.killed).toEqual([]);
+      await terminate.click();
+      await normal.getByRole("button", { name: "Terminate member", exact: true }).click();
+      await expect.element(reviewer.getByText("Terminated", { exact: true })).toBeVisible();
+      await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+      expect(h.mergeRequests.map(({ memberName, action }) => [memberName, action])).toEqual([
+        ["builder", "begin"],
+        ["builder", "abort"],
+        ["reviewer", "begin"],
+        ["reviewer", "done"],
+      ]);
+      expect(h.killed).toEqual([{ swarmId: snapshot.swarm.id, memberName: "reviewer" }]);
+      h.updateMember("builder", { status: "waiting" });
+      await begin.click();
+      await expect.element(builder.getByText("Merging", { exact: true })).toBeVisible();
+      await screen.getByRole("button", { name: "Terminate member", exact: true }).click();
+      const confirm = page.getByRole("alertdialog");
+      await confirm.getByRole("button", { name: "Terminate member", exact: true }).click();
+      expect(h.killed).toHaveLength(1);
+      await confirm.getByRole("button", { name: "Confirm forced termination" }).click();
+      await expect.element(builder.getByText("Terminated", { exact: true })).toBeVisible();
+      expect(h.killed.at(-1)).toEqual({
+        swarmId: snapshot.swarm.id,
+        memberName: "builder",
+        reason: "force",
+      });
+    });
+  }),
+);
+
+it.effect("在同会话记住旧服务缺少的模型和合流方法，并在重连后恢复", () =>
+  Effect.gen(function* () {
+    const h = yield* harness({ m3: true, legacyModel: true, legacyMerge: true });
+    yield* Effect.promise(async () => {
+      await using screen = await render(panels(h.registry));
+      await screen.getByRole("button", { name: "Members", exact: true }).click();
+      const builder = screen.getByLabelText("View details for builder");
+      await builder.click();
+      const begin = screen.getByRole("button", { name: "Start merge", exact: true });
+      const switchModel = screen.getByRole("button", { name: "Switch model", exact: true });
+      await screen.getByRole("combobox", { name: "Choose a model" }).click();
+      await page.getByRole("option", { name: /gpt-6.3-astra.*low/ }).click();
+      await switchModel.click();
+      await expect.element(switchModel).not.toBeInTheDocument();
+      await begin.click();
+      await expect.element(begin).not.toBeInTheDocument();
+      await builder.click();
+      await builder.click();
+      await expect.element(switchModel).not.toBeInTheDocument();
+      await expect.element(begin).not.toBeInTheDocument();
+      h.reconnect();
+      await expect.element(switchModel).toBeVisible();
+      await expect.element(begin).toBeVisible();
+      expect(h.modelRequests).toHaveLength(1);
+      expect(h.mergeRequests).toHaveLength(1);
     });
   }),
 );

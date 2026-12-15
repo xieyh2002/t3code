@@ -1,18 +1,10 @@
-import type {
-  ScopedThreadRef,
-  Swarm,
-  SwarmGroup,
-  SwarmOverview as Overview,
-} from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
+import type { ScopedThreadRef, Swarm, SwarmGroup, SwarmSnapshot } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useProjects, useQuietThreadShell } from "~/state/entities";
-import { useClientSettings } from "~/hooks/useSettings";
-import { formatFullTimestamp } from "~/timestampFormat";
 import ChatMarkdown from "../ChatMarkdown";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Badge } from "../ui/badge";
 import { readCopy } from "./copy";
+import { SwarmTimeline } from "./SwarmTimeline";
 
 const groupStatus = {
   todo: { label: msg("To do"), variant: "secondary" },
@@ -23,16 +15,16 @@ const groupStatus = {
 
 export function SwarmOverview({
   threadRef,
-  overview,
-  swarm,
+  snapshot,
+  visible,
 }: {
   threadRef: ScopedThreadRef;
-  overview: Overview;
-  swarm: Swarm;
+  snapshot: SwarmSnapshot;
+  visible: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const { overview, swarm } = snapshot;
   const shell = useQuietThreadShell(threadRef);
   const project = useProjects().find(
     (entry) => entry.environmentId === threadRef.environmentId && entry.id === swarm.projectId,
@@ -101,35 +93,11 @@ export function SwarmOverview({
         )}
       </section>
       {overview.timeline.length > 0 ? (
-        <details>
-          <summary className="cursor-pointer text-sm font-medium">
-            <T>Timeline</T>
-          </summary>
-          <ul className="mt-2 divide-y divide-border">
-            {overview.timeline.map((entry) => (
-              <li
-                key={JSON.stringify([
-                  DateTime.toEpochMillis(entry.at),
-                  entry.kind,
-                  entry.path,
-                  entry.caption,
-                ])}
-                className="py-2 text-xs"
-              >
-                <time dateTime={DateTime.formatIso(entry.at)} className="text-muted-foreground">
-                  {formatFullTimestamp(DateTime.formatIso(entry.at), timestampFormat)}
-                </time>
-                {entry.caption ? <p className="wrap-anywhere">{entry.caption}</p> : null}
-                <SharedTooltipTrigger
-                  render={<p className="truncate font-mono text-muted-foreground" />}
-                  label={entry.path}
-                >
-                  {entry.path}
-                </SharedTooltipTrigger>
-              </li>
-            ))}
-          </ul>
-        </details>
+        <SwarmTimeline
+          environmentId={threadRef.environmentId}
+          snapshot={snapshot}
+          visible={visible}
+        />
       ) : null}
     </div>
   );

@@ -57,8 +57,27 @@ export const failureCopy = {
   not_available: msg("This action is unavailable."),
 } satisfies Record<SwarmFailureCode, string>;
 
-export function failureMessage(cause: Cause.Cause<unknown>) {
+export const modelCopy = {
+  pick: msg("Choose a model"),
+  empty: msg("No compatible models available"),
+  busy: msg("The member is working. Wait until it is idle before switching models."),
+};
+
+export const mergeCopy = {
+  begin: msg("Start merge"),
+  done: msg("Confirm merged"),
+  abort: msg("Cancel merge"),
+  busy: msg("The member cannot merge right now. Refresh its status and try again."),
+  merging: msg("Merging"),
+  merged: msg("Merged"),
+};
+
+export function failureMessage(cause: Cause.Cause<unknown>, method?: string) {
   if (unsupportedSwarm(cause, SWARM_WS_METHODS.add)) return readCopy.noAdd;
   const code = swarmFailureCode(Cause.squash(cause));
+  if (code === "member_busy") {
+    if (method === SWARM_WS_METHODS.model) return modelCopy.busy;
+    if (method === SWARM_WS_METHODS.merge) return mergeCopy.busy;
+  }
   return code === undefined ? msg("The action failed. Try again.") : failureCopy[code];
 }

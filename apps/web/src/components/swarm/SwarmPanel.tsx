@@ -420,7 +420,11 @@ function SwarmWorkspace({
               left === "overview" ? "min-h-0 flex-1 overflow-auto p-3 @min-[880px]:p-4" : "hidden"
             }
           >
-            <SwarmOverview threadRef={threadRef} overview={snapshot.overview} swarm={swarm} />
+            <SwarmOverview
+              threadRef={threadRef}
+              snapshot={snapshot}
+              visible={left === "overview"}
+            />
           </div>
           <div
             className={

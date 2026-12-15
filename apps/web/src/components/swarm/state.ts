@@ -61,6 +61,14 @@ export const swarmAdd = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:swarm:add",
   tag: SWARM_WS_METHODS.add,
 });
+export const swarmModel = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:swarm:model",
+  tag: SWARM_WS_METHODS.model,
+});
+export const swarmMerge = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:swarm:merge",
+  tag: SWARM_WS_METHODS.merge,
+});
 const receipts = Atom.family((_key: string) =>
   Atom.make<readonly SwarmMessage[]>([]).pipe(Atom.setIdleTTL(0)),
 );
@@ -128,7 +136,11 @@ export function unsupportedSwarm(cause: Cause.Cause<unknown> | undefined, method
         ? reason.error
         : null;
     const matches = (value: unknown) => {
-      if (method !== SWARM_WS_METHODS.add && Schema.isSchemaError(value)) return true;
+      if (
+        (method === SWARM_WS_METHODS.list || method === SWARM_WS_METHODS.subscribe) &&
+        Schema.isSchemaError(value)
+      )
+        return true;
       const detail = value instanceof Error ? value.message : String(value);
       return detail.includes(`Unknown request tag: ${method}`);
     };
@@ -246,7 +258,12 @@ const subscribeSwarm = subscribe as unknown as (
   EnvironmentSupervisor.EnvironmentSupervisor
 >;
 
-const supported = { subscribeUnsupported: false, addUnsupported: false };
+const supported = {
+  subscribeUnsupported: false,
+  addUnsupported: false,
+  modelUnsupported: false,
+  mergeUnsupported: false,
+};
 export const swarmCapabilities = Atom.family((_id: EnvironmentId) =>
   Atom.make(supported).pipe(Atom.setIdleTTL(0)),
 );
@@ -292,7 +309,7 @@ export function markUnsupported(
   const atom = swarmCapabilities(id);
   const flags = registry.get(atom);
   if (flags[field]) return;
-  if (!flags.subscribeUnsupported && !flags.addUnsupported) {
+  if (flags === supported) {
     const release = registry.mount(atom);
     const unsubscribe = registry.subscribe(key, () => {
       registry.set(atom, supported);

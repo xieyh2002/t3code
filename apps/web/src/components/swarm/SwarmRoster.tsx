@@ -1,8 +1,13 @@
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthFilesystemReadScope,
+  AuthOrchestrationReadScope,
+  AuthOrchestrationOperateScope,
+  SWARM_WS_METHODS,
+  type ModelSelection,
+  type ProjectId,
   type ScopedThreadRef,
   type SwarmMember,
   type SwarmSnapshot,
@@ -11,7 +16,7 @@ import { useNavigate } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { useState } from "react";
+import { useContext, useState } from "react";
 
 import { useClientSettings } from "~/hooks/useSettings";
 import { useOpenThreadFamily } from "~/components/ThreadRouteView";
@@ -36,10 +41,31 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Textarea } from "../ui/textarea";
-import { failureCopy, failureMessage, readCopy, workspaceCopy } from "./copy";
+import { failureCopy, failureMessage, mergeCopy, readCopy, workspaceCopy } from "./copy";
 import { useSwarmWriteGuard, useSwarmOperationLock } from "./hooks";
 import { presets, SwarmAddMemberDialog } from "./SwarmAddMemberDialog";
-import { swarmDispatch, swarmFailureCode, swarmKill } from "./state";
+import { SwarmModelPicker } from "./SwarmModelPicker";
+import { SwarmWorktreeDiff } from "./SwarmWorktreeDiff";
+import {
+  markUnsupported,
+  swarmCapabilities,
+  swarmDispatch,
+  swarmFailureCode,
+  swarmKill,
+  swarmMerge,
+  swarmSession,
+  unsupportedSwarm,
+} from "./state";
+
+type MergeAction = "begin" | "done" | "abort";
+
+interface MemberMergeControls {
+  allowed: boolean;
+  busy: boolean;
+  other: SwarmMember | undefined;
+  error: string | undefined;
+  run: (action: MergeAction) => void;
+}
 
 const memberStatus = {
   pending: { label: msg("Pending"), variant: "secondary" },
@@ -72,11 +98,81 @@ export function SwarmRoster({
   visible: boolean;
 }) {
   const gt = useGT();
+  const m = useMessages();
+  const { environmentId } = threadRef;
+  const registry = useContext(RegistryContext);
+  const session = useAtomValue(swarmSession(environmentId));
+  const { mergeUnsupported, subscribeUnsupported } = useAtomValue(swarmCapabilities(environmentId));
+  const mergePermission = swarmMerge.permissionAtom(environmentId);
+  const mergeAllowed = useAtomValue(mergePermission);
+  const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canWriteNow = useSwarmWriteGuard(environmentId);
+  const merge = useAtomCommand(swarmMerge, { reportFailure: false });
+  const mergeLock = useSwarmOperationLock();
+  const [mergePending, setMergePending] = useState(false);
+  const [mergeError, setMergeError] = useState<{
+    memberId: SwarmMember["id"];
+    text: string;
+  } | null>(null);
+  const coordinator = useQuietThreadShell(threadRef)?.modelSelection;
   useOpenThreadFamily(threadRef, visible);
   const members = snapshot.members.toSorted(
     (left, right) => Number(left.status === "killed") - Number(right.status === "killed"),
   );
   const used = members.filter((member) => member.status !== "killed").length;
+  const terminal = snapshot.swarm.status === "stopped" || snapshot.swarm.status === "completed";
+  const writable = online && canRead && canOperate && !subscribeUnsupported && !terminal;
+  const mergeEnabled = writable && mergeAllowed && !mergeUnsupported;
+
+  function otherMerging(member: SwarmMember) {
+    return members.find(
+      (entry) =>
+        entry.id !== member.id && entry.status !== "killed" && entry.mergeStartedAt != null,
+    );
+  }
+
+  function canMerge(member: SwarmMember) {
+    return (
+      mergeEnabled &&
+      member.workspace === "worktree" &&
+      member.worktreePath !== null &&
+      member.status !== "killed" &&
+      (member.mergeStartedAt != null || member.status !== "working")
+    );
+  }
+
+  async function updateMerge(member: SwarmMember, action: MergeAction) {
+    if (
+      !canMerge(member) ||
+      (action === "begin"
+        ? member.status === "working" ||
+          member.mergeStartedAt != null ||
+          otherMerging(member) !== undefined
+        : member.mergeStartedAt == null) ||
+      !canWriteNow(mergePermission) ||
+      !mergeLock.acquire()
+    )
+      return;
+    setMergePending(true);
+    setMergeError(null);
+    const result = await merge({
+      environmentId,
+      input: { swarmId: member.swarmId, memberName: member.name, action },
+    });
+    mergeLock.release();
+    setMergePending(false);
+    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+    if (unsupportedSwarm(result.cause, SWARM_WS_METHODS.merge)) {
+      markUnsupported(registry, environmentId, session, "mergeUnsupported");
+    } else {
+      setMergeError({
+        memberId: member.id,
+        text: m(failureMessage(result.cause, SWARM_WS_METHODS.merge)),
+      });
+    }
+  }
+
   return (
     <div className="grid gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -104,6 +200,16 @@ export function SwarmRoster({
               threadRef={threadRef}
               status={snapshot.swarm.status}
               online={online}
+              projectId={snapshot.swarm.projectId}
+              coordinator={coordinator}
+              writable={writable}
+              mergeControls={{
+                allowed: canMerge(member),
+                busy: mergePending,
+                other: otherMerging(member),
+                error: mergeError?.memberId === member.id ? mergeError.text : undefined,
+                run: (action) => void updateMerge(member, action),
+              }}
             />
           ))}
         </ul>
@@ -117,11 +223,19 @@ function MemberRow({
   threadRef,
   status,
   online,
+  projectId,
+  coordinator,
+  writable,
+  mergeControls,
 }: {
   member: SwarmMember;
   threadRef: ScopedThreadRef;
   status: SwarmSnapshot["swarm"]["status"];
   online: boolean;
+  projectId: ProjectId;
+  coordinator: ModelSelection | undefined;
+  writable: boolean;
+  mergeControls: MemberMergeControls;
 }) {
   const m = useMessages();
   const gt = useGT();
@@ -148,6 +262,21 @@ function MemberRow({
             <Badge size="sm" variant={memberStatus[member.status].variant}>
               {m(memberStatus[member.status].label)}
             </Badge>
+            {member.forkedFrom ? (
+              <Badge size="sm" variant="outline">
+                {gt`Inherited from ${{ name: member.forkedFrom }}`}
+              </Badge>
+            ) : null}
+            {member.mergeStartedAt != null ? (
+              <Badge size="sm" variant="info">
+                {m(mergeCopy.merging)}
+              </Badge>
+            ) : null}
+            {member.mergedAt != null ? (
+              <Badge size="sm" variant="success">
+                {m(mergeCopy.merged)}
+              </Badge>
+            ) : null}
           </span>
         </summary>
         {expanded ? (
@@ -158,6 +287,10 @@ function MemberRow({
             child={child}
             status={status}
             online={online}
+            projectId={projectId}
+            coordinator={coordinator}
+            writable={writable}
+            mergeControls={mergeControls}
           />
         ) : null}
       </details>
@@ -195,6 +328,10 @@ function MemberDetails({
   child,
   status,
   online,
+  projectId,
+  coordinator,
+  writable,
+  mergeControls,
 }: {
   member: SwarmMember;
   threadRef: ScopedThreadRef;
@@ -202,6 +339,10 @@ function MemberDetails({
   child: ReturnType<typeof useQuietThreadShell>;
   status: SwarmSnapshot["swarm"]["status"];
   online: boolean;
+  projectId: ProjectId;
+  coordinator: ModelSelection | undefined;
+  writable: boolean;
+  mergeControls: MemberMergeControls;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -222,6 +363,7 @@ function MemberDetails({
   const [text, setText] = useState("");
   const [dispatchBusy, setDispatchBusy] = useState(false);
   const [killing, setKilling] = useState(false);
+  const [diffOpen, setDiffOpen] = useState(false);
   const [confirm, setConfirm] = useState<"normal" | "force" | null>(null);
   const [feedback, setFeedback] = useState<{ text: string; error: boolean } | null>(null);
   const [killError, setKillError] = useState<string | null>(null);
@@ -229,14 +371,22 @@ function MemberDetails({
   const canDispatch = online && dispatchAllowed && !dead && status === "active";
   const canKill = online && killAllowed && !dead;
   const project = projects.find(
-    (entry) => entry.environmentId === environmentId && entry.id === child?.projectId,
+    (entry) => entry.environmentId === environmentId && entry.id === projectId,
   );
   const hasRepo = Boolean(child?.branch || child?.worktreePath || project?.trackedFolders?.length);
-  const diffAllowed = childRef !== null && child !== null && canReadFiles && hasRepo;
+  const worktree = member.workspace === "worktree" ? member.worktreePath : null;
+  const diffAllowed =
+    canReadFiles && (worktree !== null || (childRef !== null && child !== null && hasRepo));
   const path = member.worktreePath ?? child?.worktreePath;
+  const mergedWorktree = member.workspace === "worktree" && member.mergedAt != null;
 
   function openChild(diff: boolean) {
-    if (childRef === null || child === null || (diff && !diffAllowed)) return;
+    if (diff && !diffAllowed) return;
+    if (diff && worktree !== null) {
+      setDiffOpen(true);
+      return;
+    }
+    if (childRef === null || child === null) return;
     if (diff) useRightPanelStore.getState().open(childRef, "diff");
     const target = diff
       ? childRef
@@ -264,23 +414,22 @@ function MemberDetails({
     }
   }
 
-  async function terminate() {
-    if (
-      confirm === null ||
-      !canKill ||
-      !member.name ||
-      !canWriteNow(killPermission) ||
-      !killLock.acquire()
-    )
+  async function terminate(mode: "normal" | "force") {
+    if (!canKill || !member.name || !canWriteNow(killPermission)) return;
+    if (mode === "normal" && member.workspace === "worktree" && !mergedWorktree) {
+      setConfirm("force");
       return;
+    }
+    if (!killLock.acquire()) return;
     setKilling(true);
+    setFeedback(null);
     setKillError(null);
     const result = await kill({
       environmentId,
       input: {
         swarmId: member.swarmId,
         memberName: member.name,
-        ...(confirm === "force" ? { reason: "force" } : {}),
+        ...(mode === "force" && !mergedWorktree ? { reason: "force" } : {}),
       },
     });
     killLock.release();
@@ -289,13 +438,12 @@ function MemberDetails({
       setConfirm(null);
       setFeedback({ text: m(memberStatus.killed.label), error: false });
     } else if (!isAtomCommandInterrupted(result)) {
-      if (
-        swarmFailureCode(Cause.squash(result.cause)) === "member_unmerged" &&
-        confirm === "normal"
-      ) {
+      if (swarmFailureCode(Cause.squash(result.cause)) === "member_unmerged" && mode === "normal") {
         setConfirm("force");
       } else {
-        setKillError(m(failureMessage(result.cause)));
+        const message = m(failureMessage(result.cause));
+        if (confirm === null) setFeedback({ text: message, error: true });
+        else setKillError(message);
       }
     }
   }
@@ -368,9 +516,74 @@ function MemberDetails({
           disabled={!diffAllowed}
           onClick={() => openChild(true)}
         >
-          <T>View diff</T>
+          {worktree === null ? <T>View diff</T> : <T>View changes</T>}
         </Button>
       </div>
+      {worktree !== null && !canReadFiles && !diffOpen ? (
+        <p className="text-muted-foreground">
+          <T>File read access is required to view changes.</T>
+        </p>
+      ) : null}
+      {worktree !== null && diffOpen ? (
+        <SwarmWorktreeDiff
+          environmentId={environmentId}
+          input={{ cwd: worktree, ...(member.baseRef ? { baseRef: member.baseRef } : {}) }}
+          onClose={() => setDiffOpen(false)}
+        />
+      ) : null}
+      <SwarmModelPicker
+        threadRef={threadRef}
+        member={member}
+        projectId={projectId}
+        cwd={path ?? project?.workspaceRoot ?? null}
+        coordinator={coordinator}
+        eligible={writable}
+      />
+      {mergeControls.allowed ? (
+        <div className="grid gap-1">
+          <div className="flex flex-wrap gap-2">
+            {member.mergeStartedAt != null ? (
+              <>
+                <Button
+                  size="sm-touch"
+                  variant="outline"
+                  disabled={mergeControls.busy}
+                  onClick={() => mergeControls.run("done")}
+                >
+                  {m(mergeCopy.done)}
+                </Button>
+                <Button
+                  size="sm-touch"
+                  variant="ghost"
+                  disabled={mergeControls.busy}
+                  onClick={() => mergeControls.run("abort")}
+                >
+                  {m(mergeCopy.abort)}
+                </Button>
+              </>
+            ) : (
+              <Button
+                size="sm-touch"
+                variant="outline"
+                disabled={mergeControls.busy || mergeControls.other !== undefined}
+                onClick={() => mergeControls.run("begin")}
+              >
+                {m(mergeCopy.begin)}
+              </Button>
+            )}
+          </div>
+          {mergeControls.other !== undefined && member.mergeStartedAt == null ? (
+            <p className="text-muted-foreground">
+              {gt`Wait for ${{ name: mergeControls.other.name }} to finish merging.`}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+      {mergeControls.error ? (
+        <p role="alert" className="text-destructive">
+          {mergeControls.error}
+        </p>
+      ) : null}
       {child === null ? (
         <p className="text-muted-foreground">
           <T>The child thread is unavailable.</T>
@@ -414,10 +627,10 @@ function MemberDetails({
           <Button
             size="sm-touch"
             variant="destructive-outline"
-            disabled={!canKill}
+            disabled={!canKill || killing}
             onClick={() => {
-              setConfirm("normal");
               setKillError(null);
+              setConfirm("normal");
             }}
           >
             <T>Terminate member</T>
@@ -458,7 +671,7 @@ function MemberDetails({
                     openChild(true);
                   }}
                 >
-                  <T>View diff</T>
+                  {worktree === null ? <T>View diff</T> : <T>View changes</T>}
                 </Button>
               ) : null}
               <AlertDialogClose render={<Button size="sm" variant="outline" disabled={killing} />}>
@@ -468,7 +681,7 @@ function MemberDetails({
                 size="sm"
                 variant="destructive"
                 disabled={!canKill || killing}
-                onClick={() => void terminate()}
+                onClick={() => void terminate(confirm)}
               >
                 {killing ? (
                   m(readCopy.busy)
