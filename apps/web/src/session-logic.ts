@@ -668,6 +668,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
     const attempt = resolveAttempt(item);
     const attemptMetadata = attempt === undefined ? {} : { attempt };
     if (item.type === "notification") {
+      if (item.source.kind === "system" && item.source.crewBoard) continue;
       entries.push({
         id: item.id,
         kind: "work",

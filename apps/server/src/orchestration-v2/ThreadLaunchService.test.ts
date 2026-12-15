@@ -426,6 +426,53 @@ it.live(
     ),
 );
 
+it.live("Crew 成员使用主会话的子代理关系，板面通知不创建用户消息行", () =>
+  withGitRepo("crew-lineage-", ({ repo }) => {
+    const fixture = makeLaunchFixture({ workspaceRoot: repo });
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const parent = yield* launches.launch(launchInput({ command: "crew:parent" }));
+      const child = yield* launches.launch({
+        ...launchInput({ command: "crew:child", message: "测试" }),
+        crewParentThreadId: parent.threadId,
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      assert.deepEqual(child.projection.thread.lineage, {
+        parentThreadId: parent.threadId,
+        rootThreadId: parent.threadId,
+        relationshipToParent: "subagent",
+      });
+      yield* threads.dispatch({
+        type: "message.dispatch",
+        threadId: parent.threadId,
+        commandId: CommandId.make("crew:notice"),
+        messageId: MessageId.make("crew:notice"),
+        text: "测试收到 731",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        notification: {
+          source: { kind: "system", crewBoard: true },
+          outcome: "updated",
+          summary: "Crew 板面更新",
+        },
+        createdBy: "agent",
+        creationSource: "server",
+      });
+      const projection = yield* threads.getThreadProjection(parent.threadId);
+      assert.equal(projection.messages[0]?.text, "测试收到 731");
+      assert.isTrue(
+        projection.turnItems.some(
+          (item) =>
+            item.type === "notification" && item.source.kind === "system" && item.source.crewBoard,
+        ),
+      );
+      assert.isFalse(projection.turnItems.some((item) => item.type === "user_message"));
+    }).pipe(Effect.provide(fixture.layer));
+  }),
+);
+
 it.live("an agent's launch never starts work above the modes it asks for", () =>
   withGitRepo("launch-mode-ceiling-", ({ repo }) => {
     const fixture = makeLaunchFixture({ workspaceRoot: repo });

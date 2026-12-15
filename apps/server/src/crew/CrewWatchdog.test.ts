@@ -197,7 +197,7 @@ it.effect("老群新增成员按启动时间计时，后台每分钟巡检，关
           yield* TestClock.adjust("1 second");
           expect(yield* notices).toHaveLength(1);
           yield* TestClock.adjust("2 seconds");
-          expect(yield* Ref.get(fixture.sent)).toMatchObject([
+          expect(yield* Ref.get(fixture.notices)).toMatchObject([
             { threadId: PARENT, text: expect.stringContaining("未起跑") },
           ]);
           expect((yield* store.getCrew(crewId))?.totalTurnsUsed).toBe(0);
@@ -205,7 +205,7 @@ it.effect("老群新增成员按启动时间计时，后台每分钟巡检，关
       );
       yield* TestClock.adjust("10 minutes");
       expect(yield* notices).toHaveLength(1);
-      expect(yield* Ref.get(fixture.sent)).toHaveLength(1);
+      expect(yield* Ref.get(fixture.notices)).toHaveLength(1);
     }).pipe(Effect.provide(fixture.layer));
   }),
 );

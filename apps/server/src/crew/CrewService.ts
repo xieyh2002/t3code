@@ -656,6 +656,7 @@ const make = Effect.gen(function* () {
           .launch({
             commandId: CommandId.make(yield* randomUuidV4),
             projectId: crew.projectId,
+            crewParentThreadId: crew.parentThreadId,
             title: `[${label}] ${entry.spec.task.split("\n")[0]?.slice(0, 80) ?? entry.spec.name}`,
             generateTitle: false,
             titleRenamed: true,

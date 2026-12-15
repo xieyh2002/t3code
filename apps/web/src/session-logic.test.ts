@@ -1621,6 +1621,14 @@ it("renders automatic completion as a work entry instead of a user bubble", () =
     sourceThreadId: item.threadId,
     sourceItemId: item.id,
   };
+  expect(
+    deriveTimelineEntriesFromVisibleTurnItems({
+      optimisticMessages: [],
+      visibleTurnItems: [
+        { ...row, item: { ...item, source: { kind: "system", crewBoard: true } } },
+      ],
+    }),
+  ).toHaveLength(0);
   const entries = deriveTimelineEntriesFromVisibleTurnItems({
     optimisticMessages: [],
     visibleTurnItems: [row],

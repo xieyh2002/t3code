@@ -4,6 +4,7 @@ import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import {
   type MessageId,
   type ModelSelection,
+  type OrchestrationV2ServerCommand,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   ProjectId,
@@ -52,6 +53,9 @@ export const harness = Effect.gen(function* () {
   const duringSend = yield* Ref.make<Effect.Effect<void>>(Effect.void);
   const failSends = yield* Ref.make(false);
   const interrupted = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
+  const notices = yield* Ref.make<
+    ReadonlyArray<Extract<OrchestrationV2ServerCommand, { type: "message.dispatch" }>>
+  >([]);
   const dispatched = yield* Ref.make<
     ReadonlyArray<{ readonly type: string; readonly threadId: ThreadId }>
   >([]);
@@ -198,6 +202,9 @@ export const harness = Effect.gen(function* () {
             instanceId: providerInstanceId,
           });
         }
+        if (command.type === "message.dispatch" && command.notification) {
+          yield* Ref.update(notices, (current) => [...current, command]);
+        }
         yield* Ref.update(dispatched, (current) => [...current, { type: command.type, threadId }]);
         return { sequence: 1, storedEvents: [] } as never;
       }),
@@ -296,6 +303,7 @@ export const harness = Effect.gen(function* () {
     failSends,
     duringSend,
     interrupted,
+    notices,
     dispatched,
     duringDispatch,
     failDispatch,

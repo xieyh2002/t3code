@@ -4547,6 +4547,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
+    const crewParent =
+      command.crewParentThreadId === undefined
+        ? null
+        : yield* findThread(command.crewParentThreadId);
+    if (
+      command.crewParentThreadId !== undefined &&
+      (crewParent === null ||
+        crewParent.projectId !== command.projectId ||
+        crewParent.deletedAt !== null ||
+        command.createdBy !== "agent" ||
+        command.creationSource !== "mcp")
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Invalid Crew parent thread.",
+      });
+    }
     // Clients hide groups while the setting is off. A thread one still asks to group starts ungrouped.
     const group =
       command.group !== undefined &&
@@ -4577,9 +4595,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : { delegatedFrom: command.delegatedFrom }),
       ...(command.workflowRun === undefined ? {} : { workflowRun: command.workflowRun }),
       lineage: {
-        parentThreadId: null,
-        relationshipToParent: null,
-        rootThreadId: command.threadId,
+        parentThreadId: crewParent?.id ?? null,
+        relationshipToParent: crewParent === null ? null : "subagent",
+        rootThreadId: crewParent?.lineage.rootThreadId ?? command.threadId,
         ...(command.workflowRun === undefined ? {} : { workflowStep: true }),
       },
       forkedFrom: null,

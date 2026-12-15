@@ -67,6 +67,7 @@ it.effect("addMembers launches each route in the right workspace and posts brief
 
       const launches = yield* Ref.get(harnessValue.launches);
       expect(launches).toHaveLength(2);
+      expect(launches.map((launch) => launch.crewParentThreadId)).toEqual([PARENT, PARENT]);
       expect(launches[0]?.workspaceStrategy).toMatchObject({
         type: "worktree",
         baseRef: "main",
@@ -278,17 +279,23 @@ it.effect(
             body,
             mentions: ["coordinator"],
           });
-        expect(yield* Ref.get(harnessValue.sent)).toHaveLength(0);
+        expect(yield* Ref.get(harnessValue.notices)).toHaveLength(0);
         yield* TestClock.adjust("2 seconds");
         expect((yield* store.getCrew(crew.id))?.totalTurnsUsed).toBe(0);
         expect(yield* store.coordinatorCursor(crew.id)).toBe(
           yield* store.latestMessageSeq(crew.id),
         );
-        const afterMember = yield* Ref.get(harnessValue.sent);
+        const afterMember = yield* Ref.get(harnessValue.notices);
         expect(afterMember.filter((send) => send.threadId === PARENT)).toHaveLength(1);
         for (const text of ["Coordinator, please review", "补充一", "补充二"])
           expect(afterMember[0]?.text).toContain(text);
-        expect(afterMember[0]?.mode).toBe("queue");
+        expect(afterMember[0]).toMatchObject({
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+          notification: { source: { kind: "system", crewBoard: true }, outcome: "updated" },
+        });
+        expect(yield* Ref.get(harnessValue.sent)).toHaveLength(0);
 
         const broadcast = yield* service.post({
           caller: { kind: "coordinator", crewId: crew.id },
@@ -298,7 +305,7 @@ it.effect(
         });
         yield* TestClock.adjust("2 seconds");
         yield* Effect.yieldNow;
-        const afterCoordinator = yield* Ref.get(harnessValue.sent);
+        const afterCoordinator = yield* Ref.get(harnessValue.notices);
         expect(afterCoordinator.filter((send) => send.threadId === PARENT)).toHaveLength(1);
         expect(broadcast.wakes.map((item) => item.memberName)).toEqual(["front", "docs"]);
         const memberBroadcast = yield* service.post({
@@ -313,7 +320,7 @@ it.effect(
         ]);
         yield* TestClock.adjust("2 seconds");
         expect(
-          (yield* Ref.get(harnessValue.sent)).filter((send) => send.threadId === PARENT),
+          (yield* Ref.get(harnessValue.notices)).filter((send) => send.threadId === PARENT),
         ).toHaveLength(2);
       }).pipe(Effect.provide(harnessValue.layer));
     }),
@@ -599,12 +606,12 @@ it.effect("协调者投递失败保留游标，暂停和急停均取消待发广
         body: "广播",
         mentions: ["all"],
       });
-      yield* Ref.set(fixture.failSends, true);
+      yield* Ref.set(fixture.failDispatch, true);
       yield* post;
       expect(yield* breaker.pendingWakeCount).toBe(1);
       yield* TestClock.adjust("2 seconds");
       expect(yield* store.coordinatorCursor(crewId)).toBe(0);
-      yield* Ref.set(fixture.failSends, false);
+      yield* Ref.set(fixture.failDispatch, false);
       yield* post;
       yield* service.pause({ crewId, reason: "user" });
       expect(yield* breaker.pendingWakeCount).toBe(0);
@@ -625,13 +632,13 @@ it.effect("协调者投递失败保留游标，暂停和急停均取消待发广
       expect(yield* breaker.pendingWakeCount).toBe(0);
       yield* TestClock.adjust("2 seconds");
       expect(
-        (yield* Ref.get(fixture.sent)).filter((item) => item.text.includes("广播")),
+        (yield* Ref.get(fixture.notices)).filter((item) => item.text.includes("广播")),
       ).toHaveLength(0);
       expect(yield* store.coordinatorCursor(crewId)).toBe(0);
       yield* service.resume(crewId);
       const retry = yield* post;
       yield* TestClock.adjust("2 seconds");
-      const broadcasts = (yield* Ref.get(fixture.sent)).filter((item) =>
+      const broadcasts = (yield* Ref.get(fixture.notices)).filter((item) =>
         item.text.includes("广播"),
       );
       expect(broadcasts).toHaveLength(1);

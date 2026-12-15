@@ -263,8 +263,8 @@ const make = Effect.gen(function* () {
       );
       const last = messages.at(-1);
       if (!last || (yield* store.getCrew(crew.id))?.status !== "active") return;
-      yield* threads.sendToThread({
-        projectId: crew.projectId,
+      yield* threads.dispatch({
+        type: "message.dispatch",
         commandId: CommandId.make(`crew-post-${crew.id}-${last.seq}`),
         threadId: crew.parentThreadId,
         messageId: MessageId.make(`crew-post-message-${crew.id}-${last.seq}`),
@@ -275,8 +275,13 @@ const make = Effect.gen(function* () {
           ),
         ].join("\n"),
         attachments: [],
-        mode: "queue",
-        createdBy: "system",
+        dispatchMode: { type: "queue_after_active" },
+        notification: {
+          source: { kind: "system", crewBoard: true },
+          outcome: "updated",
+          summary: "Crew 板面更新",
+        },
+        createdBy: "agent",
         creationSource: "server",
       });
       yield* store.updateCrew({ crewId: crew.id, coordinatorCursorSeq: last.seq });
