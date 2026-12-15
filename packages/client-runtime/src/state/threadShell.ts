@@ -23,6 +23,7 @@ import { sameData } from "./sameData.ts";
 import type { EnvironmentThreadShell, PendingSubagentRequest } from "./models.ts";
 import {
   delegatedChildIsWorking,
+  isRunningCrewMember,
   presentThreadShell,
   shellRuntime,
   threadFollowsConnection,
@@ -523,13 +524,16 @@ export function createEnvironmentThreadShellAtoms(input: {
     }).pipe(Atom.withLabel(`environment-threads:${environmentId}`)),
   );
 
-  // Parents with a task at work on another connected environment.
+  // Roll up delegated work in the existing snapshot pass, without a Crew subscription per row.
   let previousRemoteWork: ReadonlySet<string> = new Set();
   const remoteWorkAtom = Atom.make((get) => {
     const next = new Set<string>();
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
       if (get(input.connectionPhaseAtom(environmentId)) !== "connected") continue;
       for (const thread of get(environmentThreadsAtom(environmentId))) {
+        if (thread.lineage.parentThreadId !== null && isRunningCrewMember(thread)) {
+          next.add(threadKey({ environmentId, threadId: thread.lineage.parentThreadId }));
+        }
         const parent = thread.delegatedFrom;
         if (
           parent &&

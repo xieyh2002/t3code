@@ -194,7 +194,7 @@ export interface EnvironmentThreadShell {
   readonly environmentId: EnvironmentId;
   /** Set only while `threadFollowsConnection`, so a phase change leaves idle rows as they are. */
   readonly connectionPhase?: EnvironmentConnectionPhase | undefined;
-  /** A task it delegated to a linked environment is at work while it has no state of its own. */
+  /** A Crew member or linked task is working while the parent has no active run. */
   readonly remoteWorking?: boolean | undefined;
   readonly id: ThreadId;
   readonly projectId: ProjectId;
@@ -283,6 +283,20 @@ function terminalRunStatus(status: OrchestrationV2RunStatus): boolean {
     status === "failed" ||
     status === "cancelled" ||
     status === "rolled_back"
+  );
+}
+
+// Crew launches MCP child threads directly. Ordinary delegated tasks have a fork node.
+export function isRunningCrewMember(thread: OrchestrationV2ThreadShell): boolean {
+  return (
+    thread.lineage.relationshipToParent === "subagent" &&
+    thread.creationSource === "mcp" &&
+    thread.createdBy === "agent" &&
+    thread.forkedFrom == null &&
+    thread.archivedAt === null &&
+    thread.deletedAt === null &&
+    thread.latestRunStopRequested !== true &&
+    delegatedChildIsWorking(thread)
   );
 }
 

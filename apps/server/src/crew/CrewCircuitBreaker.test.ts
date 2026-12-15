@@ -241,6 +241,7 @@ it.effect("emergencyStop interrupts working members once and refuses later turns
         });
         expect(stopped.status).toBe("paused");
         expect(stopped.haltedReason).toBe("emergency_stop");
+        expect(yield* Ref.get(built.coordinatorPings)).toBe(0);
         expect(yield* breaker.pendingWakeCount).toBe(0);
         expect(yield* Ref.get(built.interruptions)).toEqual(["thread:alpha"]);
         const failure = yield* failureOf(

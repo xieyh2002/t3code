@@ -6,6 +6,7 @@ import {
   type CrewHaltReason,
   type CrewId,
 } from "@t3tools/contracts";
+import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -126,6 +127,8 @@ const make = Effect.gen(function* () {
     });
     yield* events.publish({ type: "message.appended", message: system });
     yield* events.publish({ type: "crew.updated", crew: current });
+    // A user stop must not enqueue a new coordinator turn immediately after interrupting it.
+    if (reason === "emergency_stop") return current;
     yield* threads
       .sendToThread({
         projectId: crew.projectId,
@@ -307,7 +310,7 @@ const make = Effect.gen(function* () {
       yield* threads
         .interruptThread({
           projectId: crew.projectId,
-          commandId: CommandId.make(`crew-stop-${crew.id}-${member.id}`),
+          commandId: CommandId.make(yield* randomUuidV4),
           threadId: member.childThreadId,
           reason: input.reason,
         })

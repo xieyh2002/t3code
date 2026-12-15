@@ -2,7 +2,11 @@ import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
-import { CrewHeaderSlot } from "./crew/entry";
+import { isRunningCrewMember } from "@t3tools/client-runtime/state/models";
+import { BotIcon } from "lucide-react";
+import { AgentElapsed } from "./chat/AgentElapsed";
+import { crewKill, crewList, currentCrew } from "./crew/state";
+import { CrewHeaderSlot, CrewButton, crewTitle } from "./crew/entry";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
@@ -60,6 +64,7 @@ import {
   partitionProjectionSubagents,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import {
+  toSubagentElapsedInput,
   deriveProactiveSubagentsKey,
   hasActiveFamilySubagents,
 } from "./chat/threadSubagentsPanel.logic";
@@ -126,6 +131,7 @@ import {
   limitRecoveryOwnsSnooze,
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
+  waitingOnSubagentsLabel,
   resolveWorkflowOpening,
   workflowOpeningParentThreadId,
 } from "@t3tools/client-runtime/state/subagentRuntime";
@@ -2224,14 +2230,35 @@ export default function ChatView(props: ChatViewProps) {
 
   const { focusComposer: focusComposerStable, scheduleComposerFocus: scheduleComposerFocusStable } =
     useComposerFocus(composerRef);
+  const subagentsOwnerRef = isServerThread && !embedded ? activeThreadRef : null;
+  const rawChildSubagentShells = useDescendantSubagentShells(subagentsOwnerRef);
+  const runningCrew = rawChildSubagentShells.filter(
+    (child) =>
+      child.lineage.parentThreadId === activeThreadRef?.threadId && isRunningCrewMember(child),
+  );
+  const canInterruptParent = deriveCanInterruptRunningThread(
+    activeThread !== undefined,
+    activeRuntime,
+  );
+  const canKillCrew = useAtomValue(crewKill.permissionAtom(environmentId));
+  const stopCrew = useAtomCommand(crewKill);
+  const listCrews = useAtomQueryRunner(crewList, { refresh: true });
   const canInterruptRunningThread =
-    canOperateThread && deriveCanInterruptRunningThread(activeThread !== undefined, activeRuntime);
+    canOperateThread && (canInterruptParent || (runningCrew.length > 0 && canKillCrew));
   const onInterrupt = async () => {
     if (
       !activeThread ||
       !readEnvironmentScope(activeThread.environmentId, AuthOrchestrationOperateScope)
     )
       return;
+    if (runningCrew.length > 0 && canKillCrew) {
+      const listed = await listCrews({ environmentId, input: { parentThreadId: activeThread.id } });
+      if (listed._tag === "Success") {
+        const crew = currentCrew(listed.value, activeThread.id);
+        if (crew) await stopCrew({ environmentId, input: { crewId: crew.id } });
+      }
+    }
+    if (!canInterruptParent) return;
     const result = await interruptThreadTurn({
       environmentId,
       input: { threadId: activeThread.id },
@@ -2382,8 +2409,6 @@ export default function ChatView(props: ChatViewProps) {
   const pendingSubagentTasks = (activeThreadShell?.pendingBackgroundTasks ?? []).flatMap((task) =>
     task.kind === "subagent" ? [task] : [],
   );
-  const subagentsOwnerRef = isServerThread && !embedded ? activeThreadRef : null;
-  const rawChildSubagentShells = useDescendantSubagentShells(subagentsOwnerRef);
   const childSubagentShells = filterNonRolledBackSubagentShells(
     rawChildSubagentShells,
     rolledBackOnlyChildThreadIds,
@@ -3775,7 +3800,38 @@ export default function ChatView(props: ChatViewProps) {
   ]);
 
   const shownThreadSyncPhase = activeEnvironmentUnavailable ? null : delayedThreadSyncPhase;
-  const hasThreadNow = attentionNow !== null || workNow !== null || goalNow !== null;
+  const crewStart = runningCrew
+    .map(
+      (member) =>
+        member.activityRunStartedAt ??
+        member.latestRunStartedAt ??
+        member.latestRunRequestedAt ??
+        member.createdAt,
+    )
+    .reduce(
+      (earliest, time) =>
+        earliest === null || time.epochMilliseconds < earliest.epochMilliseconds ? time : earliest,
+      null as (typeof runningCrew)[number]["createdAt"] | null,
+    );
+  const visibleWork =
+    workNow ??
+    (!isWorking && crewStart !== null
+      ? {
+          id: "crew-wait",
+          icon: <BotIcon />,
+          title: waitingOnSubagentsLabel(runningCrew.length, messages),
+          description: (
+            <AgentElapsed
+              agent={toSubagentElapsedInput({
+                status: "running",
+                startedAt: crewStart,
+                completedAt: null,
+              })}
+            />
+          ),
+        }
+      : null);
+  const hasThreadNow = attentionNow !== null || visibleWork !== null || goalNow !== null;
   const queuedRunCount = serverProjection ? getUserQueuedThreadRuns(serverProjection).length : 0;
   // The queue control is mounted for every server thread but joins the footer only while it shows
   // something, by its own rule: an optimistic message stops counting once the server has it.
@@ -3821,7 +3877,12 @@ export default function ChatView(props: ChatViewProps) {
             />
           </div>
         )}
-        <ThreadNow key={routeThreadKey} attention={attentionNow} work={workNow} goal={goalNow} />
+        <ThreadNow
+          key={routeThreadKey}
+          attention={attentionNow}
+          work={visibleWork}
+          goal={goalNow}
+        />
         {threadStatusLine}
         {pendingGuestMessageCount > 0 && isServerThread && activeThread ? (
           <GuestPendingMessages
@@ -3955,7 +4016,18 @@ export default function ChatView(props: ChatViewProps) {
     />
   ) : null;
   const panelToggleControlProps = {
-    beforeThreadPanel: isServerThread ? <CrewHeaderSlot refKey={activeThreadRef} /> : null,
+    beforeThreadPanel:
+      runningCrew.length > 0 && activeThreadRef ? (
+        <CrewButton
+          threadRef={activeThreadRef}
+          working
+          label={[messages(crewTitle), waitingOnSubagentsLabel(runningCrew.length, messages)].join(
+            " · ",
+          )}
+        />
+      ) : isServerThread ? (
+        <CrewHeaderSlot refKey={activeThreadRef} />
+      ) : null,
     terminalAvailable: activeProject !== null,
     terminalOpen: terminalUiState.terminalOpen,
     terminalShortcutLabel: shortcutLabelForCommand(keybindings, "terminal.toggle"),

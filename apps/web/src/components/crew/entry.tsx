@@ -1,12 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationReadScope, type ScopedThreadRef } from "@t3tools/contracts";
-import { msg, T } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { lazy, memo, Suspense } from "react";
 
 import { preloadChunk, trackRequiredChunkLoad } from "~/lib/chunkReloadGuard";
-import { useRightPanelStore } from "~/rightPanelStore";
+import { selectActiveRightPanel, useRightPanelStore } from "~/rightPanelStore";
 import { useEnvironmentScope } from "~/state/session";
 
+import { Button } from "../ui/button";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { useCrewList, useCrewOnline } from "./hooks";
 import { crewChatEntry } from "./loadCrewChatEntry";
@@ -96,6 +97,37 @@ function DiscoveredCrewEntry({ threadRef }: { threadRef: ScopedThreadRef }) {
         <ChatEntry threadRef={threadRef} crewId={current.id} />
       </Suspense>
     </RenderErrorBoundary>
+  );
+}
+
+export function CrewButton({
+  threadRef,
+  working,
+  label,
+}: {
+  threadRef: ScopedThreadRef;
+  working: boolean;
+  label?: string;
+}) {
+  const m = useMessages();
+  const gt = useGT();
+  const active = useRightPanelStore(
+    (state) => selectActiveRightPanel(state.byThreadKey, threadRef) === "crew",
+  );
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      aria-pressed={active}
+      aria-label={label}
+      title={gt`Open Crew`}
+      onClick={() =>
+        active ? useRightPanelStore.getState().closeSurface(threadRef, "crew") : openCrew(threadRef)
+      }
+    >
+      {m(crewTitle)}
+      {working && <span aria-hidden className="size-1.5 rounded-full bg-info" />}
+    </Button>
   );
 }
 

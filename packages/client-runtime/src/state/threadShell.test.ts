@@ -523,6 +523,42 @@ describe("v2 thread shell lists", () => {
     registry.dispose();
   });
 
+  it("Crew 成员运行时主会话显示工作中，最后一名成员结束后恢复", () => {
+    const { registry, threads, snapshotAtom } = makeHarness();
+    const root = {
+      ...v2ThreadShell,
+      status: "completed" as const,
+      latestRunId: RunId.make("parent-run"),
+      activeRunId: null,
+      activityRunStatus: null,
+    };
+    const child: OrchestrationV2ThreadShell = {
+      ...root,
+      id: ThreadId.make("crew-child"),
+      createdBy: "agent",
+      creationSource: "mcp",
+      forkedFrom: null,
+      lineage: { parentThreadId: root.id, rootThreadId: root.id, relationshipToParent: "subagent" },
+      status: "running",
+      activityRunStatus: "running",
+    };
+    const parent = threads.threadShellAtom({ environmentId, threadId: root.id });
+    const release = registry.mount(parent);
+    const update = (children: OrchestrationV2ThreadShell[]) =>
+      registry.set(snapshotAtom(environmentId), {
+        ...v2ShellSnapshot,
+        threads: [root, ...children],
+      });
+    update([child, { ...child, id: ThreadId.make("crew-second") }]);
+    expect(resolveThreadListStatus(registry.get(parent)!)).toBe("working");
+    update([child]);
+    expect(isThreadWorking(registry.get(parent)!)).toBe(true);
+    update([{ ...child, status: "completed", activityRunStatus: null }]);
+    expect(resolveThreadListStatus(registry.get(parent)!)).toBe("ready");
+    release();
+    registry.dispose();
+  });
+
   it("shows a provider-native subagent working while its runless work is active", () => {
     const child = (activityRunStatus: "running" | null) =>
       presentThreadShell(environmentId, {
