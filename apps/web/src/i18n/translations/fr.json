@@ -22264,9 +22264,6 @@
   "864a3c4e018e6a72": "Faible",
   "ee52e0a89639448b": "Rythme trop élevé",
   "5cbeab7bc06cd98b": "Déblocage",
-  "8f9fffc1bb483d73": [["count"], " machines"],
-  "194095a54a185d97": ["Dernier relevé de ", ["machine"]],
-  "70fa821e7d835c51": "Crédits de réinitialisation",
   "6bbf019322d4310a": "Plafond de 0 $",
   "809a44f7d19a7a67": "Gérer l’utilisation",
   "2bebb2c9c65ced7b": "T3 Code ne peut pas afficher les limites des connexions ChatGPT. Consultez votre utilisation dans ChatGPT ou utilisez une connexion par abonnement Codex CLI pour voir les limites ici.",
@@ -24014,5 +24011,41 @@
   "fd7ec0819b7570e9": "Tâche",
   "ff2f823f325afc5b": "Réorienter la tâche en cours",
   "ffc377f7c29f7417": "Ouvrir la Crew existante",
-  "2141d793ac02a5e8": "Décrivez la tâche après /crew."
+  "2141d793ac02a5e8": "Décrivez la tâche après /crew.",
+  "79dc57b3b1a40f91": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "↻ +",
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "dans ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "06ec0d8964fa64d8": [["name"], " : ", ["remaining"], " % restant"],
+  "542b6cc324265cb6": "Via",
+  "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"],
+  "21fbd82ecb2862c7": "Forfait",
+  "e686e0ac1986b577": "Rythme régulier",
+  "d842db45f35ec58e": "Réinitialisation",
+  "1d276746d73a51bd": "Utilisation du crédit de réinitialisation…",
+  "a8a79aa2f38c0d46": "Segment",
+  "748868c96e771b99": "Sélectionnez un environnement pour voir les limites.",
+  "8df7cab528d61531": "utilisés",
+  "978ddc74c8ebe025": ["+", ["percent"], " % du quota"],
+  "8bd6f07136317c8f": "Aucun fournisseur des environnements sélectionnés ne signale de limites d’abonnement.",
+  "9915572f1f5d2fac": [["timeLeft"], " % restant à ce stade"],
+  "1c882890d60a10ff": "Restaure",
+  "a00e74aaa421c524": "restant",
+  "aaece382549a115a": [["name"], " : ", ["used"], " % utilisé"]
 }

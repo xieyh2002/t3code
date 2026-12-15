@@ -23824,9 +23824,6 @@
   "864a3c4e018e6a72": "Mało",
   "ee52e0a89639448b": "Zbyt szybkie zużycie",
   "5cbeab7bc06cd98b": "Odblokowanie",
-  "8f9fffc1bb483d73": ["Urządzenia (", ["count"], ")"],
-  "194095a54a185d97": ["Najnowszy odczyt z ", ["machine"]],
-  "70fa821e7d835c51": "Kredyty odnowienia",
   "6bbf019322d4310a": "Limit $0",
   "809a44f7d19a7a67": "Zarządzaj użyciem",
   "2bebb2c9c65ced7b": "T3 Code nie może pokazać limitów dla połączeń ChatGPT. Sprawdź użycie w ChatGPT albo użyj logowania subskrypcją Codex CLI, aby zobaczyć limity tutaj.",
@@ -25572,5 +25569,41 @@
   "fd7ec0819b7570e9": "Zadanie",
   "ff2f823f325afc5b": "Pokieruj bieżącym zadaniem",
   "ffc377f7c29f7417": "Otwórz istniejące Crew",
-  "2141d793ac02a5e8": "Opisz zadanie po /crew."
+  "2141d793ac02a5e8": "Opisz zadanie po /crew.",
+  "79dc57b3b1a40f91": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "↻ +",
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "w ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "06ec0d8964fa64d8": [["name"], ": zostało ", ["remaining"], "%"],
+  "542b6cc324265cb6": "Przez",
+  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"],
+  "21fbd82ecb2862c7": "Plan",
+  "e686e0ac1986b577": "Równe tempo",
+  "d842db45f35ec58e": "Resetuje się",
+  "1d276746d73a51bd": "Wykorzystywanie kredytu resetu…",
+  "a8a79aa2f38c0d46": "Segment",
+  "748868c96e771b99": "Wybierz środowisko, aby zobaczyć limity.",
+  "8df7cab528d61531": "wykorzystano",
+  "978ddc74c8ebe025": ["+", ["percent"], "% puli"],
+  "8bd6f07136317c8f": "Żaden dostawca w wybranych środowiskach nie raportuje limitów subskrypcji.",
+  "9915572f1f5d2fac": ["Do tej pory zostało ", ["timeLeft"], "%"],
+  "1c882890d60a10ff": "Przywraca",
+  "a00e74aaa421c524": "zostało",
+  "aaece382549a115a": [["name"], ": wykorzystano ", ["used"], "%"]
 }

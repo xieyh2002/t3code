@@ -22173,9 +22173,6 @@
   "864a3c4e018e6a72": "Pouco saldo",
   "ee52e0a89639448b": "Ritmo alto",
   "5cbeab7bc06cd98b": "Desbloqueia",
-  "8f9fffc1bb483d73": [["count"], " máquinas"],
-  "194095a54a185d97": ["Última leitura de ", ["machine"]],
-  "70fa821e7d835c51": "Créditos de redefinição",
   "6bbf019322d4310a": "Limite de $0",
   "809a44f7d19a7a67": "Gerenciar uso",
   "2bebb2c9c65ced7b": "O T3 Code não consegue mostrar os limites das conexões do ChatGPT. Veja seu uso no ChatGPT ou use um login de assinatura do Codex CLI para ver os limites aqui.",
@@ -23915,5 +23912,41 @@
   "fd7ec0819b7570e9": "Tarefa",
   "ff2f823f325afc5b": "Orientar tarefa atual",
   "ffc377f7c29f7417": "Abrir Crew existente",
-  "2141d793ac02a5e8": "Descreva a tarefa após /crew."
+  "2141d793ac02a5e8": "Descreva a tarefa após /crew.",
+  "79dc57b3b1a40f91": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "↻ +",
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "em ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "06ec0d8964fa64d8": [["name"], ": ", ["remaining"], "% restante"],
+  "542b6cc324265cb6": "Via",
+  "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"],
+  "21fbd82ecb2862c7": "Plano",
+  "e686e0ac1986b577": "Ritmo uniforme",
+  "d842db45f35ec58e": "Redefine",
+  "1d276746d73a51bd": "Usando crédito de redefinição…",
+  "a8a79aa2f38c0d46": "Segmento",
+  "748868c96e771b99": "Selecione um ambiente para ver os limites.",
+  "8df7cab528d61531": "usado",
+  "978ddc74c8ebe025": ["+", ["percent"], "% do total"],
+  "8bd6f07136317c8f": "Nenhum provedor nos ambientes selecionados informa limites de assinatura.",
+  "9915572f1f5d2fac": [["timeLeft"], "% restante até agora"],
+  "1c882890d60a10ff": "Restaura",
+  "a00e74aaa421c524": "restante",
+  "aaece382549a115a": [["name"], ": ", ["used"], "% usado"]
 }

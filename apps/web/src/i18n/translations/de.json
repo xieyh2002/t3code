@@ -22233,9 +22233,6 @@
   "864a3c4e018e6a72": "Wenig übrig",
   "ee52e0a89639448b": "Verbrauch zu hoch",
   "5cbeab7bc06cd98b": "Freigabe",
-  "8f9fffc1bb483d73": [["count"], " Geräte"],
-  "194095a54a185d97": ["Neueste Daten von ", ["machine"]],
-  "70fa821e7d835c51": "Guthaben für Rücksetzungen",
   "6bbf019322d4310a": "0-$-Limit",
   "809a44f7d19a7a67": "Nutzung verwalten",
   "2bebb2c9c65ced7b": "T3 Code kann für ChatGPT-Verbindungen keine Limits anzeigen. Sieh dir deine Nutzung in ChatGPT an oder verwende ein Codex-CLI-Abo-Login, um die Limits hier zu sehen.",
@@ -23962,5 +23959,41 @@
   "fd7ec0819b7570e9": "Aufgabe",
   "ff2f823f325afc5b": "Aktuelle Aufgabe steuern",
   "ffc377f7c29f7417": "Bestehende Crew öffnen",
-  "2141d793ac02a5e8": "Beschreibe die Aufgabe nach /crew."
+  "2141d793ac02a5e8": "Beschreibe die Aufgabe nach /crew.",
+  "79dc57b3b1a40f91": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "↻ +",
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "in ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "06ec0d8964fa64d8": [["name"], ": ", ["remaining"], " % übrig"],
+  "542b6cc324265cb6": "Über",
+  "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"],
+  "21fbd82ecb2862c7": "Tarif",
+  "e686e0ac1986b577": "Gleichmäßiges Tempo",
+  "d842db45f35ec58e": "Zurücksetzung",
+  "1d276746d73a51bd": "Reset-Guthaben wird verwendet…",
+  "a8a79aa2f38c0d46": "Segment",
+  "748868c96e771b99": "Wähle eine Umgebung, um Limits zu sehen.",
+  "8df7cab528d61531": "verbraucht",
+  "978ddc74c8ebe025": ["+", ["percent"], " % des Kontingents"],
+  "8bd6f07136317c8f": "Kein Anbieter in den ausgewählten Umgebungen meldet Abo-Limits.",
+  "9915572f1f5d2fac": [["timeLeft"], " % sollten jetzt übrig sein"],
+  "1c882890d60a10ff": "Stellt wieder her",
+  "a00e74aaa421c524": "übrig",
+  "aaece382549a115a": [["name"], ": ", ["used"], " % verbraucht"]
 }

@@ -22033,9 +22033,6 @@
   "864a3c4e018e6a72": "Lite kvar",
   "ee52e0a89639448b": "För hög takt",
   "5cbeab7bc06cd98b": "Låser upp",
-  "8f9fffc1bb483d73": [["count"], " enheter"],
-  "194095a54a185d97": ["Senaste värdet från ", ["machine"]],
-  "70fa821e7d835c51": "Återställningskrediter",
   "6bbf019322d4310a": "Tak på 0 $",
   "809a44f7d19a7a67": "Hantera användning",
   "2bebb2c9c65ced7b": "T3 Code kan inte visa gränser för ChatGPT-anslutningar. Visa din användning i ChatGPT eller använd en prenumerationsinloggning i Codex CLI för att se gränserna här.",
@@ -23736,5 +23733,41 @@
   "fd7ec0819b7570e9": "Uppgift",
   "ff2f823f325afc5b": "Styr aktuell uppgift",
   "ffc377f7c29f7417": "Öppna befintlig Crew",
-  "2141d793ac02a5e8": "Beskriv uppgiften efter /crew."
+  "2141d793ac02a5e8": "Beskriv uppgiften efter /crew.",
+  "79dc57b3b1a40f91": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "↻ +",
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "om ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "06ec0d8964fa64d8": [["name"], ": ", ["remaining"], " % kvar"],
+  "542b6cc324265cb6": "Via",
+  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"],
+  "21fbd82ecb2862c7": "Abonnemang",
+  "e686e0ac1986b577": "Jämn takt",
+  "d842db45f35ec58e": "Återställs",
+  "1d276746d73a51bd": "Använder återställningskredit…",
+  "a8a79aa2f38c0d46": "Segment",
+  "748868c96e771b99": "Välj en miljö för att se gränser.",
+  "8df7cab528d61531": "använt",
+  "978ddc74c8ebe025": ["+", ["percent"], " % av poolen"],
+  "8bd6f07136317c8f": "Ingen leverantör i de valda miljöerna rapporterar abonnemangsgränser.",
+  "9915572f1f5d2fac": [["timeLeft"], " % kvar vid det här laget"],
+  "1c882890d60a10ff": "Återställer",
+  "a00e74aaa421c524": "kvar",
+  "aaece382549a115a": [["name"], ": ", ["used"], " % använt"]
 }
