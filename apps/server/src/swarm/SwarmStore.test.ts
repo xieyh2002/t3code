@@ -71,7 +71,7 @@ const tempDb = Effect.acquireRelease(
   (filename) => Effect.promise(() => NodeFSP.rm(NodePath.dirname(filename), { recursive: true })),
 );
 
-it.effect("first open creates four tables, indexes and user_version 1", () =>
+it.effect("first open creates four tables, indexes and user_version 3", () =>
   Effect.gen(function* () {
     const filename = yield* tempDb;
     const structure = yield* withStore(
@@ -110,9 +110,17 @@ it.effect("first open creates four tables, indexes and user_version 1", () =>
         "swarms_active_parent",
       ]),
     );
-    expect(structure.version?.user_version).toBe(2);
+    expect(structure.version?.user_version).toBe(3);
     expect(structure.journal?.journal_mode).toBe("wal");
-    expect(structure.columns.map((column) => column.name)).toContain("last_delivered_seq");
+    expect(structure.columns.map((column) => column.name)).toEqual(
+      expect.arrayContaining([
+        "last_delivered_seq",
+        "base_ref",
+        "forked_from",
+        "merge_started_at",
+        "merged_at",
+      ]),
+    );
 
     // A second open on the same file is idempotent.
     const again = yield* withStore(
@@ -306,5 +314,133 @@ it.effect("overview timelines accept ISO strings and round-trip as dates", () =>
     expect(DateTime.formatIso(timeline[0]?.at ?? DateTime.makeUnsafe("1970-01-01T00:00:00Z"))).toBe(
       "2026-12-14T10:00:00.000Z",
     );
+  }).pipe(Effect.scoped),
+);
+
+const createV2Database = (filename: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql.unsafe(`CREATE TABLE swarms (
+      swarm_id TEXT PRIMARY KEY,
+      parent_thread_id TEXT NOT NULL,
+      project_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('active','paused','stopped','completed')),
+      budget_max_turns INTEGER NOT NULL DEFAULT 40 CHECK (budget_max_turns BETWEEN 1 AND 500),
+      budget_pair_ping_pong INTEGER NOT NULL DEFAULT 3 CHECK (budget_pair_ping_pong BETWEEN 1 AND 50),
+      budget_max_members INTEGER NOT NULL DEFAULT 12 CHECK (budget_max_members BETWEEN 1 AND 24),
+      total_turns_used INTEGER NOT NULL DEFAULT 0,
+      coordinator_cursor_seq INTEGER NOT NULL DEFAULT 0,
+      halted_reason TEXT CHECK (halted_reason IS NULL OR halted_reason IN
+        ('budget_turns','budget_pair','emergency_stop','coordinator','user')),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )`);
+    yield* sql.unsafe(`CREATE TABLE swarm_members (
+      member_id TEXT PRIMARY KEY,
+      swarm_id TEXT NOT NULL REFERENCES swarms(swarm_id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      preset TEXT,
+      role TEXT NOT NULL CHECK (role IN ('implementation','research','review','design','test','general')),
+      provider_instance_id TEXT NOT NULL,
+      model TEXT NOT NULL,
+      options_json TEXT NOT NULL DEFAULT '[]',
+      workspace_mode TEXT NOT NULL CHECK (workspace_mode IN ('inherit','worktree')),
+      worktree_path TEXT,
+      child_thread_id TEXT,
+      status TEXT NOT NULL CHECK (status IN ('pending','working','waiting','stopped','killed')),
+      created_by TEXT NOT NULL,
+      turns_used INTEGER NOT NULL DEFAULT 0,
+      board_cursor_seq INTEGER NOT NULL DEFAULT 0,
+      last_active_at TEXT,
+      created_at TEXT NOT NULL,
+      last_delivered_seq INTEGER NOT NULL DEFAULT 0
+    )`);
+    yield* sql.unsafe(
+      `INSERT INTO swarms (swarm_id, parent_thread_id, project_id, title, status, created_at, updated_at)
+       VALUES ('s1', 'parent', 'project', '旧库', 'active', '2026-12-14T00:00:00.000Z', '2026-12-14T00:00:00.000Z')`,
+    );
+    yield* sql.unsafe(
+      `INSERT INTO swarm_members (member_id, swarm_id, name, role, provider_instance_id, model, workspace_mode, child_thread_id, status, created_by, created_at)
+       VALUES ('m1', 's1', 'docs', 'design', 'opencode', 'magpie/workbuddy/glm-5.4', 'inherit', 'thread:docs', 'waiting', 'coordinator', '2026-12-14T00:00:00.000Z')`,
+    );
+    yield* sql.unsafe("PRAGMA user_version = 2");
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename })), Effect.scoped);
+
+it.effect("v2 数据库升级到 v3 后旧成员可读且新列为空，重复迁移幂等", () =>
+  Effect.gen(function* () {
+    const filename = yield* tempDb;
+    yield* createV2Database(filename);
+    const result = yield* withStore(
+      filename,
+      Effect.gen(function* () {
+        const store = yield* SwarmStore.SwarmStore;
+        const sql = yield* SqlClient.SqlClient;
+        const before = yield* store.listMembers(SwarmId.make("s1"));
+        yield* store.migrate;
+        yield* store.migrate;
+        const [version] = yield* sql<{ readonly user_version: number }>`PRAGMA user_version`;
+        const columns = yield* sql<{ readonly name: string }>`PRAGMA table_info(swarm_members)`;
+        const after = yield* store.listMembers(SwarmId.make("s1"));
+        return { before, after, version, columns };
+      }),
+    );
+    expect(result.version?.user_version).toBe(3);
+    expect(result.columns.map((column) => column.name)).toEqual(
+      expect.arrayContaining(["base_ref", "forked_from", "merge_started_at", "merged_at"]),
+    );
+    expect(result.before).toMatchObject([
+      {
+        id: "m1",
+        name: "docs",
+        status: "waiting",
+        baseRef: null,
+        forkedFrom: null,
+        mergeStartedAt: null,
+        mergedAt: null,
+      },
+    ]);
+    expect(result.after).toEqual(result.before);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("updateMember 写入模型、基线、fork 来源与合流时间", () =>
+  Effect.gen(function* () {
+    const filename = yield* tempDb;
+    const memberResult = yield* withStore(
+      filename,
+      Effect.gen(function* () {
+        const store = yield* SwarmStore.SwarmStore;
+        yield* store.insertSwarm(swarm("s1", "parent"), 0);
+        yield* store.insertMembers([member("m1", "s1", "alpha")], 0);
+        const at = DateTime.makeUnsafe("2026-12-14T05:00:00.000Z");
+        yield* store.updateMember({
+          memberId: SwarmMemberId.make("m1"),
+          providerInstanceId: "codex" as SwarmMember["providerInstanceId"],
+          model: "gpt-6.2-sol",
+          options: [{ id: "reasoningEffort", value: "high" }],
+          baseRef: "main",
+          forkedFrom: "docs",
+          mergeStartedAt: at,
+          mergedAt: at,
+        });
+        return (yield* store.listMembers(SwarmId.make("s1")))[0];
+      }),
+    );
+    expect(memberResult).toMatchObject({
+      providerInstanceId: "codex",
+      model: "gpt-6.2-sol",
+      options: [{ id: "reasoningEffort", value: "high" }],
+      baseRef: "main",
+      forkedFrom: "docs",
+    });
+    expect(
+      DateTime.formatIso(
+        memberResult?.mergeStartedAt ?? DateTime.makeUnsafe("1970-01-01T00:00:00Z"),
+      ),
+    ).toBe("2026-12-14T05:00:00.000Z");
+    expect(
+      DateTime.formatIso(memberResult?.mergedAt ?? DateTime.makeUnsafe("1970-01-01T00:00:00Z")),
+    ).toBe("2026-12-14T05:00:00.000Z");
   }).pipe(Effect.scoped),
 );

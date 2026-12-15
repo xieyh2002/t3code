@@ -3,6 +3,7 @@ import {
   SwarmMcpMemberSpec,
   type SwarmMcpInput,
   type SwarmMcpResult,
+  SwarmMcpTarget,
   SwarmFailure,
   type SwarmMention,
   SwarmTimelineEntry,
@@ -28,6 +29,7 @@ const SwarmGroupSchema = Schema.Struct({
 const decodeGroups = Schema.decodeUnknownSync(Schema.Array(SwarmGroupSchema));
 const decodeTimeline = Schema.decodeUnknownSync(Schema.Array(SwarmTimelineEntry));
 const decodeMembers = Schema.decodeUnknownSync(Schema.Array(SwarmMcpMemberSpec));
+const decodeTarget = Schema.decodeUnknownSync(SwarmMcpTarget);
 
 const swarmIdOfCaller = Effect.fn("SwarmMcp.swarmIdOfCaller")(function* (
   caller: SwarmService.SwarmCaller,
@@ -163,11 +165,63 @@ const dispatch = Effect.fn("SwarmMcp.dispatch")(function* (input: SwarmMcpInput)
         members: snapshot.members,
       } satisfies SwarmMcpResult;
     }
-    case "model":
-      return yield* new SwarmFailure({
-        code: "not_available",
-        message: "模型热切换将在 M3 提供。",
+    case "model": {
+      if (input.name === undefined) return yield* invalid("缺少 name。");
+      if (input.target === undefined) return yield* invalid("缺少 target。");
+      const swarmId = yield* swarmIdOfCaller(caller);
+      const target = yield* Effect.try({
+        try: () => decodeTarget(input.target),
+        catch: () => invalid("target 结构不合法。"),
       });
+      const member = yield* swarm.switchModel({
+        caller,
+        swarmId,
+        memberName: input.name,
+        target,
+      });
+      return {
+        action: "model",
+        summary: `成员 ${member.name} 的模型已切换为 ${member.providerInstanceId}/${member.model}。`,
+        members: [member],
+      } satisfies SwarmMcpResult;
+    }
+    case "diff": {
+      if (input.name === undefined) return yield* invalid("缺少 name。");
+      const swarmId = yield* swarmIdOfCaller(caller);
+      const diff = yield* swarm.memberDiff({
+        caller,
+        swarmId,
+        memberName: input.name,
+      });
+      return {
+        action: "diff",
+        summary: `成员 ${diff.memberName} 有 ${diff.files.length} 个文件改动${
+          diff.truncated ? "（补丁已截断）" : ""
+        }。`,
+        diff,
+      } satisfies SwarmMcpResult;
+    }
+    case "merge": {
+      if (input.name === undefined) return yield* invalid("缺少 name。");
+      if (input.mergeAction === undefined) return yield* invalid("缺少 mergeAction。");
+      const swarmId = yield* swarmIdOfCaller(caller);
+      const members = yield* swarm.mergeControl({
+        caller,
+        swarmId,
+        memberName: input.name,
+        action: input.mergeAction,
+      });
+      return {
+        action: "merge",
+        summary:
+          input.mergeAction === "begin"
+            ? `成员 ${input.name} 开始合流。`
+            : input.mergeAction === "done"
+              ? `成员 ${input.name} 已完成合流。`
+              : `成员 ${input.name} 已放弃合流。`,
+        members,
+      } satisfies SwarmMcpResult;
+    }
     case "kill": {
       if (input.name === undefined) return yield* invalid("缺少 name。");
       const swarmId = yield* swarmIdOfCaller(caller);

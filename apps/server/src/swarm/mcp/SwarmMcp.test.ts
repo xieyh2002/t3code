@@ -295,7 +295,7 @@ it.effect("顶层线程通过延迟代理搜索、建群、读取状态并持久
         expect(JSON.parse(error.text)).toMatchObject({ _tag: "SwarmFailure", code });
       }
       expect(yield* Ref.get(fixture.launches)).toHaveLength(1);
-      const entry = { at: DateTime.formatIso(DATE), kind: "note", path: "notes.md" };
+      const entry = { at: DateTime.formatIso(DATE), kind: "artifact", path: "notes.md" };
       const updated = yield* invoke({
         action: "overview_update",
         goal: "完成联调",
@@ -306,6 +306,39 @@ it.effect("顶层线程通过延迟代理搜索、建群、读取状态并持久
         overview: { goalMarkdown: "完成联调", timeline: [entry] },
       });
       const store = yield* SwarmStore.SwarmStore;
+      yield* invoke({
+        action: "add",
+        members: [{ name: "front", preset: "frontend", task: "页面" }],
+      });
+      const front = (yield* store.listMembers(caller.swarmId)).find(
+        (member) => member.name === "front",
+      );
+      if (!front) return yield* Effect.die("缺少前端成员");
+      yield* store.updateMember({ memberId: front.id, status: "waiting" });
+      expect(
+        (yield* invoke({
+          action: "model",
+          name: "front",
+          target: {
+            role: "design",
+            providerInstanceId: "codex",
+            model: "gpt-6.3-astra",
+            options: [{ id: "reasoningEffort", value: "low" }],
+          },
+        })).structuredContent,
+      ).toMatchObject({ action: "model", members: [{ name: "front", model: "gpt-6.3-astra" }] });
+      expect((yield* invoke({ action: "diff", name: "front" })).structuredContent).toMatchObject({
+        action: "diff",
+        diff: { memberName: "front", files: [{ path: "a.ts" }] },
+      });
+      expect(
+        (yield* invoke({ action: "merge", name: "front", mergeAction: "begin" })).structuredContent,
+      ).toMatchObject({
+        action: "merge",
+        members: expect.arrayContaining([
+          expect.objectContaining({ name: "front", mergeStartedAt: expect.anything() }),
+        ]),
+      });
       expect(yield* store.getOverview(caller.swarmId)).toMatchObject({
         goalMarkdown: "完成联调",
         timeline: [{ ...entry, at: DATE }],

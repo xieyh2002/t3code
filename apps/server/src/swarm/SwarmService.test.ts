@@ -1,15 +1,19 @@
+import { vi } from "vite-plus/test";
+import * as SwarmWakes from "./SwarmWakes.ts";
 import { expect, it } from "@effect/vitest";
 import {
   AuthOrchestrationOperateScope,
   SWARM_CLIENT_GUARDED_RPC_SCOPES,
   SWARM_WS_REQUIRED_SCOPES,
   SWARM_WS_METHODS,
+  ProviderInstanceId,
   type MessageId,
   type OrchestrationV2DomainEvent,
   type SwarmId,
   type SwarmMember,
   ThreadId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
@@ -811,6 +815,822 @@ it.effect("仅剩一轮时定向 steer 落盘并立即投递一次，不遗留�
       yield* TestClock.adjust("2 seconds");
       expect(yield* Ref.get(fixture.sent)).toHaveLength(1);
       expect(yield* store.getSwarm(swarmId)).toMatchObject({ status: "active", totalTurnsUsed: 1 });
+    }).pipe(Effect.provide(fixture.layer));
+  }),
+);
+
+it.effect(
+  "时间线写入拒绝绝对路径、上跳段、非图片截图、超长说明与已结束成员，超 50 条保留最后 50 条",
+  () =>
+    Effect.gen(function* () {
+      const fixture = yield* harness;
+      yield* Effect.gen(function* () {
+        const service = yield* SwarmService.SwarmService;
+        const store = yield* SwarmStore.SwarmStore;
+        const swarm = yield* initCoordinator(service);
+        const members = yield* addTwoMembers(service, swarm.id);
+        const docs = members[1] as SwarmMember;
+        const caller = { kind: "coordinator" as const, swarmId: swarm.id };
+        const at = DateTime.makeUnsafe("2026-12-14T10:00:00.000Z");
+        const reject = (entries: ReadonlyArray<Record<string, unknown>>) =>
+          failureOf(
+            service.updateOverview({
+              caller,
+              swarmId: swarm.id,
+              timeline: entries.map((entry) => ({ at, ...entry })) as never,
+            }),
+          );
+        for (const entry of [
+          { kind: "screenshot", path: "/etc/passwd.png" },
+          { kind: "artifact", path: "../secret.txt" },
+          { kind: "artifact", path: "C:\\temp\\a.txt" },
+          { kind: "artifact", path: "a/\u0000b.txt" },
+          { kind: "screenshot", path: "notes/a.txt" },
+          { kind: "note", path: "notes.md" },
+          { kind: "artifact", path: "ok.txt", caption: "长".repeat(501) },
+          { kind: "artifact", path: "x".repeat(1025) },
+        ]) {
+          expect((yield* reject([entry])).code).toBe("invalid_request");
+        }
+        expect((yield* reject([{ kind: "note", path: "", memberName: "ghost" }])).code).toBe(
+          "not_found",
+        );
+        yield* service.killMember({ caller, swarmId: swarm.id, memberName: docs.name });
+        expect((yield* reject([{ kind: "note", path: "", memberName: docs.name }])).code).toBe(
+          "not_found",
+        );
+
+        const accepted = yield* service.updateOverview({
+          caller,
+          swarmId: swarm.id,
+          timeline: [
+            { at, kind: "screenshot", path: "shots/a.png", memberName: "front" },
+            { at, kind: "artifact", path: "docs/report.html", caption: "报告" },
+            { at, kind: "note", path: "", caption: "备注" },
+          ],
+        });
+        expect(accepted.timeline.map((entry) => entry.kind)).toEqual([
+          "screenshot",
+          "artifact",
+          "note",
+        ]);
+        expect(accepted.timeline[0]?.memberName).toBe("front");
+
+        const many = Array.from({ length: 55 }, (_, index) => ({
+          at,
+          kind: "artifact" as const,
+          path: `file-${index}.txt`,
+        }));
+        const truncated = yield* service.updateOverview({
+          caller,
+          swarmId: swarm.id,
+          timeline: many,
+        });
+        expect(truncated.timeline).toHaveLength(50);
+        expect(truncated.timeline[0]?.path).toBe("file-5.txt");
+        expect(truncated.timeline.at(-1)?.path).toBe("file-54.txt");
+        expect((yield* store.getOverview(swarm.id))?.timeline).toHaveLength(50);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+);
+
+it.effect(
+  "model 仅 Coordinator 可切，拒绝成员忙碌、禁用/非白名单模型与同 Coordinator 模型，且忙碌时不派发不记账",
+  () =>
+    Effect.gen(function* () {
+      const fixture = yield* harness;
+      yield* Effect.gen(function* () {
+        const service = yield* SwarmService.SwarmService;
+        const store = yield* SwarmStore.SwarmStore;
+        const swarm = yield* initCoordinator(service);
+        const members = yield* addTwoMembers(service, swarm.id);
+        const front = members[0] as SwarmMember;
+        const docs = members[1] as SwarmMember;
+        const caller = { kind: "coordinator" as const, swarmId: swarm.id };
+        const opencodeTarget = (model: string) =>
+          ({
+            role: "design",
+            providerInstanceId: "opencode",
+            model,
+            options: [{ id: "variant", value: "high" }],
+          }) as const;
+
+        expect(
+          (yield* failureOf(
+            service.switchModel({
+              caller: { kind: "member", swarmId: swarm.id, member: docs },
+              swarmId: swarm.id,
+              memberName: "docs",
+              target: opencodeTarget("magpie/group/deepseek-v4.1-flash") as never,
+            }),
+          )).code,
+        ).toBe("not_coordinator");
+        expect(
+          (yield* failureOf(
+            service.switchModel({
+              caller: { kind: "thread", threadId: ThreadId.make("thread:outsider") },
+              swarmId: swarm.id,
+              memberName: "docs",
+              target: opencodeTarget("magpie/group/deepseek-v4.1-flash") as never,
+            }),
+          )).code,
+        ).toBe("not_member");
+
+        yield* store.updateMember({ memberId: front.id, status: "working" });
+        const busy = yield* failureOf(
+          service.switchModel({
+            caller,
+            swarmId: swarm.id,
+            memberName: "front",
+            target: {
+              role: "design",
+              providerInstanceId: "codex",
+              model: "gpt-6.3-astra",
+              options: [{ id: "reasoningEffort", value: "low" }],
+            } as never,
+          }),
+        );
+        expect(busy.code).toBe("member_busy");
+        expect(yield* Ref.get(fixture.dispatched)).toHaveLength(0);
+        expect(
+          (yield* store.listMembers(swarm.id)).find((member) => member.name === "front")?.model,
+        ).toBe("gpt-6.2-sol");
+
+        yield* store.updateMember({ memberId: docs.id, status: "waiting" });
+        fixture.registry.updateMember({ ...docs, status: "waiting" });
+        for (const [expected, target] of [
+          ["forbidden_model", opencodeTarget("magpie/group/aoko/test")],
+          [
+            "forbidden_model",
+            {
+              role: "design",
+              providerInstanceId: "antigravity",
+              model: "gemini-pro-orchestrator",
+            },
+          ],
+        ] as const) {
+          const failure = yield* failureOf(
+            service.switchModel({
+              caller,
+              swarmId: swarm.id,
+              memberName: "docs",
+              target: target as never,
+            }),
+          );
+          expect(failure.code).toBe(expected);
+        }
+
+        yield* Ref.set(fixture.coordinatorModel, {
+          instanceId: "codex" as never,
+          model: "gpt-6.3-astra",
+        });
+        const sameAsCoordinator = yield* failureOf(
+          service.switchModel({
+            caller,
+            swarmId: swarm.id,
+            memberName: "docs",
+            target: {
+              role: "design",
+              providerInstanceId: "codex",
+              model: "gpt-6.3-astra",
+              options: [{ id: "reasoningEffort", value: "medium" }],
+            } as never,
+          }),
+        );
+        expect(sameAsCoordinator.code).toBe("forbidden_model");
+        expect(yield* Ref.get(fixture.dispatched)).toHaveLength(0);
+        expect(
+          (yield* store.listMembers(swarm.id)).find((member) => member.name === "docs")?.model,
+        ).toBe("magpie/workbuddy/glm-5.4");
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+);
+
+it.effect("model 热切换派发官方命令并记账，保持状态不变；派发失败不落库", () =>
+  Effect.gen(function* () {
+    const fixture = yield* harness;
+    yield* Effect.gen(function* () {
+      const service = yield* SwarmService.SwarmService;
+      const store = yield* SwarmStore.SwarmStore;
+      const swarm = yield* initCoordinator(service);
+      const members = yield* addTwoMembers(service, swarm.id);
+      const docs = members[1] as SwarmMember;
+      const caller = { kind: "coordinator" as const, swarmId: swarm.id };
+      yield* store.updateMember({ memberId: docs.id, status: "waiting" });
+      fixture.registry.updateMember({ ...docs, status: "waiting" });
+
+      const sameProvider = yield* service.switchModel({
+        caller,
+        swarmId: swarm.id,
+        memberName: "docs",
+        target: {
+          role: "implementation",
+          providerInstanceId: "opencode",
+          model: "magpie/group/deepseek-v4.1-flash",
+          options: [{ id: "variant", value: "high" }],
+        } as never,
+      });
+      expect(sameProvider).toMatchObject({
+        providerInstanceId: "opencode",
+        model: "magpie/group/deepseek-v4.1-flash",
+        options: [{ id: "variant", value: "high" }],
+        status: "waiting",
+      });
+      expect(yield* Ref.get(fixture.dispatched)).toMatchObject([
+        { type: "thread.model-selection.set", threadId: docs.childThreadId },
+      ]);
+
+      const crossProvider = yield* service.switchModel({
+        caller,
+        swarmId: swarm.id,
+        memberName: "docs",
+        target: {
+          role: "design",
+          providerInstanceId: "codex",
+          model: "gpt-6.3-astra",
+          options: [{ id: "reasoningEffort", value: "low" }],
+        } as never,
+      });
+      expect(crossProvider).toMatchObject({
+        providerInstanceId: "codex",
+        model: "gpt-6.3-astra",
+        status: "waiting",
+      });
+      expect(crossProvider.options).toEqual(
+        expect.arrayContaining([
+          { id: "reasoningEffort", value: "low" },
+          { id: "serviceTier", value: "priority" },
+        ]),
+      );
+      expect(yield* Ref.get(fixture.dispatched)).toMatchObject([
+        { type: "thread.model-selection.set" },
+        { type: "provider.switch" },
+      ]);
+
+      const sameModel = yield* failureOf(
+        service.switchModel({
+          caller,
+          swarmId: swarm.id,
+          memberName: "docs",
+          target: {
+            role: "design",
+            providerInstanceId: "codex",
+            model: "gpt-6.3-astra",
+            options: [...crossProvider.options].reverse(),
+          } as never,
+        }),
+      );
+      expect(sameModel.code).toBe("invalid_request");
+      expect(yield* Ref.get(fixture.dispatched)).toHaveLength(2);
+
+      const beforeFailureMessages = yield* store.readMessages({
+        swarmId: swarm.id,
+        afterSeq: 0,
+      });
+      yield* Ref.set(fixture.failDispatch, true);
+      const failed = yield* failureOf(
+        service.switchModel({
+          caller,
+          swarmId: swarm.id,
+          memberName: "docs",
+          target: {
+            role: "design",
+            providerInstanceId: "opencode",
+            model: "magpie/workbuddy/minimax-m4",
+            options: [{ id: "variant", value: "high" }],
+          } as never,
+        }),
+      );
+      expect(failed.code).toBe("invalid_request");
+      expect(failed.message).toContain("切换成员 docs 的模型失败");
+      const afterFailure = yield* store.listMembers(swarm.id);
+      expect(afterFailure.find((member) => member.name === "docs")).toMatchObject({
+        providerInstanceId: "codex",
+        model: "gpt-6.3-astra",
+        status: "waiting",
+      });
+      const afterFailureMessages = yield* store.readMessages({
+        swarmId: swarm.id,
+        afterSeq: 0,
+      });
+      expect(afterFailureMessages).toHaveLength(beforeFailureMessages.length);
+
+      const modelMessages = afterFailureMessages.filter(
+        (message) => message.kind === "system" && message.body.includes("的模型由"),
+      );
+      expect(modelMessages.map((message) => message.body)).toEqual([
+        "成员 docs 的模型由 opencode/magpie/workbuddy/glm-5.4 切换为 opencode/magpie/group/deepseek-v4.1-flash。",
+        "成员 docs 的模型由 opencode/magpie/group/deepseek-v4.1-flash 切换为 codex/gpt-6.3-astra。",
+      ]);
+      expect(fixture.registry.resolve(docs.childThreadId as ThreadId)).toMatchObject({
+        kind: "member",
+        member: { model: "gpt-6.3-astra" },
+      });
+    }).pipe(Effect.provide(fixture.layer));
+  }),
+);
+
+it.effect("合流闸门：第二个成员被拒，abort 后可再 begin，已合流成员免 force 结束", () =>
+  Effect.gen(function* () {
+    const fixture = yield* harness;
+    yield* Effect.gen(function* () {
+      const service = yield* SwarmService.SwarmService;
+      const store = yield* SwarmStore.SwarmStore;
+      const swarm = yield* initCoordinator(service);
+      const members = yield* service.addMembers({
+        caller: { kind: "coordinator", swarmId: swarm.id },
+        swarmId: swarm.id,
+        members: [
+          { name: "front", preset: "frontend", task: "前端" },
+          { name: "back", preset: "backend", task: "后端" },
+          { name: "docs", preset: "docs", task: "文档" },
+        ],
+      });
+      const front = members[0] as SwarmMember;
+      const caller = { kind: "coordinator" as const, swarmId: swarm.id };
+
+      const started = yield* service.mergeControl({
+        caller,
+        swarmId: swarm.id,
+        memberName: "front",
+        action: "begin",
+      });
+      const merging = started.find((member) => member.name === "front");
+      expect(merging).toBeDefined();
+      expect(merging?.mergeStartedAt).toBeTruthy();
+      const second = yield* failureOf(
+        service.mergeControl({
+          caller,
+          swarmId: swarm.id,
+          memberName: "back",
+          action: "begin",
+        }),
+      );
+      expect(second.code).toBe("member_busy");
+
+      const aborted = yield* service.mergeControl({
+        caller,
+        swarmId: swarm.id,
+        memberName: "front",
+        action: "abort",
+      });
+      expect(aborted.find((member) => member.name === "front")?.mergeStartedAt).toBeNull();
+      yield* service.mergeControl({
+        caller,
+        swarmId: swarm.id,
+        memberName: "back",
+        action: "begin",
+      });
+      const finished = yield* service.mergeControl({
+        caller,
+        swarmId: swarm.id,
+        memberName: "back",
+        action: "done",
+      });
+      expect(finished.find((member) => member.name === "back")).toMatchObject({
+        mergeStartedAt: null,
+      });
+      const merged = finished.find((member) => member.name === "back");
+      expect(merged).toBeDefined();
+      expect(merged?.mergedAt).toBeTruthy();
+
+      const notMerging = yield* failureOf(
+        service.mergeControl({
+          caller,
+          swarmId: swarm.id,
+          memberName: "front",
+          action: "done",
+        }),
+      );
+      expect(notMerging.code).toBe("invalid_request");
+
+      const killedMerged = yield* service.killMember({
+        caller,
+        swarmId: swarm.id,
+        memberName: "back",
+      });
+      expect(killedMerged.find((member) => member.name === "back")?.status).toBe("killed");
+
+      const unmerged = yield* failureOf(
+        service.killMember({ caller, swarmId: swarm.id, memberName: "front" }),
+      );
+      expect(unmerged.code).toBe("member_unmerged");
+
+      const inherit = yield* failureOf(
+        service.mergeControl({
+          caller,
+          swarmId: swarm.id,
+          memberName: "docs",
+          action: "begin",
+        }),
+      );
+      expect(inherit.code).toBe("invalid_request");
+
+      yield* store.updateMember({ memberId: front.id, status: "working" });
+      const busy = yield* failureOf(
+        service.mergeControl({
+          caller,
+          swarmId: swarm.id,
+          memberName: "front",
+          action: "begin",
+        }),
+      );
+      expect(busy.code).toBe("member_busy");
+
+      const bodies = (yield* store.readMessages({ swarmId: swarm.id, afterSeq: 0 }))
+        .filter((message) => message.kind === "system")
+        .map((message) => message.body);
+      expect(bodies).toEqual(
+        expect.arrayContaining([
+          "成员 front 开始合流。",
+          "成员 front 已放弃合流。",
+          "成员 back 开始合流。",
+          "成员 back 已完成合流。",
+          "成员 back 已被结束。",
+        ]),
+      );
+    }).pipe(Effect.provide(fixture.layer));
+  }),
+);
+
+it.effect("memberDiff 返回完整文件清单与截断 20000 字符的补丁，并如实标注基线", () =>
+  Effect.gen(function* () {
+    const fixture = yield* harness;
+    yield* Effect.gen(function* () {
+      const service = yield* SwarmService.SwarmService;
+      const swarm = yield* initCoordinator(service);
+      const members = yield* addTwoMembers(service, swarm.id);
+      const front = members[0] as SwarmMember;
+      const caller = { kind: "coordinator" as const, swarmId: swarm.id };
+      expect(front.baseRef).toBe("main");
+
+      const [working] = yield* Ref.get(fixture.diffSources);
+      if (!working) return yield* Effect.die("缺少工作区预览");
+      const branch = {
+        ...working,
+        id: "branch-range",
+        kind: "branch-range" as const,
+        mergeBase: "a".repeat(40),
+        diff: "已提交\n" + working.diff,
+        files: [
+          { path: "commit.ts", previousPath: null, additions: 2, deletions: 1 },
+          ...(working.files ?? []),
+        ],
+      };
+      yield* Ref.set(fixture.diffSources, [{ ...working, truncated: true }, branch]);
+      const small = yield* service.memberDiff({
+        caller,
+        swarmId: swarm.id,
+        memberName: "front",
+      });
+      expect(small).toEqual({
+        memberName: "front",
+        baseRef: "main",
+        files: [
+          { path: "commit.ts", additions: 2, deletions: 1 },
+          { path: "a.ts", additions: 1, deletions: 0 },
+        ],
+        patch: "已提交\ndiff --git a/a.ts b/a.ts",
+        truncated: false,
+      });
+
+      const store = yield* SwarmStore.SwarmStore;
+      for (const baseRef of ["HEAD", null]) {
+        yield* store.updateMember({ memberId: front.id, baseRef });
+        expect(
+          yield* service.memberDiff({ caller, swarmId: swarm.id, memberName: "front" }),
+        ).toMatchObject({
+          baseRef,
+          patch: working.diff,
+          truncated: true,
+          files: [{ path: "a.ts" }],
+        });
+      }
+      yield* store.updateMember({ memberId: front.id, baseRef: "main" });
+      const { files: omitted, ...incomplete } = branch;
+      expect(omitted).toHaveLength(2);
+      yield* Ref.set(fixture.diffSources, [working, incomplete]);
+      const missing = yield* failureOf(
+        service.memberDiff({ caller, swarmId: swarm.id, memberName: "front" }),
+      );
+      expect(missing.code).toBe("invalid_request");
+      expect(missing.message).toContain("完整文件清单");
+      const { mergeBase, ...unresolved } = branch;
+      expect(mergeBase).toHaveLength(40);
+      yield* Ref.set(fixture.diffSources, [working, unresolved]);
+      expect(
+        (yield* service.memberDiff({ caller, swarmId: swarm.id, memberName: "front" })).patch,
+      ).toBe(working.diff);
+      yield* Ref.set(fixture.diffSources, [
+        {
+          id: "working-tree",
+          kind: "working-tree",
+          title: "Working tree",
+          baseRef: "main",
+          headRef: null,
+          diff: `diff ${"x".repeat(25000)}`,
+          diffHash: "hash",
+          truncated: false,
+          files: [
+            { path: "a.ts", previousPath: null, additions: 12, deletions: 3 },
+            { path: "b.ts", previousPath: null, additions: 4, deletions: 0 },
+          ],
+        },
+      ]);
+      const large = yield* service.memberDiff({
+        caller,
+        swarmId: swarm.id,
+        memberName: "front",
+      });
+      expect(large.patch).toHaveLength(20000);
+      expect(large.truncated).toBe(true);
+      expect(large.files).toEqual([
+        { path: "a.ts", additions: 12, deletions: 3 },
+        { path: "b.ts", additions: 4, deletions: 0 },
+      ]);
+
+      const inheritMember = members[1] as SwarmMember;
+      const noWorktree = yield* failureOf(
+        service.memberDiff({
+          caller,
+          swarmId: swarm.id,
+          memberName: inheritMember.name,
+        }),
+      );
+      expect(noWorktree.code).toBe("invalid_request");
+    }).pipe(Effect.provide(fixture.layer));
+  }),
+);
+
+it.effect("fork 继承成员摘要并写入简报与板面，支持 coordinator 来源并校验来源", () =>
+  Effect.gen(function* () {
+    const fixture = yield* harness;
+    yield* Effect.gen(function* () {
+      const service = yield* SwarmService.SwarmService;
+      const store = yield* SwarmStore.SwarmStore;
+      const swarm = yield* initCoordinator(service);
+      const caller = { kind: "coordinator" as const, swarmId: swarm.id };
+      const [docs] = yield* service.addMembers({
+        caller,
+        swarmId: swarm.id,
+        members: [{ name: "docs", preset: "docs", task: "编写契约文档" }],
+      });
+      if (!docs?.childThreadId) return yield* Effect.die("缺少来源成员线程");
+      yield* Ref.set(
+        fixture.assistantMessages,
+        new Map([[docs.childThreadId, ["输出一", "输出二", "输出三", "输出四"]]]),
+      );
+      for (let i = 1; i <= 7; i++)
+        yield* service.post({
+          caller: service.resolveCaller(docs.childThreadId),
+          swarmId: swarm.id,
+          mentions: [],
+          body: "进度" + i,
+        });
+      const [follow] = yield* service.addMembers({
+        caller,
+        swarmId: swarm.id,
+        members: [
+          {
+            name: "follow",
+            preset: "frontend",
+            task: "接着补充文档",
+            forkFrom: "docs",
+          },
+        ],
+      });
+      expect(follow).toMatchObject({ name: "follow", forkedFrom: "docs" });
+      expect(docs.model).toBe("magpie/workbuddy/glm-5.4");
+      expect(follow?.model).toBe("gpt-6.2-sol");
+      const launches = yield* Ref.get(fixture.launches);
+      const followLaunch = launches.find((launch) => launch.title.includes("接着补充文档"));
+      const briefText = followLaunch?.initialMessage?.text ?? "";
+      expect(briefText).toContain("以下是从成员 docs 继承的摘要，不是完整上下文。");
+      expect(briefText).toContain("① 原任务：");
+      expect(briefText).toContain("编写契约文档");
+      expect(briefText).toContain("- 进度3\n- 进度4\n- 进度5\n- 进度6\n- 进度7");
+      expect(briefText).not.toContain("进度2");
+      expect(briefText).toContain("③ 最近输出：");
+      expect(briefText).toContain("- 输出四");
+      expect(briefText).toContain("- 输出二");
+      expect(briefText).not.toContain("- 输出一");
+      expect(briefText).toContain("④ 当前状态：");
+      expect(briefText).toContain("状态：pending");
+
+      const messages = yield* store.readMessages({ swarmId: swarm.id, afterSeq: 0 });
+      expect(
+        messages.some(
+          (message) =>
+            message.kind === "system" &&
+            message.body === "成员 follow 继承了成员 docs 的上下文摘要。",
+        ),
+      ).toBe(true);
+
+      const [cofollow] = yield* service.addMembers({
+        caller,
+        swarmId: swarm.id,
+        members: [
+          {
+            name: "cofollow",
+            preset: "docs",
+            task: "继承 Coordinator",
+            forkFrom: "coordinator",
+          },
+        ],
+      });
+      expect(cofollow?.forkedFrom).toBe("coordinator");
+      const coLaunch = (yield* Ref.get(fixture.launches)).find((launch) =>
+        launch.title.includes("继承 Coordinator"),
+      );
+      expect(coLaunch?.initialMessage?.text ?? "").toContain(
+        "以下是从成员 coordinator 继承的摘要，不是完整上下文。",
+      );
+      expect(coLaunch?.initialMessage?.text ?? "").toContain("Coordinator 线程：");
+
+      const self = yield* failureOf(
+        service.addMembers({
+          caller,
+          swarmId: swarm.id,
+          members: [{ name: "selfy", preset: "docs", task: "自我", forkFrom: "selfy" }],
+        }),
+      );
+      expect(self.code).toBe("invalid_request");
+      const missing = yield* failureOf(
+        service.addMembers({
+          caller,
+          swarmId: swarm.id,
+          members: [{ name: "missing", preset: "docs", task: "未知", forkFrom: "ghost" }],
+        }),
+      );
+      expect(missing.code).toBe("not_found");
+      yield* service.killMember({ caller, swarmId: swarm.id, memberName: "docs" });
+      const killed = yield* failureOf(
+        service.addMembers({
+          caller,
+          swarmId: swarm.id,
+          members: [{ name: "after", preset: "docs", task: "已结束", forkFrom: "docs" }],
+        }),
+      );
+      expect(killed.code).toBe("not_found");
+    }).pipe(Effect.provide(fixture.layer));
+  }),
+);
+
+const switchSetup = Effect.gen(function* () {
+  const service = yield* SwarmService.SwarmService;
+  const store = yield* SwarmStore.SwarmStore;
+  const { id: swarmId } = yield* initCoordinator(service);
+  const [, docs] = yield* addTwoMembers(service, swarmId);
+  if (!docs) return yield* Effect.die("缺少成员");
+  const caller = { kind: "coordinator" as const, swarmId };
+  const change = (effort: string) =>
+    service.switchModel({
+      caller,
+      swarmId,
+      memberName: "docs",
+      target: {
+        role: "design",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        model: "gpt-6.3-astra",
+        options: [{ id: "reasoningEffort", value: effort }],
+      },
+    });
+  expect((yield* failureOf(change("low"))).code).toBe("member_busy");
+  yield* store.updateMember({ memberId: docs.id, status: "stopped" });
+  const entered = yield* Deferred.make<void>();
+  const resume = yield* Deferred.make<void>();
+  const hook = Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(resume)));
+  return { service, caller, swarmId, change, entered, resume, hook, docs };
+});
+
+it.effect.each(["直接", "防抖"])("%s唤醒在投递中时切换模型等候记账并拒绝运行中成员", (mode) =>
+  Effect.gen(function* () {
+    const fixture = yield* harness;
+    yield* Effect.gen(function* () {
+      const { service, caller, swarmId, change, entered, resume, hook } = yield* switchSetup;
+      yield* Ref.set(fixture.duringSend, hook);
+      const wake =
+        mode === "直接"
+          ? yield* Effect.forkScoped(service.wake({ swarmId, memberName: "docs", mode: "queue" }))
+          : undefined;
+      if (!wake) {
+        yield* service.post({ caller, swarmId, mentions: ["docs"], body: "启动" });
+        yield* TestClock.adjust("2 seconds");
+      }
+      yield* Deferred.await(entered);
+      const attempt = yield* Effect.forkScoped(failureOf(change("low")), {
+        startImmediately: true,
+      });
+      yield* TestClock.adjust(0);
+      expect(yield* Ref.get(fixture.dispatched)).toHaveLength(0);
+      yield* Deferred.succeed(resume, undefined);
+      if (wake) yield* Fiber.join(wake);
+      expect((yield* Fiber.join(attempt)).code).toBe("member_busy");
+      expect(yield* Ref.get(fixture.dispatched)).toHaveLength(0);
+    }).pipe(Effect.provide(fixture.layer));
+  }),
+);
+
+it.effect("停驻成员并发切换模型时第二条命令依据首次切换后的提供方", () =>
+  Effect.gen(function* () {
+    const fixture = yield* harness;
+    yield* Effect.gen(function* () {
+      const { change, entered, resume, hook } = yield* switchSetup;
+      yield* Ref.set(fixture.duringDispatch, hook);
+      const first = yield* Effect.forkScoped(change("low"));
+      yield* Deferred.await(entered);
+      const second = yield* Effect.forkScoped(change("medium"), { startImmediately: true });
+      yield* TestClock.adjust(0);
+      expect(yield* Ref.get(fixture.dispatched)).toHaveLength(0);
+      yield* Deferred.succeed(resume, undefined);
+      expect((yield* Fiber.join(first)).status).toBe("stopped");
+      expect((yield* Fiber.join(second)).options).toContainEqual({
+        id: "reasoningEffort",
+        value: "medium",
+      });
+      expect((yield* Ref.get(fixture.dispatched)).map((c) => c.type)).toEqual([
+        "provider.switch",
+        "thread.model-selection.set",
+      ]);
+    }).pipe(Effect.provide(fixture.layer));
+  }),
+);
+
+it.effect("并发开始合流只允许一名成员，强制结束后立即释放", () =>
+  Effect.gen(function* () {
+    const fixture = yield* harness;
+    yield* Effect.gen(function* () {
+      const service = yield* SwarmService.SwarmService;
+      const { id: swarmId } = yield* initCoordinator(service);
+      const caller = { kind: "coordinator" as const, swarmId };
+      yield* service.addMembers({
+        caller,
+        swarmId,
+        members: [
+          { name: "front", preset: "frontend", task: "页面" },
+          { name: "back", preset: "backend", task: "接口" },
+        ],
+      });
+      const begin = (memberName: string) =>
+        service.mergeControl({ caller, swarmId, memberName, action: "begin" });
+      const results = yield* Effect.forEach(
+        ["front", "back"],
+        (name) =>
+          begin(name).pipe(Effect.match({ onSuccess: () => name, onFailure: (e) => e.code })),
+        { concurrency: "unbounded" },
+      );
+      expect(results.filter((r) => r === "member_busy")).toHaveLength(1);
+      const winner = results.find((r) => r === "front" || r === "back");
+      if (!winner) return yield* Effect.die("无人开始合流");
+      const killed = yield* service.killMember({
+        caller,
+        swarmId,
+        memberName: winner,
+        reason: "force",
+      });
+      expect(killed.find((m) => m.name === winner)?.mergeStartedAt).toBeNull();
+      const next = winner === "front" ? "back" : "front";
+      expect((yield* begin(next)).find((m) => m.name === next)?.mergeStartedAt).toBeTruthy();
+    }).pipe(Effect.provide(fixture.layer));
+  }),
+);
+
+it.effect.each(["换模", "直接唤醒", "防抖投递"])("%s成功后中断仍完成记账并释放成员锁", (mode) =>
+  Effect.gen(function* () {
+    const fixture = yield* harness;
+    yield* Effect.gen(function* () {
+      const { service, caller, swarmId, change, entered, resume, hook, docs } = yield* switchSetup;
+      if (!docs.childThreadId) return yield* Effect.die("缺少线程");
+      const store = yield* SwarmStore.SwarmStore;
+      const wakes = yield* SwarmWakes.SwarmWakes;
+      if (mode === "防抖投递")
+        yield* service.post({ caller, swarmId, mentions: ["docs"], body: "启动" });
+      const update = store.updateMember;
+      vi.spyOn(store, "updateMember").mockImplementationOnce((patch) =>
+        hook.pipe(Effect.andThen(update(patch))),
+      );
+      const operation =
+        mode === "换模"
+          ? change("low").pipe(Effect.asVoid)
+          : mode === "直接唤醒"
+            ? service.wake({ swarmId, memberName: "docs", mode: "queue" }).pipe(Effect.asVoid)
+            : wakes.deliverWake({ swarmId, memberName: "docs", commitTurn: () => {} });
+      const worker = yield* Effect.forkScoped(operation);
+      yield* Deferred.await(entered);
+      const interrupt = yield* Effect.forkScoped(Fiber.interrupt(worker), {
+        startImmediately: true,
+      });
+      yield* Deferred.succeed(resume, undefined);
+      yield* Fiber.join(interrupt);
+      const saved = (yield* store.listMembers(swarmId)).find((m) => m.id === docs.id);
+      if (mode === "换模") {
+        expect(saved?.model).toBe("gpt-6.3-astra");
+        expect(saved?.options).toContainEqual({ id: "reasoningEffort", value: "low" });
+      } else {
+        expect(saved?.status).toBe("working");
+      }
+      expect(fixture.registry.memberByThread(docs.childThreadId)?.member).toEqual(saved);
+      yield* wakes.withMemberTurnLock(docs.id, Effect.void);
     }).pipe(Effect.provide(fixture.layer));
   }),
 );

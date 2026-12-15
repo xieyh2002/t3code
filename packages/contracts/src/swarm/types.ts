@@ -106,6 +106,10 @@ export const SwarmMember = Schema.Struct({
   createdBy: Schema.String,
   turnsUsed: Schema.Number,
   lastActiveAt: Schema.NullOr(Schema.DateTimeUtc),
+  baseRef: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  forkedFrom: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  mergeStartedAt: Schema.optionalKey(Schema.NullOr(Schema.DateTimeUtc)),
+  mergedAt: Schema.optionalKey(Schema.NullOr(Schema.DateTimeUtc)),
 });
 export type SwarmMember = typeof SwarmMember.Type;
 
@@ -137,8 +141,25 @@ export const SwarmTimelineEntry = Schema.Struct({
   kind: Schema.Literals(["screenshot", "artifact", "note"]),
   path: Schema.String,
   caption: Schema.optional(Schema.String),
+  memberName: Schema.optional(SwarmMemberName),
 });
 export type SwarmTimelineEntry = typeof SwarmTimelineEntry.Type;
+
+export const SwarmMemberDiffFile = Schema.Struct({
+  path: Schema.String,
+  additions: Schema.Number,
+  deletions: Schema.Number,
+});
+export type SwarmMemberDiffFile = typeof SwarmMemberDiffFile.Type;
+
+export const SwarmMemberDiff = Schema.Struct({
+  memberName: SwarmMemberName,
+  baseRef: Schema.NullOr(Schema.String),
+  files: Schema.Array(SwarmMemberDiffFile),
+  patch: Schema.String,
+  truncated: Schema.Boolean,
+});
+export type SwarmMemberDiff = typeof SwarmMemberDiff.Type;
 
 export const SwarmOverview = Schema.Struct({
   revision: Schema.Number,

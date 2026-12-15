@@ -1,9 +1,11 @@
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import {
   type MessageId,
+  type ModelSelection,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   ProjectId,
+  type ReviewDiffPreviewSource,
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -14,6 +16,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ReviewService from "../review/ReviewService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as SwarmCircuitBreaker from "./SwarmCircuitBreaker.ts";
@@ -23,6 +26,7 @@ import * as SwarmRegistry from "./SwarmRegistry.ts";
 import * as SwarmService from "./SwarmService.ts";
 import * as SwarmStore from "./SwarmStore.ts";
 import * as SwarmWakes from "./SwarmWakes.ts";
+import * as SwarmWatchdog from "./SwarmWatchdog.ts";
 
 const NOW = DateTime.makeUnsafe("2026-12-14T00:00:00.000Z");
 export const PARENT = ThreadId.make("thread:parent");
@@ -31,6 +35,7 @@ const COORDINATOR_MODEL = {
   instanceId: "antigravity" as never,
   model: "gemini-pro-orchestrator",
 };
+const providerInstanceId = COORDINATOR_MODEL.instanceId;
 
 interface Sent {
   readonly messageId: MessageId;
@@ -45,7 +50,30 @@ export const harness = Effect.gen(function* () {
   const duringSend = yield* Ref.make<Effect.Effect<void>>(Effect.void);
   const failSends = yield* Ref.make(false);
   const interrupted = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
+  const dispatched = yield* Ref.make<
+    ReadonlyArray<{ readonly type: string; readonly threadId: ThreadId }>
+  >([]);
+  const duringDispatch = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+  const failDispatch = yield* Ref.make(false);
+  const assistantMessages = yield* Ref.make<ReadonlyMap<string, ReadonlyArray<string>>>(new Map());
+  const diffSources = yield* Ref.make<ReadonlyArray<ReviewDiffPreviewSource>>([
+    {
+      id: "working-tree",
+      kind: "working-tree",
+      title: "Working tree",
+      baseRef: "main",
+      headRef: null,
+      diff: "diff --git a/a.ts b/a.ts",
+      diffHash: "hash",
+      truncated: false,
+      files: [{ path: "a.ts", previousPath: null, additions: 1, deletions: 0 }],
+    },
+  ]);
   const registry = SwarmRegistry.makeRegistry();
+  const coordinatorModel = yield* Ref.make<ModelSelection>({
+    instanceId: COORDINATOR_MODEL.instanceId,
+    model: COORDINATOR_MODEL.model,
+  });
   let nextMember = 0;
   const memberThreads = new Map<string, ThreadId>();
 
@@ -115,26 +143,62 @@ export const harness = Effect.gen(function* () {
   });
 
   const threadManagementLayer = stub(ThreadManagement.ThreadManagementService, {
-    getThreadShell: (id) => Effect.succeed({ ...parentThread, id }),
+    getThreadShell: (id) =>
+      Ref.get(coordinatorModel).pipe(
+        Effect.map((selection) => ({
+          ...parentThread,
+          id,
+          providerInstanceId: selection.instanceId,
+          modelSelection: selection,
+        })),
+      ),
     getThreadProjection: (threadId) =>
-      Effect.succeed(
-        projectionOf(
-          threadId === PARENT
-            ? parentThread
-            : ({
-                ...parentThread,
-                id: threadId,
-                worktreePath: "/tmp/worktree",
-              } as unknown as OrchestrationV2ThreadShell),
+      Ref.get(coordinatorModel).pipe(
+        Effect.map((selection) =>
+          projectionOf(
+            threadId === PARENT
+              ? ({
+                  ...parentThread,
+                  providerInstanceId: selection.instanceId,
+                  modelSelection: selection,
+                } as unknown as OrchestrationV2ThreadShell)
+              : ({
+                  ...parentThread,
+                  id: threadId,
+                  providerInstanceId: selection.instanceId,
+                  modelSelection: selection,
+                  worktreePath: "/tmp/worktree",
+                } as unknown as OrchestrationV2ThreadShell),
+          ),
         ),
       ),
     getThreadSnapshot: (threadId) =>
-      Effect.succeed({
-        projection: {
-          ...projectionOf({ ...parentThread, id: threadId } as never),
-          messages: [{ role: "assistant", text: "第二轮普通回复" }],
-        },
-      } as never),
+      Effect.gen(function* () {
+        const override = (yield* Ref.get(assistantMessages)).get(threadId);
+        const messages =
+          override === undefined
+            ? [{ role: "assistant", text: "第二轮普通回复" }]
+            : override.map((text) => ({ role: "assistant", text }));
+        return {
+          projection: {
+            ...projectionOf({ ...parentThread, id: threadId } as never),
+            messages,
+          },
+        } as never;
+      }),
+    dispatch: (command) =>
+      Effect.gen(function* () {
+        const threadId = "threadId" in command ? command.threadId : PARENT;
+        yield* yield* Ref.getAndSet(duringDispatch, Effect.void);
+        if (yield* Ref.get(failDispatch)) {
+          return yield* new ThreadManagement.ThreadManagementProviderInstanceDisabledError({
+            projectId: PROJECT,
+            instanceId: providerInstanceId,
+          });
+        }
+        yield* Ref.update(dispatched, (current) => [...current, { type: command.type, threadId }]);
+        return { sequence: 1, storedEvents: [] } as never;
+      }),
     sendToThread: (request) =>
       Effect.gen(function* () {
         const hook = yield* Ref.getAndSet(duringSend, Effect.void);
@@ -167,22 +231,33 @@ export const harness = Effect.gen(function* () {
     Layer.provide(threadManagementLayer),
   );
 
+  const reviewLayer = stub(ReviewService.ReviewService, {
+    getDiffPreview: (input) =>
+      Ref.get(diffSources).pipe(
+        Effect.map((sources) => ({
+          cwd: input.cwd,
+          generatedAt: NOW,
+          sources,
+        })),
+      ),
+  });
+
   const breakerLayer = SwarmCircuitBreaker.layer.pipe(
     Layer.provideMerge(infrastructure),
     Layer.provideMerge(wakesLayer),
     Layer.provide(threadManagementLayer),
   );
 
+  const orchestratorLayer = stub(Orchestrator.OrchestratorV2, {
+    streamDomainEvents: Stream.empty,
+  });
+
   const reactorLayer = SwarmReactor.layer.pipe(
     Layer.provideMerge(infrastructure),
     Layer.provideMerge(wakesLayer),
     Layer.provideMerge(breakerLayer),
     Layer.provide(threadManagementLayer),
-    Layer.provide(
-      stub(Orchestrator.OrchestratorV2, {
-        streamDomainEvents: Stream.empty,
-      }),
-    ),
+    Layer.provide(orchestratorLayer),
   );
 
   const serviceLayer = SwarmService.layer.pipe(
@@ -192,16 +267,28 @@ export const harness = Effect.gen(function* () {
     Layer.provideMerge(reactorLayer),
     Layer.provide(threadManagementLayer),
     Layer.provide(threadLaunchLayer),
+    Layer.provide(reviewLayer),
+  );
+
+  const layer = SwarmWatchdog.layer.pipe(
+    Layer.provide(orchestratorLayer),
+    Layer.provideMerge(serviceLayer),
   );
 
   return {
-    layer: serviceLayer,
+    layer,
     threadManagementLayer,
     launches,
     sent,
     failSends,
     duringSend,
     interrupted,
+    dispatched,
+    duringDispatch,
+    failDispatch,
+    assistantMessages,
+    diffSources,
+    coordinatorModel,
     registry,
     storeLayer,
     threadIdByName: (name: string) =>

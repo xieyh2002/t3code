@@ -50,6 +50,13 @@ export type SwarmMemberPatch = {
   readonly lastDeliveredSeq?: number;
   readonly lastActiveAt?: DateTime.Utc | null;
   readonly childThreadId?: ThreadId | null;
+  readonly providerInstanceId?: SwarmMember["providerInstanceId"];
+  readonly model?: string;
+  readonly options?: ReadonlyArray<SwarmMember["options"][number]>;
+  readonly baseRef?: string | null;
+  readonly forkedFrom?: string | null;
+  readonly mergeStartedAt?: DateTime.Utc | null;
+  readonly mergedAt?: DateTime.Utc | null;
 };
 
 export interface SwarmAppendMessageInput {
@@ -100,6 +107,10 @@ interface MemberRow {
   readonly createdBy: string;
   readonly turnsUsed: number;
   readonly lastActiveAt: string | null;
+  readonly baseRef: string | null;
+  readonly forkedFrom: string | null;
+  readonly mergeStartedAt: string | null;
+  readonly mergedAt: string | null;
 }
 
 interface MessageRow {
@@ -179,6 +190,10 @@ const toMember = (row: MemberRow): SwarmMember => ({
   createdBy: row.createdBy,
   turnsUsed: row.turnsUsed,
   lastActiveAt: row.lastActiveAt === null ? null : fromIso(row.lastActiveAt),
+  baseRef: row.baseRef,
+  forkedFrom: row.forkedFrom,
+  mergeStartedAt: row.mergeStartedAt === null ? null : fromIso(row.mergeStartedAt),
+  mergedAt: row.mergedAt === null ? null : fromIso(row.mergedAt),
 });
 
 const toMessage = (row: MessageRow): SwarmMessage => ({
@@ -214,7 +229,9 @@ const MEMBER_COLUMNS = `
   provider_instance_id AS providerInstanceId, model, options_json AS optionsJson,
   workspace_mode AS workspaceMode, worktree_path AS worktreePath,
   child_thread_id AS childThreadId, status, created_by AS createdBy,
-  turns_used AS turnsUsed, last_active_at AS lastActiveAt
+  turns_used AS turnsUsed, last_active_at AS lastActiveAt,
+  base_ref AS baseRef, forked_from AS forkedFrom,
+  merge_started_at AS mergeStartedAt, merged_at AS mergedAt
 `;
 
 const MESSAGE_COLUMNS = `
@@ -259,6 +276,10 @@ const MIGRATION_STATEMENTS: ReadonlyArray<string> = [
     turns_used INTEGER NOT NULL DEFAULT 0,
     board_cursor_seq INTEGER NOT NULL DEFAULT 0,
     last_active_at TEXT,
+    base_ref TEXT,
+    forked_from TEXT,
+    merge_started_at TEXT,
+    merged_at TEXT,
     created_at TEXT NOT NULL
   )`,
   `CREATE TABLE IF NOT EXISTS swarm_messages (
@@ -290,6 +311,8 @@ const MIGRATION_STATEMENTS: ReadonlyArray<string> = [
     ON swarm_members(child_thread_id)
     WHERE child_thread_id IS NOT NULL AND status <> 'killed'`,
   "CREATE INDEX IF NOT EXISTS swarm_members_status ON swarm_members(swarm_id, status)",
+  "CREATE INDEX IF NOT EXISTS swarm_messages_sender ON swarm_messages(swarm_id, sender, seq)",
+  "CREATE INDEX IF NOT EXISTS swarm_messages_brief ON swarm_messages(member_id, seq) WHERE kind = 'brief'",
   "CREATE UNIQUE INDEX IF NOT EXISTS swarm_messages_seq ON swarm_messages(swarm_id, seq)",
 ];
 
@@ -318,6 +341,12 @@ export class SwarmStore extends Context.Service<
     readonly tryReserveTurn: (swarmId: SwarmId) => Effect.Effect<boolean>;
     readonly pauseIfActive: (swarmId: SwarmId, reason: SwarmHaltReason) => Effect.Effect<boolean>;
     readonly appendMessage: (input: SwarmAppendMessageInput) => Effect.Effect<SwarmMessage>;
+    readonly firstBrief: (memberId: SwarmMemberId) => Effect.Effect<string | undefined>;
+    readonly recentPosts: (
+      swarmId: SwarmId,
+      sender: string,
+      limit: number,
+    ) => Effect.Effect<ReadonlyArray<string>>;
     readonly readMessages: (input: {
       readonly swarmId: SwarmId;
       readonly afterSeq: number;
@@ -347,7 +376,15 @@ const make = Effect.gen(function* () {
         );
       }
     }
-    yield* sql.unsafe("PRAGMA user_version = 2");
+    if (version < 3) {
+      const columns = yield* sql<{ readonly name: string }>`PRAGMA table_info(swarm_members)`;
+      for (const column of ["base_ref", "forked_from", "merge_started_at", "merged_at"]) {
+        if (!columns.some((existing) => existing.name === column)) {
+          yield* sql.unsafe(`ALTER TABLE swarm_members ADD COLUMN ${column} TEXT`);
+        }
+      }
+    }
+    yield* sql.unsafe("PRAGMA user_version = 3");
     const [mode] = yield* sql<{ readonly journal_mode: string }>`PRAGMA journal_mode`;
     if (mode !== undefined && mode.journal_mode !== "wal" && mode.journal_mode !== "memory") {
       return yield* Effect.die(
@@ -446,6 +483,10 @@ const make = Effect.gen(function* () {
               board_cursor_seq: boardCursorSeq,
               last_delivered_seq: 0,
               last_active_at: member.lastActiveAt === null ? null : iso(member.lastActiveAt),
+              base_ref: member.baseRef ?? null,
+              forked_from: member.forkedFrom ?? null,
+              merge_started_at: member.mergeStartedAt == null ? null : iso(member.mergeStartedAt),
+              merged_at: member.mergedAt == null ? null : iso(member.mergedAt),
               created_at: iso(yield* DateTime.now),
             })} ON CONFLICT DO NOTHING RETURNING member_id`;
             if (!inserted.length)
@@ -480,6 +521,23 @@ const make = Effect.gen(function* () {
     }
     if (patch.childThreadId !== undefined) {
       sets.push(sql`child_thread_id = ${patch.childThreadId}`);
+    }
+    if (patch.providerInstanceId !== undefined) {
+      sets.push(sql`provider_instance_id = ${patch.providerInstanceId}`);
+    }
+    if (patch.model !== undefined) sets.push(sql`model = ${patch.model}`);
+    if (patch.options !== undefined) {
+      sets.push(sql`options_json = ${jsonText(patch.options)}`);
+    }
+    if (patch.baseRef !== undefined) sets.push(sql`base_ref = ${patch.baseRef}`);
+    if (patch.forkedFrom !== undefined) sets.push(sql`forked_from = ${patch.forkedFrom}`);
+    if (patch.mergeStartedAt !== undefined) {
+      sets.push(
+        sql`merge_started_at = ${patch.mergeStartedAt === null ? null : iso(patch.mergeStartedAt)}`,
+      );
+    }
+    if (patch.mergedAt !== undefined) {
+      sets.push(sql`merged_at = ${patch.mergedAt === null ? null : iso(patch.mergedAt)}`);
     }
     if (sets.length === 0) return;
     yield* sql`UPDATE swarm_members SET ${sql.join(", ", false)(sets)} WHERE member_id = ${patch.memberId}`;
@@ -699,6 +757,23 @@ const make = Effect.gen(function* () {
     pauseIfActive,
     coordinatorCursor,
     appendMessage,
+    firstBrief: Effect.fn("SwarmStore.firstBrief")((memberId: SwarmMemberId) =>
+      sql<{
+        body: string;
+      }>`SELECT body FROM swarm_messages WHERE member_id = ${memberId} AND kind = 'brief' ORDER BY seq LIMIT 1`.pipe(
+        Effect.map((rows) => rows[0]?.body),
+        Effect.orDie,
+      ),
+    ),
+    recentPosts: Effect.fn("SwarmStore.recentPosts")(
+      (swarmId: SwarmId, sender: string, limit: number) =>
+        sql<{
+          body: string;
+        }>`SELECT body FROM swarm_messages WHERE swarm_id = ${swarmId} AND sender = ${sender} ORDER BY seq DESC LIMIT ${limit}`.pipe(
+          Effect.map((rows) => rows.map((row) => row.body).reverse()),
+          Effect.orDie,
+        ),
+    ),
     readMessages,
     latestMessageSeq,
     upsertOverview,

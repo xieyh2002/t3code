@@ -8,6 +8,7 @@ import * as SwarmRegistry from "./SwarmRegistry.ts";
 import * as SwarmService from "./SwarmService.ts";
 import * as SwarmStore from "./SwarmStore.ts";
 import * as SwarmWakes from "./SwarmWakes.ts";
+import * as SwarmWatchdog from "./SwarmWatchdog.ts";
 
 const layerInfrastructure = Layer.mergeAll(
   SwarmStore.layer,
@@ -25,17 +26,32 @@ const layerReactor = SwarmReactor.layer.pipe(
   Layer.provide(Layer.mergeAll(layerInfrastructure, layerWakes, layerBreaker)),
 );
 
+const layerWatchdog = SwarmWatchdog.layer.pipe(
+  Layer.provide(Layer.mergeAll(layerInfrastructure, layerWakes, layerBreaker)),
+);
+
 const layerService = SwarmService.layer.pipe(
   Layer.provide(Layer.mergeAll(layerInfrastructure, layerWakes, layerBreaker, layerReactor)),
 );
 
-/** Runs the parked event reactor once the server activates; keeps it apart from the service shape. */
+/** Runs the parked event reactor and watchdog once the server activates; keeps them apart from the service shape. */
 const layerStart = Layer.effectDiscard(
-  Effect.flatMap(SwarmReactor.SwarmReactor, (reactor) => reactor.start()),
-).pipe(Layer.provide(Layer.mergeAll(layerInfrastructure, layerWakes, layerBreaker, layerReactor)));
+  Effect.all(
+    [
+      Effect.flatMap(SwarmReactor.SwarmReactor, (reactor) => reactor.start()),
+      Effect.flatMap(SwarmWatchdog.SwarmWatchdog, (watchdog) => watchdog.start()),
+    ],
+    { discard: true },
+  ),
+).pipe(
+  Layer.provide(
+    Layer.mergeAll(layerInfrastructure, layerWakes, layerBreaker, layerReactor, layerWatchdog),
+  ),
+);
 
 export const layer = Layer.mergeAll(layerService, layerStart).pipe(
   Layer.provideMerge(layerReactor),
+  Layer.provideMerge(layerWatchdog),
   Layer.provideMerge(layerBreaker),
   Layer.provideMerge(layerWakes),
   Layer.provide(layerInfrastructure),

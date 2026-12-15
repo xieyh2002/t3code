@@ -17,7 +17,7 @@ export const enabledWhen = SwarmMcpVisibility.makeEnabledWhen(SwarmRegistry.shar
 
 const SwarmTool = Tool.make("swarm", {
   description:
-    "Team board for THIS thread's swarm. actions: status lists members. Coordinator: init, add members, overview_update, kill. All: post with mentions (member name, all, coordinator); board_read afterSeq. Reply on the board; nothing to say, end your turn.",
+    "Team board for THIS thread's swarm. actions: status lists members; diff shows a member's pending worktree changes; merge begin/done/abort gates serial merging. Coordinator: init, add members, overview_update, model switch, kill. All: post with mentions (member name, all, coordinator); board_read afterSeq. Reply on the board; nothing to say, end your turn.",
   parameters: SwarmMcpInput,
   success: SwarmMcpResult,
   failure: Schema.Union([SwarmFailure, OrchestratorMcpFailure]),

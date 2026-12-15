@@ -6,7 +6,7 @@ import {
   AuthOrchestrationReadScope,
   EnvironmentAuthorizationError,
 } from "../auth.ts";
-import { SwarmMcpMemberSpec } from "./mcp.ts";
+import { SwarmMcpMemberSpec, SwarmMcpTarget } from "./mcp.ts";
 import { ProjectId, ThreadId } from "../baseSchemas.ts";
 import {
   Swarm,
@@ -31,6 +31,8 @@ export const SWARM_WS_METHODS = {
   overview: "swarm.overview",
   stop: "swarm.stop",
   kill: "swarm.kill",
+  model: "swarm.model",
+  merge: "swarm.merge",
   subscribe: "swarm.subscribe",
 } as const;
 
@@ -142,6 +144,26 @@ const WsSwarmKillRpc = Rpc.make(SWARM_WS_METHODS.kill, {
   error: SwarmRpcError,
 });
 
+const WsSwarmModelRpc = Rpc.make(SWARM_WS_METHODS.model, {
+  payload: Schema.Struct({
+    swarmId: Schema.String,
+    memberName: Schema.String,
+    target: SwarmMcpTarget,
+  }),
+  success: SwarmMember,
+  error: SwarmRpcError,
+});
+
+const WsSwarmMergeRpc = Rpc.make(SWARM_WS_METHODS.merge, {
+  payload: Schema.Struct({
+    swarmId: Schema.String,
+    memberName: Schema.String,
+    action: Schema.Literals(["begin", "done", "abort"]),
+  }),
+  success: Schema.Struct({ members: Schema.Array(SwarmMember) }),
+  error: SwarmRpcError,
+});
+
 const WsSwarmSubscribeRpc = Rpc.make(SWARM_WS_METHODS.subscribe, {
   payload: SwarmIdInput,
   success: SwarmStreamEvent,
@@ -159,6 +181,8 @@ export const SWARM_WS_RPCS = [
   WsSwarmOverviewRpc,
   WsSwarmStopRpc,
   WsSwarmKillRpc,
+  WsSwarmModelRpc,
+  WsSwarmMergeRpc,
   WsSwarmSubscribeRpc,
 ] as const;
 
@@ -173,6 +197,8 @@ export const SWARM_WS_REQUIRED_SCOPES = {
   [SWARM_WS_METHODS.overview]: AuthOrchestrationOperateScope,
   [SWARM_WS_METHODS.stop]: AuthOrchestrationOperateScope,
   [SWARM_WS_METHODS.kill]: AuthOrchestrationOperateScope,
+  [SWARM_WS_METHODS.model]: AuthOrchestrationOperateScope,
+  [SWARM_WS_METHODS.merge]: AuthOrchestrationOperateScope,
 } as const;
 
 /** 客户端增量执法：只登记变更类方法。 */
@@ -184,6 +210,8 @@ export const SWARM_CLIENT_GUARDED_RPC_SCOPES = {
   [SWARM_WS_METHODS.overview]: AuthOrchestrationOperateScope,
   [SWARM_WS_METHODS.stop]: AuthOrchestrationOperateScope,
   [SWARM_WS_METHODS.kill]: AuthOrchestrationOperateScope,
+  [SWARM_WS_METHODS.model]: AuthOrchestrationOperateScope,
+  [SWARM_WS_METHODS.merge]: AuthOrchestrationOperateScope,
 } as const;
 
 export const SWARM_RPC_AGGREGATES = {
@@ -196,5 +224,7 @@ export const SWARM_RPC_AGGREGATES = {
   [SWARM_WS_METHODS.overview]: "swarm",
   [SWARM_WS_METHODS.stop]: "swarm",
   [SWARM_WS_METHODS.kill]: "swarm",
+  [SWARM_WS_METHODS.model]: "swarm",
+  [SWARM_WS_METHODS.merge]: "swarm",
   [SWARM_WS_METHODS.subscribe]: "swarm",
 } as const;

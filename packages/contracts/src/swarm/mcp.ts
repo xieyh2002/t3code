@@ -3,7 +3,14 @@ import * as Schema from "effect/Schema";
 import { TrimmedNonEmptyString } from "../baseSchemas.ts";
 import { ProviderInstanceId } from "../providerInstance.ts";
 import { OrchestratorMcpTargetOptions, OrchestratorMcpTaskRole } from "../orchestratorMcp.ts";
-import { Swarm, SwarmMember, SwarmMessage, SwarmOverview, SwarmRolePreset } from "./types.ts";
+import {
+  Swarm,
+  SwarmMember,
+  SwarmMemberDiff,
+  SwarmMessage,
+  SwarmOverview,
+  SwarmRolePreset,
+} from "./types.ts";
 
 export const SwarmMcpAction = Schema.Literals([
   "init",
@@ -15,6 +22,8 @@ export const SwarmMcpAction = Schema.Literals([
   "status",
   "model",
   "kill",
+  "diff",
+  "merge",
 ]);
 export type SwarmMcpAction = typeof SwarmMcpAction.Type;
 
@@ -57,6 +66,7 @@ export const SwarmMcpInput = Schema.Struct({
   name: Schema.optional(Schema.String),
   target: Schema.optional(Schema.Unknown),
   reason: Schema.optional(Schema.String),
+  mergeAction: Schema.optional(Schema.Literals(["begin", "done", "abort"])),
 });
 export type SwarmMcpInput = typeof SwarmMcpInput.Type;
 
@@ -75,5 +85,6 @@ export const SwarmMcpResult = Schema.Struct({
   overview: Schema.optional(SwarmOverview),
   wakes: Schema.optional(Schema.Array(SwarmWake)),
   nextSeq: Schema.optional(Schema.Number),
+  diff: Schema.optional(SwarmMemberDiff),
 });
 export type SwarmMcpResult = typeof SwarmMcpResult.Type;

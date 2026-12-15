@@ -5,6 +5,7 @@ import {
   SwarmFailure,
   type SwarmId,
   type SwarmMember,
+  type SwarmMemberId,
   type SwarmMessage,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -12,6 +13,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Semaphore from "effect/Semaphore";
 import * as Layer from "effect/Layer";
 
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -31,6 +33,10 @@ interface AddressedWake {
 export class SwarmWakes extends Context.Service<
   SwarmWakes,
   {
+    readonly withMemberTurnLock: <A, E, R>(
+      id: SwarmMemberId,
+      effect: Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E, R>;
     readonly wake: (input: {
       readonly swarm: Swarm;
       readonly member: SwarmMember;
@@ -53,6 +59,22 @@ const make = Effect.gen(function* () {
   const registry = yield* SwarmRegistry.SwarmRegistry;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const events = yield* SwarmEvents.SwarmEvents;
+
+  const locks = new Map<SwarmMemberId, { semaphore: Semaphore.Semaphore; users: number }>();
+  const withMemberTurnLock: SwarmWakes["Service"]["withMemberTurnLock"] = (id, effect) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const lock = locks.get(id) ?? { semaphore: Semaphore.makeUnsafe(1), users: 0 };
+        lock.users++;
+        locks.set(id, lock);
+        return lock;
+      }),
+      (lock) => lock.semaphore.withPermits(1)(effect),
+      (lock) =>
+        Effect.sync(() => {
+          if (--lock.users === 0) locks.delete(id);
+        }),
+    );
 
   const readThrough = Effect.fn("SwarmWakes.readThrough")(function* (
     swarmId: SwarmId,
@@ -112,7 +134,7 @@ const make = Effect.gen(function* () {
       cursor: wake.afterSeq,
     });
 
-  const send = (input: {
+  const sendAndMarkWorking = (input: {
     readonly swarm: Swarm;
     readonly member: SwarmMember;
     readonly threadId: ThreadId;
@@ -131,33 +153,37 @@ const make = Effect.gen(function* () {
       `swarm-wake-message-${input.swarm.id}-${input.member.id}-${input.seq}`,
     );
     const rollback = registry.markAwaiting(input.threadId, input.seq, messageId);
-    return threads
-      .sendToThread({
-        projectId: input.swarm.projectId,
-        commandId: CommandId.make(`swarm-wake-${input.swarm.id}-${input.member.id}-${input.seq}`),
-        threadId: input.threadId,
-        messageId,
-        text: input.text,
-        attachments: [],
-        mode: input.mode,
-        createdBy: "system",
-        creationSource: "server",
-      })
-      .pipe(
-        Effect.onExit((exit) =>
-          Effect.sync(() => {
-            if (Exit.isSuccess(exit) || !rollback()) input.commitTurn();
-          }),
-        ),
-        Effect.mapError(
-          (cause) =>
-            new SwarmFailure({
-              code: "member_busy",
-              message: `无法向成员 ${input.member.name} 投递唤醒。`,
-              cause,
+    return Effect.uninterruptibleMask((restore) =>
+      threads
+        .sendToThread({
+          projectId: input.swarm.projectId,
+          commandId: CommandId.make(`swarm-wake-${input.swarm.id}-${input.member.id}-${input.seq}`),
+          threadId: input.threadId,
+          messageId,
+          text: input.text,
+          attachments: [],
+          mode: input.mode,
+          createdBy: "system",
+          creationSource: "server",
+        })
+        .pipe(
+          restore,
+          Effect.onExit((exit) =>
+            Effect.sync(() => {
+              if (Exit.isSuccess(exit) || !rollback()) input.commitTurn();
             }),
+          ),
+          Effect.mapError(
+            (cause) =>
+              new SwarmFailure({
+                code: "member_busy",
+                message: `无法向成员 ${input.member.name} 投递唤醒。`,
+                cause,
+              }),
+          ),
+          Effect.tap(() => markWorking(input.member, input.seq)),
         ),
-      );
+    );
   };
 
   const markWorking = Effect.fn("SwarmWakes.markWorking")(function* (
@@ -184,28 +210,38 @@ const make = Effect.gen(function* () {
     readonly mode: "queue" | "steer";
     readonly commitTurn: () => void;
   }) {
-    if (input.swarm.status !== "active") {
-      return yield* new SwarmFailure({
-        code: "swarm_halted",
-        message: "Swarm 已暂停或结束，无法唤醒成员。",
-      });
-    }
-    if (input.member.childThreadId === null) {
-      return yield* new SwarmFailure({ code: "not_found", message: "成员线程尚未创建。" });
-    }
-    const targetSeq = yield* store.latestMessageSeq(input.swarm.id);
-    const addressed = yield* collectAddressed(input.swarm.id, input.member, targetSeq);
-    const result = yield* send({
-      swarm: input.swarm,
-      member: input.member,
-      threadId: input.member.childThreadId,
-      text: buildText(input.swarm, addressed),
-      mode: input.member.status === "working" ? "queue" : input.mode,
-      seq: addressed.maxSeq,
-      commitTurn: input.commitTurn,
-    });
-    yield* markWorking(input.member, targetSeq);
-    return { delivery: result.delivery };
+    return yield* withMemberTurnLock(
+      input.member.id,
+      Effect.gen(function* () {
+        const swarm = yield* store.getSwarm(input.swarm.id);
+        const member = (yield* store.listMembers(input.swarm.id)).find(
+          (candidate) => candidate.id === input.member.id && candidate.status !== "killed",
+        );
+        if (!member)
+          return yield* new SwarmFailure({ code: "not_found", message: "成员已结束，无法唤醒。" });
+        if (swarm?.status !== "active") {
+          return yield* new SwarmFailure({
+            code: "swarm_halted",
+            message: "Swarm 已暂停或结束，无法唤醒成员。",
+          });
+        }
+        if (member.childThreadId === null) {
+          return yield* new SwarmFailure({ code: "not_found", message: "成员线程尚未创建。" });
+        }
+        const targetSeq = yield* store.latestMessageSeq(swarm.id);
+        const addressed = yield* collectAddressed(swarm.id, member, targetSeq);
+        const result = yield* sendAndMarkWorking({
+          swarm,
+          member,
+          threadId: member.childThreadId,
+          text: buildText(swarm, addressed),
+          mode: member.status === "working" ? "queue" : input.mode,
+          seq: addressed.maxSeq,
+          commitTurn: input.commitTurn,
+        });
+        return { delivery: result.delivery };
+      }),
+    );
   });
 
   const deliverWakeImpl = Effect.fn("SwarmWakes.deliverWake")(function* (input: {
@@ -215,8 +251,9 @@ const make = Effect.gen(function* () {
   }) {
     const swarm = yield* store.getSwarm(input.swarmId as SwarmId);
     if (swarm === null || swarm.status !== "active") return;
-    const targetSeq = yield* store.latestMessageSeq(swarm.id);
     if (input.memberName === "coordinator") {
+      const targetSeq = yield* store.latestMessageSeq(swarm.id);
+
       const cursor = yield* store.coordinatorCursor(swarm.id);
       const messages = (yield* readThrough(swarm.id, cursor, targetSeq)).filter(
         (message) =>
@@ -246,23 +283,32 @@ const make = Effect.gen(function* () {
       return;
     }
     const roster = yield* store.listMembers(swarm.id);
-    const member = roster.find((candidate) => candidate.name === input.memberName);
-    if (member === undefined || member.childThreadId === null) return;
-    if (member.status === "killed") return;
-    const addressed = yield* collectAddressed(swarm.id, member, targetSeq);
-    if (!addressed.messages.length) return;
-    const current = yield* store.getSwarm(swarm.id);
-    if (current === null || current.status !== "active") return;
-    yield* send({
-      swarm: current,
-      member,
-      threadId: member.childThreadId,
-      text: buildText(current, addressed),
-      mode: "queue",
-      seq: addressed.maxSeq,
-      commitTurn: input.commitTurn,
-    });
-    yield* markWorking(member, targetSeq);
+    const target = roster.find((candidate) => candidate.name === input.memberName);
+    if (!target) return;
+    yield* withMemberTurnLock(
+      target.id,
+      Effect.gen(function* () {
+        const member = (yield* store.listMembers(swarm.id)).find(
+          (candidate) => candidate.id === target.id,
+        );
+        const targetSeq = yield* store.latestMessageSeq(swarm.id);
+        if (member === undefined || member.childThreadId === null) return;
+        if (member.status === "killed") return;
+        const addressed = yield* collectAddressed(swarm.id, member, targetSeq);
+        if (!addressed.messages.length) return;
+        const current = yield* store.getSwarm(swarm.id);
+        if (current === null || current.status !== "active") return;
+        yield* sendAndMarkWorking({
+          swarm: current,
+          member,
+          threadId: member.childThreadId,
+          text: buildText(current, addressed),
+          mode: "queue",
+          seq: addressed.maxSeq,
+          commitTurn: input.commitTurn,
+        });
+      }),
+    );
   });
 
   const deliverWake: SwarmWakes["Service"]["deliverWake"] = (input) =>
@@ -272,7 +318,7 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  return SwarmWakes.of({ wake, deliverWake });
+  return SwarmWakes.of({ wake, deliverWake, withMemberTurnLock });
 });
 
 export const layer = Layer.effect(SwarmWakes, make);

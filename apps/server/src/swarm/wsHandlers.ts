@@ -154,6 +154,30 @@ export const make = Effect.gen(function* () {
         ),
       ),
     [SWARM_WS_METHODS.kill]: kill,
+    [SWARM_WS_METHODS.model]: (input) =>
+      requireSwarm().pipe(
+        Effect.flatMap((swarm) =>
+          swarm.switchModel({
+            caller: { kind: "user" },
+            swarmId: SwarmId.make(input.swarmId),
+            memberName: input.memberName,
+            target: input.target,
+          }),
+        ),
+      ),
+    [SWARM_WS_METHODS.merge]: (input) =>
+      requireSwarm().pipe(
+        Effect.flatMap((swarm) =>
+          swarm
+            .mergeControl({
+              caller: { kind: "user" },
+              swarmId: SwarmId.make(input.swarmId),
+              memberName: input.memberName,
+              action: input.action,
+            })
+            .pipe(Effect.map((members) => ({ members }))),
+        ),
+      ),
     [SWARM_WS_METHODS.subscribe]: ({ swarmId }) =>
       Stream.unwrap(
         requireSwarm().pipe(Effect.map((swarm) => swarm.subscribe(SwarmId.make(swarmId)))),

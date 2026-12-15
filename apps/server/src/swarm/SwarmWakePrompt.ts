@@ -22,7 +22,7 @@ export const brief = (input: {
     `你的花名：${input.name}（角色：${input.presetLabel}）。Coordinator 是发起本任务的线程。`,
     "任务：",
     input.task,
-    ...(input.forkSummary === undefined ? [] : [`[继承上下文摘要：${input.forkSummary}；M3 启用]`]),
+    ...(input.forkSummary === undefined ? [] : ["", input.forkSummary]),
     `工作区：${input.workspaceLabel}`,
     "纪律：",
     "1) 严禁再启动子代理或调用 delegate_task；需要协作时在板面 @对方。",

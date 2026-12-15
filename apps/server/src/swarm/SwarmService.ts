@@ -8,7 +8,9 @@ import {
   type SwarmHaltReason,
   SwarmId,
   type SwarmMcpMemberSpec,
+  type SwarmMcpTarget,
   type SwarmMember,
+  type SwarmMemberDiff,
   SwarmMemberId,
   SwarmMemberName,
   SwarmMention,
@@ -31,14 +33,18 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
+import { modelSelectionCommandType, modelSelectionsEqual } from "@t3tools/shared/model";
+import * as ReviewService from "../review/ReviewService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as SwarmCircuitBreaker from "./SwarmCircuitBreaker.ts";
 import * as SwarmEvents from "./SwarmEvents.ts";
+import * as SwarmFork from "./SwarmFork.ts";
 import * as SwarmReactor from "./SwarmReactor.ts";
 import * as SwarmRegistry from "./SwarmRegistry.ts";
 import * as SwarmRouterGuard from "./SwarmRouterGuard.ts";
 import * as SwarmStore from "./SwarmStore.ts";
+import * as SwarmTimeline from "./SwarmTimeline.ts";
 import * as SwarmWakes from "./SwarmWakes.ts";
 import * as SwarmWakePrompt from "./SwarmWakePrompt.ts";
 
@@ -162,6 +168,23 @@ export class SwarmService extends Context.Service<
       readonly memberName: string;
       readonly reason?: string;
     }) => Effect.Effect<ReadonlyArray<SwarmMember>, SwarmFailure>;
+    readonly switchModel: (input: {
+      readonly caller: SwarmCaller;
+      readonly swarmId: SwarmId;
+      readonly memberName: string;
+      readonly target: SwarmMcpTarget;
+    }) => Effect.Effect<SwarmMember, SwarmFailure>;
+    readonly memberDiff: (input: {
+      readonly caller: SwarmCaller;
+      readonly swarmId: SwarmId;
+      readonly memberName: string;
+    }) => Effect.Effect<SwarmMemberDiff, SwarmFailure>;
+    readonly mergeControl: (input: {
+      readonly caller: SwarmCaller;
+      readonly swarmId: SwarmId;
+      readonly memberName: string;
+      readonly action: "begin" | "done" | "abort";
+    }) => Effect.Effect<ReadonlyArray<SwarmMember>, SwarmFailure>;
     readonly subscribe: (swarmId: SwarmId) => Stream.Stream<SwarmStreamEvent, SwarmFailure>;
   }
 >()("t3/swarm/SwarmService") {}
@@ -172,6 +195,7 @@ const make = Effect.gen(function* () {
   const breaker = yield* SwarmCircuitBreaker.SwarmCircuitBreaker;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const launches = yield* ThreadLaunch.ThreadLaunchService;
+  const review = yield* ReviewService.ReviewService;
   const events = yield* SwarmEvents.SwarmEvents;
   const reactor = yield* SwarmReactor.SwarmReactor;
   const wakes = yield* SwarmWakes.SwarmWakes;
@@ -357,6 +381,96 @@ const make = Effect.gen(function* () {
   });
 
   const creationLocks = new Map<SwarmId, Semaphore.Semaphore>();
+
+  const assistantTexts = (
+    messages: ReadonlyArray<{ readonly role: string; readonly text: string }>,
+  ): ReadonlyArray<string> =>
+    messages
+      .filter((message) => message.role === "assistant")
+      .map((message) => message.text.trim())
+      .filter((text) => text.length > 0);
+
+  const memberStatusLine = (member: SwarmMember): string =>
+    `状态：${member.status}；已用轮次：${member.turnsUsed}；工作区：${
+      member.workspace === "worktree" ? "独立 worktree" : "共享工作区"
+    }`;
+
+  const forkSummaryFor = Effect.fn("SwarmService.forkSummaryFor")(function* (input: {
+    readonly swarm: Swarm;
+    readonly spec: SwarmMcpMemberSpec;
+    readonly roster: ReadonlyArray<SwarmMember>;
+    readonly forkFrom: string;
+  }) {
+    const { swarm, spec, roster, forkFrom } = input;
+    if (forkFrom === spec.name) {
+      return yield* new SwarmFailure({
+        code: "invalid_request",
+        message: "forkFrom 不能是成员自己。",
+      });
+    }
+    const overview = yield* store.getOverview(swarm.id);
+    if (forkFrom === "coordinator") {
+      const snapshot = yield* threads.getThreadSnapshot(swarm.parentThreadId).pipe(
+        Effect.mapError(
+          (cause) =>
+            new SwarmFailure({
+              code: "invalid_request",
+              message: "Coordinator 线程快照不可读，无法继承上下文。",
+              cause,
+            }),
+        ),
+      );
+
+      return {
+        forkFrom,
+        summary: SwarmFork.buildForkSummary({
+          sourceName: "coordinator",
+          task: overview?.goalMarkdown,
+          updates: yield* store.recentPosts(
+            swarm.id,
+            "coordinator",
+            SwarmFork.FORK_BOARD_POST_LIMIT,
+          ),
+          outputs: assistantTexts(snapshot.projection.messages),
+          status: `Coordinator 线程：${swarm.parentThreadId}`,
+        }),
+      };
+    }
+    const source = roster.find((member) => member.name === forkFrom && member.status !== "killed");
+    if (source === undefined) {
+      return yield* new SwarmFailure({
+        code: "not_found",
+        message: `forkFrom 指向的成员 ${forkFrom} 不存在或已结束。`,
+      });
+    }
+    if (source.childThreadId === null) {
+      return yield* new SwarmFailure({
+        code: "invalid_request",
+        message: `成员 ${source.name} 还没有分配线程，无法继承上下文。`,
+      });
+    }
+    const snapshot = yield* threads.getThreadSnapshot(source.childThreadId).pipe(
+      Effect.mapError(
+        (cause) =>
+          new SwarmFailure({
+            code: "invalid_request",
+            message: `成员 ${source.name} 的线程快照不可读，无法继承上下文。`,
+            cause,
+          }),
+      ),
+    );
+    return {
+      forkFrom,
+      summary: SwarmFork.buildForkSummary({
+        sourceName: source.name,
+        task: yield* store.firstBrief(source.id),
+        updates: yield* store.recentPosts(swarm.id, source.name, SwarmFork.FORK_BOARD_POST_LIMIT),
+        outputs: assistantTexts(snapshot.projection.messages),
+        status: memberStatusLine(source),
+      }),
+    };
+  });
+
   const addMembers = Effect.fn("SwarmService.addMembers")(
     function* (input: {
       readonly caller: SwarmCaller;
@@ -383,10 +497,13 @@ const make = Effect.gen(function* () {
         model: parent.thread.modelSelection.model,
       };
       const seenNames = new Set(roster.map((member) => member.name));
+      const baseRefName = parent.thread.branch ?? "HEAD";
       const validated: Array<{
         readonly spec: SwarmMcpMemberSpec;
         readonly route: SwarmRouterGuard.SwarmRoute;
         readonly workspace: SwarmWorkspaceMode;
+        readonly forkFrom?: string;
+        readonly forkSummary?: string;
       }> = [];
       for (const spec of input.members) {
         if (!isSwarmMemberName(spec.name)) {
@@ -406,7 +523,23 @@ const make = Effect.gen(function* () {
         const workspace =
           spec.workspace ??
           (spec.preset === undefined ? "worktree" : SwarmRouterGuard.defaultWorkspace[spec.preset]);
-        validated.push({ spec, route, workspace });
+        const inherited =
+          spec.forkFrom === undefined
+            ? undefined
+            : yield* forkSummaryFor({
+                swarm,
+                spec,
+                roster,
+                forkFrom: spec.forkFrom,
+              });
+        validated.push({
+          spec,
+          route,
+          workspace,
+          ...(inherited === undefined
+            ? {}
+            : { forkFrom: inherited.forkFrom, forkSummary: inherited.summary }),
+        });
       }
 
       const created: Array<SwarmMember> = [];
@@ -418,7 +551,7 @@ const make = Effect.gen(function* () {
         let workspace = entry.workspace;
         let workspaceStrategy: ThreadLaunch.ThreadLaunchWorkspaceStrategy =
           workspace === "worktree"
-            ? { type: "worktree", baseRef: parent.thread.branch ?? "HEAD", startFromOrigin: false }
+            ? { type: "worktree", baseRef: baseRefName, startFromOrigin: false }
             : { type: "root" };
         let downgraded = false;
         if (workspaceStrategy.type === "worktree") {
@@ -452,7 +585,7 @@ const make = Effect.gen(function* () {
           presetLabel: label,
           task: entry.spec.task,
           workspaceLabel: workspace === "worktree" ? "独立 worktree" : "共享工作区",
-          ...(entry.spec.forkFrom === undefined ? {} : { forkSummary: entry.spec.forkFrom }),
+          ...(entry.forkSummary === undefined ? {} : { forkSummary: entry.forkSummary }),
         });
         const launch = yield* launches
           .launch({
@@ -499,6 +632,10 @@ const make = Effect.gen(function* () {
           createdBy: "coordinator",
           turnsUsed: 0,
           lastActiveAt: null,
+          baseRef: workspace === "worktree" ? baseRefName : null,
+          forkedFrom: entry.forkFrom ?? null,
+          mergeStartedAt: null,
+          mergedAt: null,
         };
         yield* store.insertMembers([member], 0);
         registry.trackMember(member);
@@ -513,6 +650,19 @@ const make = Effect.gen(function* () {
           autoMirrored: false,
         });
         yield* store.updateMember({ memberId: member.id, boardCursorSeq: brief.seq });
+        if (entry.forkFrom !== undefined) {
+          yield* appendMessage({
+            swarm,
+            sender: "system",
+            memberId: member.id,
+            mentions: [],
+            body: `成员 ${member.name} 继承了${
+              entry.forkFrom === "coordinator" ? " Coordinator " : `成员 ${entry.forkFrom} `
+            }的上下文摘要。`,
+            kind: "system",
+            autoMirrored: false,
+          });
+        }
         if (downgraded) {
           yield* appendMessage({
             swarm,
@@ -686,11 +836,28 @@ const make = Effect.gen(function* () {
         message: "至少提供 goal / groups / timeline 之一。",
       });
     }
+    let timeline = input.timeline;
+    if (timeline !== undefined) {
+      const roster = yield* store.listMembers(input.swarmId);
+      const liveNames = new Set(
+        roster.filter((member) => member.status !== "killed").map((member) => member.name),
+      );
+      const checked = SwarmTimeline.checkSwarmTimeline(timeline, liveNames);
+      if (!checked.ok) {
+        return yield* new SwarmFailure({ code: checked.code, message: checked.message });
+      }
+      if (checked.truncated) {
+        yield* Effect.logWarning(
+          `swarm: 时间线条目超过 ${SwarmTimeline.SWARM_TIMELINE_MAX_ENTRIES} 条，已保留最后 ${SwarmTimeline.SWARM_TIMELINE_MAX_ENTRIES} 条。`,
+        );
+      }
+      timeline = checked.timeline;
+    }
     const overview = yield* store.upsertOverview({
       swarmId: input.swarmId,
       ...(input.goalMarkdown === undefined ? {} : { goalMarkdown: input.goalMarkdown }),
       ...(input.groups === undefined ? {} : { groups: input.groups }),
-      ...(input.timeline === undefined ? {} : { timeline: input.timeline }),
+      ...(timeline === undefined ? {} : { timeline }),
     });
     yield* publish({ type: "overview.updated", swarmId: input.swarmId, overview });
     return overview;
@@ -776,7 +943,7 @@ const make = Effect.gen(function* () {
     } else if (input.caller.kind === "thread") {
       return yield* new SwarmFailure({ code: "not_member", message: "你尚未加入任何 Swarm。" });
     }
-    if (member.workspace === "worktree" && input.reason !== "force") {
+    if (member.workspace === "worktree" && member.mergedAt == null && input.reason !== "force") {
       return yield* new SwarmFailure({
         code: "member_unmerged",
         message: `成员 ${member.name} 的改动尚未合流，需 reason: "force" 才能结束。`,
@@ -793,7 +960,7 @@ const make = Effect.gen(function* () {
         })
         .pipe(Effect.ignore);
     }
-    yield* store.updateMember({ memberId: member.id, status: "killed" });
+    yield* store.updateMember({ memberId: member.id, status: "killed", mergeStartedAt: null });
     yield* appendMessage({
       swarm,
       sender: "system",
@@ -812,6 +979,305 @@ const make = Effect.gen(function* () {
     }
     return updated;
   });
+
+  const switchModel = Effect.fn("SwarmService.switchModel")(function* (input: {
+    readonly caller: SwarmCaller;
+    readonly swarmId: SwarmId;
+    readonly memberName: string;
+    readonly target: SwarmMcpTarget;
+  }) {
+    yield* requireSameSwarm(input.caller, input.swarmId);
+    yield* requireCoordinator(input.caller, input.swarmId);
+    const swarm = yield* requireSwarm(input.swarmId);
+    const roster = yield* store.listMembers(swarm.id);
+    const member = roster.find(
+      (candidate) => candidate.name === input.memberName && candidate.status !== "killed",
+    );
+    if (member === undefined) {
+      return yield* new SwarmFailure({
+        code: "not_found",
+        message: `成员 ${input.memberName} 不存在或已结束。`,
+      });
+    }
+    const memberId = member.id;
+    return yield* wakes.withMemberTurnLock(
+      memberId,
+      Effect.gen(function* () {
+        const current = (yield* store.listMembers(swarm.id)).find(
+          (candidate) => candidate.id === memberId,
+        );
+        if (!current || current.status === "killed")
+          return yield* new SwarmFailure({ code: "not_found", message: "成员不存在或已结束。" });
+        if (current.status === "working" || current.status === "pending") {
+          return yield* new SwarmFailure({
+            code: "member_busy",
+            message: `成员 ${current.name} 正在工作，请等它停驻后再切换。`,
+          });
+        }
+        if (current.childThreadId === null) {
+          return yield* new SwarmFailure({
+            code: "invalid_request",
+            message: `成员 ${current.name} 还没有分配线程，无法切换模型。`,
+          });
+        }
+        const parent = yield* loadProjection(swarm.parentThreadId);
+        const route = yield* SwarmRouterGuard.validateTarget(
+          {
+            role: current.role,
+            providerInstanceId: input.target.providerInstanceId,
+            model: input.target.model,
+            ...(input.target.options === undefined ? {} : { options: input.target.options }),
+          },
+          {
+            providerInstanceId: parent.thread.modelSelection.instanceId,
+            model: parent.thread.modelSelection.model,
+          },
+        );
+        const selection: ModelSelection = {
+          instanceId: route.providerInstanceId,
+          model: route.model,
+          options: [...route.options],
+        };
+        const currentSelection: ModelSelection = {
+          instanceId: current.providerInstanceId,
+          model: current.model,
+          options: current.options,
+        };
+        if (modelSelectionsEqual(currentSelection, selection)) {
+          return yield* new SwarmFailure({
+            code: "invalid_request",
+            message: "目标模型与成员当前模型相同。",
+          });
+        }
+        const commandId = CommandId.make(yield* randomUuidV4);
+        const threadId = current.childThreadId;
+        return yield* Effect.uninterruptibleMask((restore) =>
+          Effect.gen(function* () {
+            yield* threads
+              .dispatch({
+                type: modelSelectionCommandType(current.providerInstanceId, selection),
+                commandId,
+                threadId,
+                modelSelection: selection,
+              })
+              .pipe(
+                restore,
+                Effect.mapError(
+                  (cause) =>
+                    new SwarmFailure({
+                      code: "invalid_request",
+                      message: `切换成员 ${current.name} 的模型失败：${cause.message}`,
+                      cause,
+                    }),
+                ),
+              );
+            yield* store.updateMember({
+              memberId: current.id,
+              providerInstanceId: route.providerInstanceId,
+              model: route.model,
+              options: route.options,
+            });
+            const updated = (yield* store.listMembers(swarm.id)).find(
+              (candidate) => candidate.id === current.id,
+            );
+            const next = updated ?? {
+              ...current,
+              providerInstanceId: route.providerInstanceId,
+              model: route.model,
+              options: [...route.options],
+            };
+            registry.updateMember(next);
+            yield* publish({ type: "member.updated", member: next });
+            yield* appendMessage({
+              swarm,
+              sender: "system",
+              memberId: current.id,
+              mentions: [],
+              body: `成员 ${current.name} 的模型由 ${current.providerInstanceId}/${current.model} 切换为 ${route.providerInstanceId}/${route.model}。`,
+              kind: "system",
+              autoMirrored: false,
+            });
+            return next;
+          }),
+        );
+      }),
+    );
+  });
+
+  const memberDiff = Effect.fn("SwarmService.memberDiff")(function* (input: {
+    readonly caller: SwarmCaller;
+    readonly swarmId: SwarmId;
+    readonly memberName: string;
+  }) {
+    yield* requireSameSwarm(input.caller, input.swarmId);
+    yield* requireCoordinator(input.caller, input.swarmId);
+    const swarm = yield* requireSwarm(input.swarmId);
+    const roster = yield* store.listMembers(swarm.id);
+    const member = roster.find(
+      (candidate) => candidate.name === input.memberName && candidate.status !== "killed",
+    );
+    if (member === undefined) {
+      return yield* new SwarmFailure({
+        code: "not_found",
+        message: `成员 ${input.memberName} 不存在或已结束。`,
+      });
+    }
+    if (member.workspace !== "worktree" || member.worktreePath === null) {
+      return yield* new SwarmFailure({
+        code: "invalid_request",
+        message: `成员 ${member.name} 没有独立的 worktree，无法审阅改动。`,
+      });
+    }
+    const preview = yield* review
+      .getDiffPreview({
+        cwd: member.worktreePath,
+        ...(member.baseRef === null ? {} : { baseRef: member.baseRef }),
+      })
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new SwarmFailure({
+              code: "invalid_request",
+              message: `读取成员 ${member.name} 的改动失败。`,
+              cause,
+            }),
+        ),
+      );
+    const branch =
+      member.baseRef != null && member.baseRef !== "HEAD"
+        ? preview.sources.find(
+            (source) => source.kind === "branch-range" && source.mergeBase !== undefined,
+          )
+        : undefined;
+    const selected = branch ?? preview.sources.find((source) => source.kind === "working-tree");
+    if (selected?.files === undefined) {
+      return yield* new SwarmFailure({
+        code: "invalid_request",
+        message: "无法取得完整文件清单，请直接在成员 worktree 中审阅改动。",
+      });
+    }
+    const files = selected.files.map(({ path, additions, deletions }) => ({
+      path,
+      additions,
+      deletions,
+    }));
+    const rawPatch = selected.diff;
+    return {
+      memberName: member.name,
+      baseRef: member.baseRef ?? null,
+      files,
+      patch: rawPatch.slice(0, 20000),
+      truncated: rawPatch.length > 20000 || selected.truncated,
+    } satisfies SwarmMemberDiff;
+  });
+
+  const mergeLocks = new Map<SwarmId, Semaphore.Semaphore>();
+
+  const mergeControl = Effect.fn("SwarmService.mergeControl")(
+    function* (input: {
+      readonly caller: SwarmCaller;
+      readonly swarmId: SwarmId;
+      readonly memberName: string;
+      readonly action: "begin" | "done" | "abort";
+    }) {
+      yield* requireSameSwarm(input.caller, input.swarmId);
+      yield* requireCoordinator(input.caller, input.swarmId);
+      const swarm = yield* requireSwarm(input.swarmId);
+      const roster = yield* store.listMembers(swarm.id);
+      const member = roster.find(
+        (candidate) => candidate.name === input.memberName && candidate.status !== "killed",
+      );
+      if (member === undefined) {
+        return yield* new SwarmFailure({
+          code: "not_found",
+          message: `成员 ${input.memberName} 不存在或已结束。`,
+        });
+      }
+      if (member.workspace !== "worktree" || member.worktreePath === null) {
+        return yield* new SwarmFailure({
+          code: "invalid_request",
+          message: `成员 ${member.name} 没有独立的 worktree，无法合流。`,
+        });
+      }
+      const now = yield* DateTime.now;
+      let body: string;
+      if (input.action === "begin") {
+        if (member.status === "working") {
+          return yield* new SwarmFailure({
+            code: "member_busy",
+            message: `成员 ${member.name} 正在工作，请等它停驻后再开始合流。`,
+          });
+        }
+        if (member.mergeStartedAt != null) {
+          return yield* new SwarmFailure({
+            code: "member_busy",
+            message: `成员 ${member.name} 已在合流中。`,
+          });
+        }
+        const other = roster.find(
+          (candidate) =>
+            candidate.id !== member.id &&
+            candidate.status !== "killed" &&
+            candidate.mergeStartedAt != null,
+        );
+        if (other !== undefined) {
+          return yield* new SwarmFailure({
+            code: "member_busy",
+            message: `成员 ${other.name} 正在合流，同一时间只允许一个成员合流。`,
+          });
+        }
+        yield* store.updateMember({ memberId: member.id, mergeStartedAt: now });
+        body = `成员 ${member.name} 开始合流。`;
+      } else if (input.action === "done") {
+        if (member.mergeStartedAt == null) {
+          return yield* new SwarmFailure({
+            code: "invalid_request",
+            message: `成员 ${member.name} 不在合流中。`,
+          });
+        }
+        yield* store.updateMember({
+          memberId: member.id,
+          mergeStartedAt: null,
+          mergedAt: now,
+        });
+        body = `成员 ${member.name} 已完成合流。`;
+      } else {
+        if (member.mergeStartedAt == null) {
+          return yield* new SwarmFailure({
+            code: "invalid_request",
+            message: `成员 ${member.name} 不在合流中。`,
+          });
+        }
+        yield* store.updateMember({ memberId: member.id, mergeStartedAt: null });
+        body = `成员 ${member.name} 已放弃合流。`;
+      }
+      yield* appendMessage({
+        swarm,
+        sender: "system",
+        memberId: member.id,
+        mentions: [],
+        body,
+        kind: "system",
+        autoMirrored: false,
+      });
+      const updated = yield* store.listMembers(swarm.id);
+      const next = updated.find((candidate) => candidate.id === member.id);
+      if (next !== undefined) {
+        registry.updateMember(next);
+        yield* publish({ type: "member.updated", member: next });
+      }
+      return updated;
+    },
+    (effect, input) =>
+      Effect.suspend(() => {
+        let lock = mergeLocks.get(input.swarmId);
+        if (!lock) {
+          lock = Semaphore.makeUnsafe(1);
+          mergeLocks.set(input.swarmId, lock);
+        }
+        return lock.withPermits(1)(effect);
+      }),
+  );
 
   const subscribe = (swarmId: SwarmId): Stream.Stream<SwarmStreamEvent, SwarmFailure> =>
     Stream.unwrap(
@@ -837,6 +1303,9 @@ const make = Effect.gen(function* () {
     emergencyStop,
     wake,
     killMember,
+    switchModel,
+    memberDiff,
+    mergeControl,
     subscribe,
   });
 });
@@ -849,6 +1318,7 @@ export const layer: Layer.Layer<
   | SwarmCircuitBreaker.SwarmCircuitBreaker
   | ThreadManagement.ThreadManagementService
   | ThreadLaunch.ThreadLaunchService
+  | ReviewService.ReviewService
   | SwarmEvents.SwarmEvents
   | SwarmWakes.SwarmWakes
   | SwarmReactor.SwarmReactor
