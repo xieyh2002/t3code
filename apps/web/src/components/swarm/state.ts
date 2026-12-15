@@ -17,8 +17,12 @@ import {
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentSubscriptionAtomFamily,
 } from "@t3tools/client-runtime/state/runtime";
-import { isRpcClientError, subscribe } from "@t3tools/client-runtime/rpc";
-import type { EnvironmentSupervisor } from "@t3tools/client-runtime/connection";
+import {
+  isRpcClientError,
+  subscribeDynamicWithSession,
+  type RpcSession,
+} from "@t3tools/client-runtime/rpc";
+import { EnvironmentSupervisor } from "@t3tools/client-runtime/connection";
 import { environmentSession } from "~/state/session";
 import { environmentCatalog } from "~/connection/catalog";
 import * as Cause from "effect/Cause";
@@ -26,10 +30,12 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { sessionDeniesScope } from "@t3tools/client-runtime/state/session";
+import * as Ref from "effect/Ref";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import type * as Rpc from "effect/rpc/Rpc";
 
@@ -111,6 +117,7 @@ interface LiveState {
   readonly snapshot: SwarmSnapshot | null;
   readonly defected: boolean;
   readonly desynced: boolean;
+  readonly repairing?: boolean;
   readonly replayThrough: number;
   readonly snapshotToken: object | null;
 }
@@ -248,15 +255,17 @@ type SubscriptionEvent = Rpc.SuccessChunk<SubscribeRpc>;
 type SubscriptionFailure = Rpc.ErrorExit<SubscribeRpc>;
 
 // M1 registers the stream in WsRpcGroup. The shared factory's tag whitelist still predates M1.
-const subscribeSwarm = subscribe as unknown as (
+const subscribeSwarm = subscribeDynamicWithSession as unknown as (
   tag: typeof SWARM_WS_METHODS.subscribe,
-  input: Rpc.Payload<SubscribeRpc>,
+  makeInput: (session: RpcSession) => Effect.Effect<Rpc.Payload<SubscribeRpc>>,
   options: { onDefect: (cause: Cause.Cause<unknown>) => Effect.Effect<void> },
 ) => Stream.Stream<
-  SubscriptionEvent,
+  readonly [RpcSession, SubscriptionEvent],
   SubscriptionFailure,
   EnvironmentSupervisor.EnvironmentSupervisor
 >;
+
+export const swarmTransport = { subscribeSwarm };
 
 const supported = {
   subscribeUnsupported: false,
@@ -324,6 +333,7 @@ export function markUnsupported(
 const threadStreams = Atom.family(
   (_thread: string) => new WeakMap<AtomRegistry.AtomRegistry, Semaphore.Semaphore>(),
 );
+const snapshotTransports = new WeakMap<object, RpcSession>();
 
 const liveFamily = Atom.family((key: string) => {
   const [environmentId, threadId, swarmId] = JSON.parse(key) as [
@@ -340,6 +350,7 @@ const liveFamily = Atom.family((key: string) => {
       Stream.unwrap(
         Effect.gen(function* () {
           const registry = yield* AtomRegistry.AtomRegistry;
+          const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
           let gate = streams.get(registry);
           if (!gate) {
             gate = Semaphore.makeUnsafe(1);
@@ -360,45 +371,72 @@ const liveFamily = Atom.family((key: string) => {
                 Queue.offerUnsafe(defectQueue, undefined);
               }
             });
-          const stream = subscribeSwarm(SWARM_WS_METHODS.subscribe, input, { onDefect }).pipe(
-            Stream.tapCause(onDefect),
+          const stream = swarmTransport
+            .subscribeSwarm(SWARM_WS_METHODS.subscribe, () => Effect.succeed(input), {
+              onDefect,
+            })
+            .pipe(Stream.tapCause(onDefect));
+          const currentSession = SubscriptionRef.get(supervisor.session).pipe(
+            Effect.map(Option.getOrNull),
           );
+          const stateRef = yield* Ref.make(awaitingSnapshot);
           const reduced = stream.pipe(
             Stream.merge(
               Stream.fromQueue(defectQueue).pipe(Stream.map(() => ({ _tag: "defect" }) as const)),
             ),
-            Stream.mapAccumEffect(
-              () => awaitingSnapshot,
-              (state, event) =>
+            Stream.flatMap((frame) =>
+              Stream.unwrap(
                 Effect.gen(function* () {
-                  if ("_tag" in event) {
-                    const failed = { ...state, defected: true, snapshotToken: null };
-                    return [failed, [failed]] as const;
+                  const state = yield* Ref.get(stateRef);
+                  if ("_tag" in frame) {
+                    return Stream.make({ ...state, defected: true, snapshotToken: null });
                   }
+                  const [eventSession, event] = frame;
+                  if (eventSession !== (yield* currentSession)) return Stream.empty;
                   const next = reduceSwarmEvent(state, event, threadId, swarmId);
-                  if (next === state) return [state, []] as const;
-                  if (!next.desynced) return [next, [next]] as const;
+                  if (next === state) return Stream.empty;
+                  if (!next.desynced) {
+                    if (next.snapshotToken && next.snapshotToken !== state.snapshotToken) {
+                      snapshotTransports.set(next.snapshotToken, eventSession);
+                    }
+                    return Stream.make(next);
+                  }
 
-                  // The transport queues later frames while the bounded snapshot is read.
-                  const refreshed = yield* awaitAtomResult(registry, swarmGet(target)).pipe(
-                    Effect.timeoutOption("8 seconds"),
-                    Effect.catchCause(() => Effect.succeedNone),
+                  const repairSession = eventSession;
+                  const failed = { ...next, repairing: false, snapshotToken: null };
+                  // Publish the gap before blocking this serial consumer on the bounded repair.
+                  return Stream.concat(
+                    Stream.make({ ...failed, repairing: true }),
+                    Stream.fromEffect(
+                      Effect.gen(function* () {
+                        if ((yield* currentSession) !== repairSession) return failed;
+                        const refreshed = yield* awaitAtomResult(registry, swarmGet(target)).pipe(
+                          Effect.timeoutOption("8 seconds"),
+                          Effect.catchCause(() => Effect.succeedNone),
+                        );
+                        if (Option.isNone(refreshed) || (yield* currentSession) !== repairSession)
+                          return failed;
+                        const repaired = reduceSwarmEvent(
+                          failed,
+                          { type: "snapshot", snapshot: refreshed.value },
+                          threadId,
+                          swarmId,
+                        );
+                        const replayed = reduceSwarmEvent(repaired, event, threadId, swarmId);
+                        if (replayed.desynced || !replayed.snapshotToken) return failed;
+                        snapshotTransports.set(replayed.snapshotToken, repairSession);
+                        return { ...replayed, repairing: false };
+                      }),
+                    ),
                   );
-                  if (Option.isNone(refreshed)) return [next, [next]] as const;
-                  const repaired = reduceSwarmEvent(
-                    next,
-                    { type: "snapshot", snapshot: refreshed.value },
-                    threadId,
-                    swarmId,
-                  );
-                  const replayed = reduceSwarmEvent(repaired, event, threadId, swarmId);
-                  return [replayed, [replayed]] as const;
                 }),
+              ),
             ),
+            Stream.tap((state) => Ref.set(stateRef, state)),
           );
           // A failed repair gets a fresh subscription snapshot. A second failure waits for refresh.
           return Stream.concat(
-            reduced.pipe(Stream.takeUntil((state) => state.desynced)),
+            reduced.pipe(Stream.takeUntil((state) => state.desynced && !state.repairing)),
             reduced,
           ).pipe(Stream.ensuring(Queue.shutdown(defectQueue)));
         }),
@@ -438,11 +476,60 @@ export function swarmMessages(threadRef: ScopedThreadRef, swarmId: SwarmId) {
   return messagesFamily(JSON.stringify([threadRef.environmentId, threadRef.threadId, swarmId]));
 }
 
-export function workingCount(result: AsyncResult.AsyncResult<LiveState, unknown>) {
-  if (result._tag !== "Success" || result.value.desynced) return null;
-  return (
-    result.value.snapshot?.members.filter((member) => member.status === "working").length ?? null
+interface EntrySummary {
+  readonly title: string;
+  readonly status: Swarm["status"];
+  readonly total: number;
+  readonly working: number;
+}
+
+const entrySummaries = Atom.family((key: string) => {
+  const [environmentId, threadId, swarmId] = JSON.parse(key) as [
+    EnvironmentId,
+    ScopedThreadRef["threadId"],
+    SwarmId,
+  ];
+  const live = liveFamily(key);
+  const session = swarmSession(environmentId);
+  return Atom.make((get): EntrySummary | null => {
+    const result = get(live);
+    const { transport } = get(session);
+    if (result._tag !== "Success") return null;
+    const { snapshot, snapshotToken, defected, desynced } = result.value;
+    if (
+      !snapshot ||
+      !snapshotToken ||
+      defected ||
+      desynced ||
+      snapshot.swarm.parentThreadId !== threadId ||
+      snapshot.swarm.id !== swarmId ||
+      transport === null ||
+      snapshotTransports.get(snapshotToken) !== transport
+    )
+      return null;
+    return {
+      title: snapshot.swarm.title,
+      status: snapshot.swarm.status,
+      total: snapshot.members.length,
+      working: snapshot.members.filter((member) => member.status === "working").length,
+    };
+  }).pipe(
+    Atom.withEquality<EntrySummary | null>(
+      (left, right) =>
+        left === right ||
+        (left !== null &&
+          right !== null &&
+          left.title === right.title &&
+          left.status === right.status &&
+          left.total === right.total &&
+          left.working === right.working),
+    ),
+    Atom.setIdleTTL(0),
   );
+});
+
+export function swarmEntrySummary(threadRef: ScopedThreadRef, swarmId: SwarmId) {
+  return entrySummaries(JSON.stringify([threadRef.environmentId, threadRef.threadId, swarmId]));
 }
 
 export function snapshotToken(result: AsyncResult.AsyncResult<LiveState, unknown>) {

@@ -4,6 +4,7 @@ import {
   AuthOrchestrationReadScope,
   type ScopedThreadRef,
   type Swarm,
+  type SwarmMember,
   type SwarmSnapshot,
   SWARM_WS_METHODS,
 } from "@t3tools/contracts";
@@ -12,8 +13,19 @@ import * as DateTime from "effect/DateTime";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { OctagonAlertIcon, RefreshCwIcon } from "lucide-react";
-import { useContext, useState } from "react";
+import {
+  Columns3Icon,
+  LayoutListIcon,
+  NetworkIcon,
+  OctagonAlertIcon,
+  RefreshCwIcon,
+  UsersIcon,
+} from "lucide-react";
+import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
+
+import { observeResize } from "~/lib/observeResize";
+import { cn } from "~/lib/utils";
+import { selectActiveRightPanel, useRightPanelStore } from "~/rightPanelStore";
 
 import { useEnvironmentScope, useEnvironmentScopeDenied } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -21,7 +33,6 @@ import { Alert, AlertDescription } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { failureMessage, haltCopy, readCopy, statusCopy } from "./copy";
 import {
   useFreshSwarmSnapshot,
@@ -31,6 +42,7 @@ import {
   useSwarmOperationLock,
 } from "./hooks";
 import { SwarmBoard } from "./SwarmBoard";
+import { SwarmGraph } from "./SwarmGraph";
 import { SwarmCreateView } from "./SwarmCreateView";
 import { SwarmBudget, SwarmOverview } from "./SwarmOverview";
 import { SwarmRoster } from "./SwarmRoster";
@@ -47,14 +59,17 @@ import {
   swarmOverview,
   swarmStop,
   unsupportedSwarm,
-  workingCount,
+  swarmEntrySummary,
 } from "./state";
 
+const boardPanelLabel = msg("Board");
 const sections = {
-  overview: msg("Overview"),
-  board: msg("Board"),
-  roster: msg("Members"),
-} as const;
+  overview: { label: msg("Overview"), icon: LayoutListIcon },
+  board: { label: msg({ context: "Swarm navigation" })`Board`, icon: Columns3Icon },
+  roster: { label: msg("Members"), icon: UsersIcon },
+  graph: { label: msg({ context: "Swarm navigation" })`Graph`, icon: NetworkIcon },
+};
+const sectionsInOrder: Section[] = ["overview", "board", "roster", "graph"];
 
 export function SwarmTabBadge({ threadRef }: { threadRef: ScopedThreadRef }) {
   const allowed = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationReadScope);
@@ -82,7 +97,7 @@ function WorkingBadge({
 }) {
   const gt = useGT();
   const atom = swarmLive(threadRef, swarm.id);
-  const count = useAtomValue(atom, workingCount);
+  const count = useAtomValue(swarmEntrySummary(threadRef, swarm.id))?.working ?? null;
   const token = useAtomValue(atom, snapshotToken);
   const fresh = useFreshSwarmSnapshot(online, token);
   if (count === null || !fresh) return null;
@@ -143,7 +158,7 @@ function ReadableSwarmPanel({ threadRef }: { threadRef: ScopedThreadRef }) {
   }
 
   return (
-    <div className="@container flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
+    <div className="@container/swarm flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
       {!online && (query.data !== null || !query.isPending) ? (
         <div className="px-3 pt-2">
           <Notice>{m(readCopy.offline)}</Notice>
@@ -243,7 +258,9 @@ function LiveSwarmPanel({
   const fresh = useFreshSwarmSnapshot(online, state?.snapshotToken ?? null);
   if (refreshing !== null && (result._tag === "Failure" || (snapshot && snapshot !== refreshing)))
     setRefreshing(null);
+  const summary = useAtomValue(swarmEntrySummary(threadRef, swarm.id));
   const ready =
+    summary !== null &&
     fresh &&
     result._tag === "Success" &&
     !state?.defected &&
@@ -282,7 +299,7 @@ function LiveSwarmPanel({
       snapshot={snapshot}
       replayThrough={state.replayThrough}
       online={ready}
-      refreshEnabled={online && (state.defected || refreshing === null)}
+      refreshEnabled={online && !state.repairing && (state.defected || refreshing === null)}
       onRefresh={refresh}
       readError={
         result._tag === "Failure"
@@ -324,7 +341,14 @@ function SwarmWorkspace({
   const m = useMessages();
   const gt = useGT();
   const viewKey = swarmViewKey(threadRef, snapshot.swarm.id);
-  const { updateSwarmView } = useViewActions(threadRef);
+  const { updateSwarmView, saveBoardPosition } = useViewActions(threadRef);
+  const id = useId();
+  const layout = useRef<HTMLDivElement>(null);
+  const [split, setSplit] = useState(false);
+  const [focus, setFocus] = useState<{ memberId: SwarmMember["id"] | null } | null>(null);
+  const active = useRightPanelStore(
+    (state) => selectActiveRightPanel(state.byThreadKey, threadRef) === "swarm",
+  );
   const section = useSwarmViewState(viewKey, "section");
   const left = useSwarmViewState(viewKey, "left");
   const [receipt, setReceipt] = useState<Swarm | null>(null);
@@ -340,28 +364,99 @@ function SwarmWorkspace({
   const tone =
     swarm.status === "active" ? "info" : swarm.status === "paused" ? "warning" : "secondary";
 
+  const showSplit = split && section !== "graph";
+  const showOverview = showSplit ? left === "overview" : section === "overview";
+  const showRoster = showSplit ? left === "roster" : section === "roster";
+  const showBoard = showSplit || section === "board";
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronize navigation semantics with the measured panel width
+  useLayoutEffect(() => {
+    const node = layout.current;
+    if (!node) return;
+    const measure = () => setSplit(node.getBoundingClientRect().width >= 880);
+    measure();
+    return observeResize(node, measure);
+  }, []);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focus the selected member or board area after the destination is visible
+  useLayoutEffect(() => {
+    if (!focus || !layout.current) return;
+    const root = layout.current;
+    const target =
+      focus.memberId === null
+        ? root.ownerDocument.getElementById(`${id}-board`)
+        : root.querySelector<HTMLElement>(`[data-swarm-member-id="${CSS.escape(focus.memberId)}"]`);
+    target?.scrollIntoView({ block: "nearest" });
+    target?.focus({ preventScroll: true });
+    setFocus(null);
+  }, [focus, id]);
+
   function select(next: Section) {
     updateSwarmView(viewKey, (view) => ({
       section: next,
-      left: next === "board" ? view.left : next,
+      left: next === "overview" || next === "roster" ? next : view.left,
     }));
+    if (next === "board") setFocus({ memberId: null });
   }
 
+  function openBoard(memberId: SwarmMember["id"] | null) {
+    if (memberId !== null && !snapshot.members.some(({ id }) => id === memberId)) return;
+    saveBoardPosition(viewKey, undefined);
+    updateSwarmView(viewKey, (view) => ({
+      section: "board",
+      sender: memberId === null ? "" : `member:${memberId}`,
+      kind: "",
+      mirrored: false,
+      boardQuery: "",
+      boardFilterRevision: view.boardFilterRevision + 1,
+    }));
+    setFocus({ memberId: null });
+  }
+
+  function selectMember(memberId: SwarmMember["id"]) {
+    if (!snapshot.members.some(({ id }) => id === memberId)) return;
+    updateSwarmView(viewKey, () => ({
+      section: "roster",
+      left: "roster",
+      memberQuery: "",
+      expandedMemberId: memberId,
+    }));
+    setFocus({ memberId });
+  }
+
+  const controls = (
+    <SwarmControls
+      threadRef={threadRef}
+      snapshot={current}
+      streamed={streamed}
+      online={online}
+      onStatus={(updated) => {
+        setReceipt(updated);
+        setBeforeReceipt(streamed);
+      }}
+    />
+  );
+  const panelRole = showSplit ? "region" : "tabpanel";
+
   return (
-    <>
-      <header className="grid shrink-0 gap-2 border-b border-border p-3 @min-[880px]:px-4">
-        <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-            <SharedTooltipTrigger
-              render={<h2 className="line-clamp-2 min-w-0 text-sm font-medium wrap-anywhere" />}
-              label={swarm.title}
-            >
-              {swarm.title}
-            </SharedTooltipTrigger>
-            <Badge size="sm" variant={tone}>
-              {m(statusCopy[swarm.status])}
-            </Badge>
-          </div>
+    <div ref={layout} className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <header className="grid max-h-[45%] shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 @min-[1024px]:grid-cols-[minmax(0,1fr)_minmax(120px,200px)_auto] overflow-y-auto p-3 @min-[880px]:px-4">
+        <div className="col-span-2 flex min-w-0 items-center gap-2 @min-[880px]:col-span-1">
+          <SharedTooltipTrigger
+            render={<h2 className="min-w-0 truncate text-sm font-medium" />}
+            label={swarm.title}
+          >
+            {swarm.title}
+          </SharedTooltipTrigger>
+          <Badge size="sm" variant={tone}>
+            {m(statusCopy[swarm.status])}
+          </Badge>
+          {online ? (
+            <span className="hidden shrink-0 items-center gap-1 text-xs text-success-foreground @min-[520px]:inline-flex">
+              <span aria-hidden>●</span>
+              <T>Live</T>
+            </span>
+          ) : null}
           <SharedTooltipTrigger
             label={gt`Refresh`}
             render={
@@ -377,59 +472,72 @@ function SwarmWorkspace({
             }
           />
         </div>
-        <SwarmBudget swarm={swarm} />
-        {swarm.status === "paused" ? (
-          <Notice tone={swarm.haltedReason === "emergency_stop" ? "error" : "warning"}>
-            {m(swarm.haltedReason === null ? statusCopy.paused : haltCopy[swarm.haltedReason])}
-          </Notice>
-        ) : null}
-        {readError ? <Notice tone="warning">{readError}</Notice> : null}
-        {final && onCreate ? (
-          <div>
+        <div className="col-span-2 flex min-w-0 items-center gap-2 @min-[520px]:col-span-1 @min-[880px]:order-3 @min-[880px]:col-span-2 @min-[1024px]:order-0 @min-[1024px]:col-span-1">
+          {online ? (
+            <span className="inline-flex shrink-0 items-center gap-1 text-xs text-success-foreground @min-[520px]:hidden">
+              <span aria-hidden>●</span>
+              <T>Live</T>
+            </span>
+          ) : null}
+          <div className="w-full min-w-20">
+            <SwarmBudget swarm={swarm} />
+          </div>
+        </div>
+        <div className="col-span-2 empty:hidden @min-[520px]:col-span-1">
+          {final && onCreate ? (
             <Button size="sm" variant="ghost" disabled={!online} onClick={onCreate}>
               {m(readCopy.initialize)}
             </Button>
+          ) : (
+            controls
+          )}
+        </div>
+        {swarm.status === "paused" || readError ? (
+          <div className="order-last col-span-2 grid gap-1">
+            {swarm.status === "paused" ? (
+              <Notice tone={swarm.haltedReason === "emergency_stop" ? "error" : "warning"}>
+                {m(swarm.haltedReason === null ? statusCopy.paused : haltCopy[swarm.haltedReason])}
+              </Notice>
+            ) : null}
+            {readError ? <Notice tone="warning">{readError}</Notice> : null}
           </div>
         ) : null}
-        <SwarmControls
-          threadRef={threadRef}
-          snapshot={current}
-          online={online}
-          onStatus={(updated) => {
-            setReceipt(updated);
-            setBeforeReceipt(streamed);
-          }}
-        />
       </header>
-      <div className="border-b border-border px-3 py-2 @min-[880px]:hidden">
-        <SectionPicker value={section} onChange={select} />
-      </div>
+      <SectionPicker
+        id={id}
+        value={section}
+        onChange={select}
+        split={showSplit}
+        counts={{ board: snapshot.messages.length, roster: snapshot.members.length }}
+      />
       <div className="flex min-h-0 min-w-0 flex-1">
         <div
-          className={
-            section === "board"
-              ? "hidden @min-[880px]:flex @min-[880px]:w-[clamp(300px,36cqw,360px)] @min-[880px]:flex-none @min-[880px]:flex-col @min-[880px]:border-r @min-[880px]:border-border"
-              : "flex min-h-0 min-w-0 flex-1 flex-col @min-[880px]:w-[clamp(300px,36cqw,360px)] @min-[880px]:flex-none @min-[880px]:border-r @min-[880px]:border-border"
-          }
+          hidden={!showOverview && !showRoster}
+          className="@container min-h-0 min-w-0 flex-1 flex-col [&:not([hidden])]:flex @min-[880px]:w-[clamp(300px,36cqw,360px)] @min-[880px]:flex-none @min-[880px]:border-e @min-[880px]:border-border @min-[1024px]:w-[360px]"
         >
-          <div className="hidden border-b border-border px-4 py-2 @min-[880px]:block">
-            <SectionPicker value={left} onChange={select} split />
-          </div>
           <div
-            className={
-              left === "overview" ? "min-h-0 flex-1 overflow-auto p-3 @min-[880px]:p-4" : "hidden"
-            }
+            id={`${id}-overview`}
+            role={panelRole}
+            aria-labelledby={`${id}-tab-overview`}
+            hidden={!showOverview}
+            tabIndex={0}
+            className="min-h-0 min-w-0 flex-1 overflow-auto p-3 @min-[880px]/swarm:p-4"
           >
             <SwarmOverview
               threadRef={threadRef}
-              snapshot={snapshot}
-              visible={left === "overview"}
+              snapshot={current}
+              visible={active && showOverview}
+              onOpenBoard={openBoard}
+              onSelectMember={selectMember}
             />
           </div>
           <div
-            className={
-              left === "roster" ? "min-h-0 flex-1 overflow-auto p-3 @min-[880px]:p-4" : "hidden"
-            }
+            id={`${id}-roster`}
+            role={panelRole}
+            aria-labelledby={`${id}-tab-roster`}
+            hidden={!showRoster}
+            tabIndex={0}
+            className="min-h-0 min-w-0 flex-1 overflow-auto p-3 @min-[880px]/swarm:p-4"
           >
             <SwarmRoster
               threadRef={threadRef}
@@ -437,77 +545,175 @@ function SwarmWorkspace({
               online={online}
               compatible={compatible}
               onUnsupported={onUnsupported}
-              visible={left === "roster"}
+              visible={active && showRoster}
             />
           </div>
         </div>
         <div
-          className={
-            section === "board"
-              ? "flex min-h-0 min-w-0 flex-1"
-              : "hidden @min-[880px]:flex @min-[880px]:min-h-0 @min-[880px]:min-w-0 @min-[880px]:flex-1"
-          }
+          id={`${id}-board`}
+          role={panelRole}
+          aria-label={m(boardPanelLabel)}
+          hidden={!showBoard}
+          tabIndex={0}
+          className="@container min-h-0 min-w-0 flex-1 [&:not([hidden])]:flex"
         >
           <SwarmBoard
             threadRef={threadRef}
             snapshot={current}
             online={online}
             replayThrough={replayThrough}
+            shown={active && showBoard}
           />
         </div>
+        <div
+          id={`${id}-graph`}
+          role="tabpanel"
+          aria-labelledby={`${id}-tab-graph`}
+          hidden={section !== "graph" || !active}
+          tabIndex={0}
+          className="min-h-0 min-w-0 flex-1 overflow-auto p-3 @min-[880px]/swarm:p-4"
+        >
+          {section === "graph" && active ? (
+            <SwarmGraph
+              snapshot={current}
+              online={online}
+              onSelectMember={selectMember}
+              onOpenBoardMember={openBoard}
+            />
+          ) : null}
+        </div>
       </div>
-    </>
+    </div>
   );
 }
 
 function SectionPicker({
+  id,
   value,
   onChange,
-  split = false,
+  split,
+  counts,
 }: {
+  id: string;
   value: Section;
   onChange: (value: Section) => void;
-  split?: boolean;
+  split: boolean;
+  counts: { board: number; roster: number };
 }) {
   const gt = useGT();
   const m = useMessages();
-  const visibleSections: Section[] = split
-    ? ["overview", "roster"]
-    : ["overview", "board", "roster"];
+  const [focused, setFocused] = useState<Section | null>(null);
   return (
-    <ToggleGroup
+    <div
+      role={split ? "navigation" : "tablist"}
       aria-label={gt`Swarm sections`}
-      value={[value]}
-      onValueChange={(values) => {
-        const next = visibleSections.find((section) => section === values.at(-1));
-        if (next) onChange(next);
+      className="grid h-10 shrink-0 grid-cols-[23fr_27fr_28fr_22fr] border-b border-border bg-background px-1 @min-[520px]:flex @min-[520px]:px-3"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setFocused(null);
       }}
     >
-      {visibleSections.map((section) => (
-        <ToggleGroupItem key={section} value={section}>
-          {m(sections[section])}
-        </ToggleGroupItem>
-      ))}
-    </ToggleGroup>
+      {sectionsInOrder.map((section, index) => {
+        const item = sections[section];
+        const label = m(item.label);
+        const count = section === "board" || section === "roster" ? counts[section] : undefined;
+        return (
+          <div
+            key={section}
+            className={cn(
+              "relative flex h-full min-w-0 after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-0.5",
+              value === section ? "after:bg-foreground" : "text-muted-foreground",
+            )}
+          >
+            <SharedTooltipTrigger
+              label={label}
+              render={
+                <Button
+                  id={`${id}-tab-${section}`}
+                  variant="ghost"
+                  size="sm"
+                  className="h-full min-w-0 flex-1"
+                  role={split ? undefined : "tab"}
+                  aria-label={label}
+                  aria-selected={split ? undefined : value === section}
+                  aria-current={split && value === section ? "page" : undefined}
+                  aria-controls={`${id}-${section}`}
+                  aria-describedby={count === undefined ? undefined : `${id}-count-${section}`}
+                  tabIndex={split || (focused ?? value) === section ? 0 : -1}
+                  onFocus={() => setFocused(section)}
+                  onClick={() => onChange(section)}
+                  onKeyDown={(event) => {
+                    if (split) return;
+                    const length = sectionsInOrder.length;
+                    const rtl =
+                      event.currentTarget.ownerDocument.defaultView?.getComputedStyle(
+                        event.currentTarget,
+                      ).direction === "rtl";
+                    const step = rtl ? -1 : 1;
+                    const next =
+                      event.key === "Home"
+                        ? 0
+                        : event.key === "End"
+                          ? length - 1
+                          : event.key === "ArrowRight"
+                            ? (index + step + length) % length
+                            : event.key === "ArrowLeft"
+                              ? (index - step + length) % length
+                              : null;
+                    if (next === null) return;
+                    event.preventDefault();
+                    event.currentTarget.ownerDocument
+                      .getElementById(`${id}-tab-${sectionsInOrder[next]}`)
+                      ?.focus();
+                  }}
+                />
+              }
+            >
+              <span
+                className={cn(
+                  "hidden min-w-0 truncate @min-[360px]:inline",
+                  value !== section && "text-muted-foreground",
+                )}
+              >
+                {label}
+              </span>
+              <item.icon className="@min-[360px]:hidden" aria-hidden />
+              {count === undefined ? null : (
+                <span aria-hidden className="text-xs text-muted-foreground tabular-nums">
+                  {count}
+                </span>
+              )}
+            </SharedTooltipTrigger>
+            {count === undefined ? null : (
+              <span className="sr-only" id={`${id}-count-${section}`}>
+                {section === "board" ? gt`Messages: ${{ count }}` : gt`Team members: ${{ count }}`}
+              </span>
+            )}
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
 function SwarmControls({
   threadRef,
   snapshot,
+  streamed,
   online,
   onStatus,
 }: {
   threadRef: ScopedThreadRef;
   snapshot: SwarmSnapshot;
+  streamed: Swarm;
   online: boolean;
   onStatus: (swarm: Swarm) => void;
 }) {
   const { environmentId } = threadRef;
   const m = useMessages();
+  const registry = useContext(RegistryContext);
   const lock = useSwarmOperationLock();
   const canWriteNow = useSwarmWriteGuard(environmentId);
-  const { swarm, members } = snapshot;
+  const { swarm } = snapshot;
   const stopPermission = swarmStop.permissionAtom(environmentId);
   const killPermission = swarmKill.permissionAtom(environmentId);
   const canStop = useAtomValue(stopPermission);
@@ -516,17 +722,17 @@ function SwarmControls({
   const kill = useAtomCommand(swarmKill, { reportFailure: false });
   const [busy, setBusy] = useState<"pause" | "resume" | "emergency" | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const action = swarm.status === "active" ? "pause" : swarm.status === "paused" ? "resume" : null;
-  const emergency =
-    swarm.status === "active" ||
-    (swarm.status === "paused" &&
-      swarm.haltedReason !== "emergency_stop" &&
-      members.some((member) => member.status === "working"));
+  const { action, emergency } = availableControls(snapshot);
 
   async function control(next: "pause" | "resume" | "emergency") {
+    const live = registry.get(swarmLive(threadRef, swarm.id));
+    if (live._tag !== "Success" || live.value.defected || live.value.desynced) return;
+    const latest = live.value.snapshot;
+    if (latest === null) return;
+    const actions = availableControls(latest.swarm === streamed ? { ...latest, swarm } : latest);
     if (
       !online ||
-      (next === "emergency" ? !emergency : action !== next) ||
+      (next === "emergency" ? !actions.emergency : actions.action !== next) ||
       !canWriteNow(next === "emergency" ? killPermission : stopPermission) ||
       !lock.acquire()
     )
@@ -577,6 +783,17 @@ function SwarmControls({
       ) : null}
     </div>
   );
+}
+
+function availableControls({ swarm, members }: SwarmSnapshot) {
+  return {
+    action: swarm.status === "active" ? "pause" : swarm.status === "paused" ? "resume" : null,
+    emergency:
+      swarm.status === "active" ||
+      (swarm.status === "paused" &&
+        swarm.haltedReason !== "emergency_stop" &&
+        members.some((member) => member.status === "working")),
+  } as const;
 }
 
 function Notice({

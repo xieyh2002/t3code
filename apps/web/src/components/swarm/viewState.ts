@@ -6,41 +6,49 @@ import { AuthOrchestrationReadScope, type EnvironmentId, type Swarm } from "@t3t
 import { environmentCatalog } from "~/connection/catalog";
 import { environmentSession } from "~/state/session";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import type { ScopedThreadRef, SwarmId, SwarmMessageKind } from "@t3tools/contracts";
+import type { ScopedThreadRef, SwarmId, SwarmMember, SwarmMessageKind } from "@t3tools/contracts";
 import { create } from "zustand";
 
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 
-export type Section = "overview" | "board" | "roster";
+export type Section = "overview" | "board" | "roster" | "graph";
 interface BoardPosition {
   readonly id: string;
   readonly offset: number;
 }
 
-interface ViewState {
+interface SwarmViewState {
   readonly section: Section;
-  readonly left: Exclude<Section, "board">;
+  readonly left: "overview" | "roster";
   readonly draft: string;
   readonly sender: string;
   readonly kind: SwarmMessageKind | "";
   readonly mirrored: boolean;
+  readonly boardQuery: string;
+  readonly boardFilterRevision: number;
+  readonly memberQuery: string;
+  readonly expandedMemberId: SwarmMember["id"] | null;
 }
 
-const EMPTY: ViewState = {
+const EMPTY: SwarmViewState = {
   section: "overview",
   left: "overview",
   draft: "",
   sender: "",
   kind: "",
   mirrored: false,
+  boardQuery: "",
+  boardFilterRevision: 0,
+  memberQuery: "",
+  expandedMemberId: null,
 };
-const useViews = create<ReadonlyMap<string, ViewState>>(() => new Map());
+const useViews = create<ReadonlyMap<string, SwarmViewState>>(() => new Map());
 const boardPositions = new Map<string, BoardPosition>();
 export const swarmViewKey = (threadRef: ScopedThreadRef, swarmId: SwarmId) =>
   JSON.stringify([scopedThreadKey(threadRef), swarmId]);
 const threadKeyOf = (key: string) => (JSON.parse(key) as [string, string])[0];
 
-export function useSwarmViewState<K extends keyof ViewState>(key: string, field: K) {
+export function useSwarmViewState<K extends keyof SwarmViewState>(key: string, field: K) {
   return useViews((views) => (views.get(key) ?? EMPTY)[field]);
 }
 
@@ -116,7 +124,7 @@ export function preferSwarm(
 export function useViewActions(ref: ScopedThreadRef) {
   const registry = useContext(RegistryContext);
   return {
-    updateSwarmView(key: string, update: (view: ViewState) => Partial<ViewState>) {
+    updateSwarmView(key: string, update: (view: SwarmViewState) => Partial<SwarmViewState>) {
       if (!watch(ref, registry)) return;
       useViews.setState((views) => {
         const current = views.get(key) ?? EMPTY;

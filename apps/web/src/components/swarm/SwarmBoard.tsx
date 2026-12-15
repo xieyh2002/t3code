@@ -2,7 +2,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import type {
   ScopedThreadRef,
-  SwarmMember,
   SwarmMessage,
   SwarmMessageKind,
   SwarmSnapshot,
@@ -10,7 +9,7 @@ import type {
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import * as DateTime from "effect/DateTime";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { SendIcon } from "lucide-react";
+import { BotIcon, FilterIcon, SendIcon, UserIcon, XIcon } from "lucide-react";
 import { useId, useRef, useState, type KeyboardEvent } from "react";
 
 import { useClientSettings } from "~/hooks/useSettings";
@@ -21,13 +20,16 @@ import { formatFullTimestamp, formatShortTimestamp } from "~/timestampFormat";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
+import { Input } from "../ui/input";
+import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Textarea } from "../ui/textarea";
-import { failureMessage } from "./copy";
+import { failureMessage, memberIndex, messageSender } from "./copy";
 import { useSwarmWriteGuard, useSwarmOperationLock } from "./hooks";
 import { mentionAtCaret, mentionChoices, messageSegments, parseMentions } from "./mentions";
+import { CoordinatorBeeIcon, MemberBeeIcon } from "./SwarmIcons";
 import { swarmMessages, swarmPost } from "./state";
 import { readBoardPosition, swarmViewKey, useViewActions, useSwarmViewState } from "./viewState";
 
@@ -44,98 +46,122 @@ const specialSenders = {
 };
 const keyExtractor = (message: SwarmMessage) => message.id;
 
-function senderKey(message: SwarmMessage, members: readonly SwarmMember[]) {
+type Sender = ReturnType<typeof messageSender>;
+
+function senderKey(message: SwarmMessage, sender: Sender) {
   if (message.memberId !== null) return `member:${message.memberId}`;
-  if (
-    message.sender === "user" ||
-    message.sender === "system" ||
-    message.sender === "coordinator"
-  ) {
-    return message.sender;
-  }
-  if (message.sender.startsWith("coordinator-")) return "coordinator";
-  const member = members.find((entry) => entry.name === message.sender);
-  return member === undefined ? message.sender : `member:${member.id}`;
+  if (sender.kind !== "member") return sender.kind;
+  return sender.member ? `member:${sender.member.id}` : null;
 }
 
-function MessageRow({
-  message,
-  member,
-}: {
-  message: SwarmMessage;
-  member: SwarmMember | undefined;
-}) {
+function MessageAvatar({ sender }: { sender: Sender }) {
+  const style = "size-6 shrink-0";
+  switch (sender.kind) {
+    case "coordinator":
+      return <CoordinatorBeeIcon size="md" />;
+    case "user":
+      return <UserIcon className={style} aria-hidden />;
+    case "system":
+      return <BotIcon className={style} aria-hidden />;
+    case "member":
+      return sender.member ? (
+        <MemberBeeIcon size="md" name={sender.member.name} preset={sender.member.preset} />
+      ) : null;
+  }
+}
+
+function MessageRow({ message, sender }: { message: SwarmMessage; sender: Sender }) {
   const m = useMessages();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const date = DateTime.formatIso(message.createdAt);
-  const sender =
-    member || message.memberId !== null
-      ? `@${member?.name ?? message.sender}`
-      : message.sender === "user" || message.sender === "system"
-        ? m(specialSenders[message.sender])
-        : message.sender === "coordinator" || message.sender.startsWith("coordinator-")
-          ? m(specialSenders.coordinator)
-          : message.sender;
-  const coordinator =
-    message.memberId === null &&
-    (message.sender === "coordinator" || message.sender.startsWith("coordinator-"));
+  const senderName =
+    sender.kind === "member"
+      ? (sender.member?.name ?? sender.name)
+      : m(specialSenders[sender.kind]);
 
   return (
     <article
       className={
-        message.memberId === null && message.sender === "system"
+        sender.kind === "system"
           ? "border-b border-border bg-muted/35 px-3 py-2"
           : "border-b border-border px-3 py-2"
       }
     >
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-        {coordinator ? (
-          <Badge size="sm" variant="info">
-            {sender}
-          </Badge>
-        ) : (
-          <span className="font-medium wrap-anywhere">{sender}</span>
-        )}
-        <SharedTooltipTrigger
-          render={<time className="text-muted-foreground tabular-nums" dateTime={date} />}
-          label={formatFullTimestamp(date, timestampFormat)}
-        >
-          {formatShortTimestamp(date, timestampFormat)}
-        </SharedTooltipTrigger>
-        <Badge size="sm" variant="secondary">
-          {m(kinds[message.kind])}
-        </Badge>
-        {message.autoMirrored ? (
-          <Badge size="sm" variant="outline">
-            <T>Auto-mirrored</T>
-          </Badge>
-        ) : null}
-      </div>
-      <div dir="auto" className="mt-1 whitespace-pre-wrap text-sm wrap-anywhere">
-        {messageSegments(message.body, message.mentions).map((segment) =>
-          segment.mention ? (
-            <mark key={segment.offset} className="rounded-sm bg-info/10 text-info-foreground">
-              {segment.text}
-            </mark>
-          ) : (
-            <span key={segment.offset}>{segment.text}</span>
-          ),
-        )}
+      <div className="grid min-w-0 grid-cols-[24px_minmax(0,1fr)] items-start gap-2">
+        <MessageAvatar sender={sender} />
+        <div className="col-start-2 min-w-0">
+          <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-2 gap-y-1 text-xs">
+            <p className="min-w-0 basis-full font-medium wrap-anywhere @min-[520px]:basis-auto">
+              {sender.kind === "user" || sender.kind === "system" ? senderName : `@${senderName}`}
+              {message.mentions.length
+                ? ` → ${message.mentions.map((name) => `@${name}`).join(", ")}`
+                : null}
+            </p>
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <SharedTooltipTrigger
+                render={
+                  <time
+                    tabIndex={0}
+                    className="text-muted-foreground tabular-nums"
+                    dateTime={date}
+                  />
+                }
+                label={formatFullTimestamp(date, timestampFormat)}
+              >
+                #{message.seq} · {formatShortTimestamp(date, timestampFormat)}
+              </SharedTooltipTrigger>
+              <Badge size="sm" variant="secondary">
+                {m(kinds[message.kind])}
+              </Badge>
+              {message.autoMirrored ? (
+                <Badge size="sm" variant="outline">
+                  <T>Auto-mirrored</T>
+                </Badge>
+              ) : null}
+            </div>
+          </div>
+          <div dir="auto" className="mt-1 whitespace-pre-wrap text-sm wrap-anywhere">
+            {messageSegments(message.body, message.mentions).map((segment) =>
+              segment.mention ? (
+                <mark key={segment.offset} className="rounded-sm bg-info/15 text-info-foreground">
+                  {segment.text}
+                </mark>
+              ) : (
+                <span key={segment.offset}>{segment.text}</span>
+              ),
+            )}
+          </div>
+        </div>
       </div>
     </article>
   );
 }
+
+type BoardFilters = {
+  sender?: string;
+  kind?: SwarmMessageKind | "";
+  mirrored?: boolean;
+  boardQuery?: string;
+};
+const clearFilters = {
+  sender: "",
+  kind: "",
+  mirrored: false,
+  boardQuery: "",
+} satisfies BoardFilters;
 
 export function SwarmBoard({
   threadRef,
   snapshot,
   online,
   replayThrough,
+  shown,
 }: {
   threadRef: ScopedThreadRef;
   snapshot: SwarmSnapshot;
   online: boolean;
   replayThrough: number;
+  shown: boolean;
 }) {
   const m = useMessages();
   const gt = useGT();
@@ -146,35 +172,59 @@ export function SwarmBoard({
   const sender = useSwarmViewState(viewKey, "sender");
   const kind = useSwarmViewState(viewKey, "kind");
   const mirrored = useSwarmViewState(viewKey, "mirrored");
-  const [savedPosition] = useState(() => readBoardPosition(viewKey));
+  const boardQuery = useSwarmViewState(viewKey, "boardQuery");
+  const revision = useSwarmViewState(viewKey, "boardFilterRevision");
+  const [position] = useState(() => ({ revision, anchor: readBoardPosition(viewKey) }));
+  const savedPosition = position.revision === revision ? position.anchor : undefined;
+  const toolbar = useRef<HTMLDivElement>(null);
   const listRef = useRef<LegendListRef | null>(null);
   const mirrorId = useId();
   const [viewport, setViewport] = useState(480);
   const [atEnd, setAtEnd] = useState(savedPosition === undefined);
   const [readThrough, setReadThrough] = useState(replayThrough);
+  const [lastRevision, setLastRevision] = useState(revision);
+  const [listOpened, setListOpened] = useState(shown);
+  if (shown && !listOpened) setListOpened(true);
 
-  const visible = messages.filter(
-    (message) =>
-      (!sender || senderKey(message, members) === sender) &&
-      (!kind || message.kind === kind) &&
-      (!mirrored || message.autoMirrored),
-  );
+  const indexedMembers = memberIndex(members);
+  const query = boardQuery.trim().toLowerCase();
+  const filterCount = Number(Boolean(sender)) + Number(Boolean(kind)) + Number(mirrored);
+  const visible = messages.filter((message) => {
+    const identity = messageSender(message, indexedMembers);
+    if (sender && senderKey(message, identity) !== sender) return false;
+    if (kind && message.kind !== kind) return false;
+    if (mirrored && !message.autoMirrored) return false;
+    if (!query) return true;
+    const name =
+      identity.kind === "member" ? (identity.member?.name ?? identity.name) : identity.name;
+    return (
+      message.body.toLowerCase().includes(query) ||
+      `@${name.toLowerCase()}`.includes(query) ||
+      `#${message.seq}`.includes(query) ||
+      message.mentions.some((name) => `@${name.toLowerCase()}`.includes(query))
+    );
+  });
   const latest = visible.at(-1)?.seq ?? 0;
   const latestIncoming = messages.at(-1)?.seq ?? replayThrough;
   const [announcement, setAnnouncement] = useState({ through: replayThrough, count: 0 });
-  if (replayThrough > announcement.through) {
+  if (revision !== lastRevision) {
+    setLastRevision(revision);
+    setReadThrough(latestIncoming);
+    setAtEnd(true);
+    setAnnouncement({ through: latestIncoming, count: 0 });
+  } else if (replayThrough > announcement.through) {
     setAnnouncement({ through: replayThrough, count: 0 });
   } else if (latestIncoming > announcement.through) {
     setAnnouncement({
       through: latestIncoming,
-      count: visible.filter((message) => message.seq > announcement.through).length,
+      count: shown ? visible.filter((message) => message.seq > announcement.through).length : 0,
     });
   }
 
   const unread = visible.filter(
     (message) => message.seq > Math.max(readThrough, replayThrough),
   ).length;
-  if (atEnd && latest > readThrough) setReadThrough(latest);
+  if (atEnd && latest > readThrough && revision === lastRevision) setReadThrough(latest);
 
   const readPosition = useStableCallback(() => {
     const scroller = listRef.current?.getScrollableNode();
@@ -216,86 +266,133 @@ export function SwarmBoard({
     ? visible.findIndex((message) => message.id === savedPosition.id)
     : -1;
 
-  function changeFilters(filters: {
-    sender?: string;
-    kind?: SwarmMessageKind | "";
-    mirrored?: boolean;
-  }) {
-    updateSwarmView(viewKey, () => filters);
-    setReadThrough(snapshot.nextSeq - 1);
+  function changeFilters(filters: BoardFilters) {
     saveBoardPosition(viewKey, undefined);
+    updateSwarmView(viewKey, (view) => ({
+      ...filters,
+      boardFilterRevision: view.boardFilterRevision + 1,
+    }));
   }
+
+  const senderLabel =
+    senderItems.find((item) => item.value === sender)?.label ?? m(msg("Unknown sender"));
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border p-3">
-        <Select
-          value={sender}
-          items={senderItems}
-          onValueChange={(value) => {
-            changeFilters({ sender: value ?? "" });
-          }}
-        >
-          <SelectTrigger size="compact" variant="ghost" aria-label={gt`Filter by sender`}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectPopup>
-            {senderItems.map((item) => (
-              <SelectItem key={item.value} value={item.value}>
-                {item.label}
-              </SelectItem>
-            ))}
-          </SelectPopup>
-        </Select>
-        <Select
-          value={kind}
-          items={kindItems}
-          onValueChange={(value) => {
-            changeFilters({ kind: value ?? "" });
-          }}
-        >
-          <SelectTrigger size="compact" variant="ghost" aria-label={gt`Filter by type`}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectPopup>
-            {kindItems.map((item) => (
-              <SelectItem key={item.value} value={item.value}>
-                {item.label}
-              </SelectItem>
-            ))}
-          </SelectPopup>
-        </Select>
-        <div className="flex items-center gap-2">
-          <Checkbox
-            id={mirrorId}
-            checked={mirrored}
-            onCheckedChange={(checked) => {
-              changeFilters({ mirrored: checked });
-            }}
-          />
-          <Label htmlFor={mirrorId}>
-            <T>Auto-mirrored only</T>
-          </Label>
+      <div className="grid shrink-0 gap-2 border-b border-border p-3">
+        <div ref={toolbar} className="flex min-w-0 items-center gap-2">
+          <div className="min-w-0 flex-1">
+            <Input
+              size="sm"
+              type="search"
+              aria-label={gt`Search board messages`}
+              placeholder={gt`Search board messages`}
+              value={boardQuery}
+              onChange={(event) => changeFilters({ boardQuery: event.currentTarget.value })}
+            />
+          </div>
+          <Popover>
+            <PopoverTrigger
+              render={<Button variant="outline" size="sm" aria-label={gt`Filter messages`} />}
+            >
+              <FilterIcon />
+              {filterCount > 0 ? (
+                <Badge size="sm" variant="secondary">
+                  {filterCount}
+                </Badge>
+              ) : null}
+            </PopoverTrigger>
+            <PopoverPopup padding="compact" align="end" anchor={toolbar}>
+              <div className="grid w-[min(16rem,calc(var(--anchor-width)-48px))] min-w-0 gap-2">
+                <PopoverTitle>
+                  <T>Filter messages</T>
+                </PopoverTitle>
+                <Select
+                  value={sender}
+                  items={senderItems}
+                  onValueChange={(value) => changeFilters({ sender: value ?? "" })}
+                >
+                  <SelectTrigger size="compact" aria-label={gt`Filter by sender`}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {senderItems.map((item) => (
+                      <SelectItem key={item.value} value={item.value}>
+                        {item.label}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+                <Select
+                  value={kind}
+                  items={kindItems}
+                  onValueChange={(value) => changeFilters({ kind: value ?? "" })}
+                >
+                  <SelectTrigger size="compact" aria-label={gt`Filter by type`}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {kindItems.map((item) => (
+                      <SelectItem key={item.value} value={item.value}>
+                        {item.label}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+                <div className="flex items-center gap-2">
+                  <Checkbox
+                    id={mirrorId}
+                    checked={mirrored}
+                    onCheckedChange={(checked) => changeFilters({ mirrored: checked })}
+                  />
+                  <Label htmlFor={mirrorId}>
+                    <T>Auto-mirrored only</T>
+                  </Label>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <p className="text-xs text-muted-foreground tabular-nums">
+                    {gt`Matching ${{ matched: visible.length }} / ${{ total: messages.length }}`}
+                  </p>
+                  <Button variant="ghost" size="sm" onClick={() => changeFilters(clearFilters)}>
+                    <T>Clear filters</T>
+                  </Button>
+                </div>
+              </div>
+            </PopoverPopup>
+          </Popover>
         </div>
+        {sender ? (
+          <div className="min-w-0">
+            <Button
+              variant="outline"
+              size="sm-pill"
+              className="max-w-full"
+              aria-label={gt`Remove sender filter for ${{ sender: senderLabel }}`}
+              onClick={() => changeFilters({ sender: "" })}
+            >
+              <span className="truncate">{senderLabel}</span>
+              <XIcon />
+            </Button>
+          </div>
+        ) : null}
         {messages[0] && messages[0].seq > 1 ? (
-          <p className="basis-full text-xs text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             <T>Showing recent messages only</T>
           </p>
         ) : null}
       </div>
       <div className="relative flex min-h-0 flex-1 flex-col">
-        {visible.length > 0 ? (
+        {!listOpened ? null : visible.length > 0 ? (
           <LegendList
+            key={revision}
             ref={attachList}
             data={visible}
             renderItem={({ item }) => (
-              <MessageRow
-                message={item}
-                member={members.find((member) => member.id === item.memberId)}
-              />
+              <MessageRow message={item} sender={messageSender(item, indexedMembers)} />
             )}
             keyExtractor={keyExtractor}
             estimatedItemSize={72}
+            recycleItems={false}
             className="min-h-0 flex-1 overflow-x-hidden overscroll-y-contain"
             showsHorizontalScrollIndicator={false}
             initialScrollAtEnd={anchorIndex < 0}
@@ -303,7 +400,7 @@ export function SwarmBoard({
               ? { initialScrollIndex: { index: anchorIndex, viewOffset: -savedPosition.offset } }
               : {})}
             maintainVisibleContentPosition
-            maintainScrollAtEnd={{ animated: false }}
+            maintainScrollAtEnd={shown ? { animated: false } : false}
             maintainScrollAtEndThreshold={48 / viewport}
             onScroll={recordPosition}
             onMetricsChange={readPosition}
@@ -317,11 +414,7 @@ export function SwarmBoard({
                 <p>
                   <T>No matching messages</T>
                 </p>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => changeFilters({ sender: "", kind: "", mirrored: false })}
-                >
+                <Button variant="ghost" size="sm" onClick={() => changeFilters(clearFilters)}>
                   <T>Clear filters</T>
                 </Button>
               </>
@@ -341,7 +434,7 @@ export function SwarmBoard({
           </div>
         ) : null}
         <span aria-live="polite" className="sr-only">
-          {announcement.count > 0 ? (
+          {shown && announcement.count > 0 ? (
             <span
               key={announcement.through}
             >{gt`New messages: ${{ count: announcement.count }}`}</span>

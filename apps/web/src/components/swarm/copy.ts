@@ -1,4 +1,9 @@
-import { SWARM_WS_METHODS, type SwarmFailureCode } from "@t3tools/contracts";
+import {
+  SWARM_WS_METHODS,
+  type SwarmFailureCode,
+  type SwarmMember,
+  type SwarmMessage,
+} from "@t3tools/contracts";
 import { msg } from "gt-react";
 import { swarmFailureCode, unsupportedSwarm } from "./state";
 import * as Cause from "effect/Cause";
@@ -80,4 +85,35 @@ export function failureMessage(cause: Cause.Cause<unknown>, method?: string) {
     if (method === SWARM_WS_METHODS.merge) return mergeCopy.busy;
   }
   return code === undefined ? msg("The action failed. Try again.") : failureCopy[code];
+}
+
+export function orderedMembers(members: readonly SwarmMember[]) {
+  return members.toSorted(
+    (left, right) => Number(left.status === "killed") - Number(right.status === "killed"),
+  );
+}
+
+export function memberIndex(members: readonly SwarmMember[]) {
+  return {
+    byId: new Map(members.map((member) => [member.id, member])),
+    byName: new Map(members.map((member) => [member.name, member])),
+  };
+}
+
+export function messageSender(message: SwarmMessage, members: ReturnType<typeof memberIndex>) {
+  const name = message.sender;
+  if (message.memberId !== null) {
+    return { kind: "member", member: members.byId.get(message.memberId), name } as const;
+  }
+  if (name === "user" || name === "system") return { kind: name, name } as const;
+  if (name === "coordinator" || name.startsWith("coordinator-"))
+    return { kind: "coordinator", name } as const;
+  return { kind: "member", member: members.byName.get(name), name } as const;
+}
+
+export function isCoordinatorMessage(message: SwarmMessage) {
+  return (
+    message.memberId === null &&
+    (message.sender === "coordinator" || message.sender.startsWith("coordinator-"))
+  );
 }

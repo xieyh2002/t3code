@@ -43,6 +43,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import type { RpcGroup } from "effect/rpc";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
+import type { ComponentType } from "react";
 import { vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -54,16 +55,26 @@ import {
   saveBoardPosition,
   swarmViewKey,
 } from "./viewState";
-import { markUnsupported, swarmSession, swarmCapabilities, swarmLive } from "./state";
+import {
+  markUnsupported,
+  swarmSession,
+  swarmCapabilities,
+  swarmList,
+  swarmLive,
+  swarmTransport,
+} from "./state";
 import { connectionAtomRuntime } from "~/connection/runtime";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { environmentThreadShells } from "~/state/threads";
 import { environmentPresentations } from "~/state/presentation";
 import { environmentSession } from "~/state/session";
 import { serverEnvironment } from "~/state/server";
-import { render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import { member, message, snapshot, threadRef } from "./swarm.test-fixtures";
 import SwarmPanel, { SwarmTabBadge } from "./SwarmPanel";
+
+import { swarmFooter, SwarmEntryBarSlot } from "./entry";
+import { swarmChatEntry } from "./loadSwarmChatEntry";
 
 const otherRef = { ...threadRef, environmentId: EnvironmentId.make("other") };
 const decodeEvent = Schema.decodeUnknownSync(SwarmStreamEvent);
@@ -169,6 +180,12 @@ const harness = Effect.fn("SwarmTest.harness")(function* (
     reviewFails?: boolean;
     preview?: "missing" | "truncated" | "empty" | "no-sources" | "no-merge-base";
     timeline?: SwarmSnapshot["overview"]["timeline"];
+    groups?: SwarmSnapshot["overview"]["groups"];
+    messages?: SwarmSnapshot["messages"];
+    holdFirstFrame?: boolean;
+    holdReconnect?: boolean;
+    holdRepair?: boolean;
+    successfulPost?: boolean;
   } = {},
 ) {
   const auth: AuthSessionState = {
@@ -199,8 +216,12 @@ const harness = Effect.fn("SwarmTest.harness")(function* (
   });
   const frames = yield* Queue.unbounded<SwarmStreamEvent | "legacy" | "missing" | "defect">();
   const started = Promise.withResolvers<void>();
-  const rejectPost = Promise.withResolvers<void>();
+  const repairStarted = Promise.withResolvers<void>();
+  const releaseRepair = Promise.withResolvers<void>();
+  const posts: string[] = [];
+  const releasePost = Promise.withResolvers<void>();
   const unsubscribed = Promise.withResolvers<void>();
+  const releaseSnapshot = Promise.withResolvers<void>();
   const killed: Parameters<SwarmClient["swarm.kill"]>[0][] = [];
   const added: Parameters<SwarmClient["swarm.add"]>[0][] = [];
   const modelRequests: Parameters<SwarmClient["swarm.model"]>[0][] = [];
@@ -212,7 +233,13 @@ const harness = Effect.fn("SwarmTest.harness")(function* (
   const assetBatchStarted = Promise.withResolvers<void>();
   const releaseAssets = Promise.withResolvers<void>();
   const failure = new SwarmFailure({ code: "not_available", message: "test failure" });
-  let value: SwarmSnapshot = { ...snapshot, messages: [message(1)], nextSeq: 2 };
+  const initialMessages = input.messages ?? [message(1)];
+  let value: SwarmSnapshot = {
+    ...snapshot,
+    messages: initialMessages,
+    nextSeq: (initialMessages.at(-1)?.seq ?? 0) + 1,
+    overview: { ...snapshot.overview, groups: input.groups ?? [] },
+  };
   if (input.timeline)
     value = { ...value, overview: { ...value.overview, timeline: input.timeline } };
   if (input.m3)
@@ -245,6 +272,7 @@ const harness = Effect.fn("SwarmTest.harness")(function* (
   let exists = !input.empty;
   let peak = 0;
   let subscriptions = 0;
+  let listRequests = 0;
   let creates = 0;
   let goalWrites = 0;
   let repairs = 0;
@@ -260,6 +288,11 @@ const harness = Effect.fn("SwarmTest.harness")(function* (
     return next;
   }
 
+  const session = yield* SubscriptionRef.make(Option.none<RpcSession>());
+  const switchSession = SubscriptionRef.update(
+    session,
+    Option.map((old) => ({ ...old })),
+  );
   const client = {
     "assets.createUrl": (request: AssetCreateUrlInput) =>
       Effect.gen(function* () {
@@ -379,17 +412,19 @@ const harness = Effect.fn("SwarmTest.harness")(function* (
         return { members: value.members };
       }),
     "swarm.list": () =>
-      Effect.suspend(() =>
-        input.legacyList
-          ? Effect.die(new Error("Unknown request tag: swarm.list"))
-          : input.listFails || (input.terminal && creates > 0)
-            ? Effect.fail(failure)
-            : Effect.succeed(exists ? [value.swarm] : []),
-      ),
+      Effect.suspend(() => {
+        listRequests++;
+        if (input.legacyList) return Effect.die(new Error("Unknown request tag: swarm.list"));
+        if (input.listFails || (input.terminal && creates > 0)) return Effect.fail(failure);
+        return Effect.succeed(exists ? [value.swarm] : []);
+      }),
     "swarm.get": () =>
-      Effect.sync(() => {
+      Effect.suspend(() => {
         repairs++;
-        return value;
+        repairStarted.resolve();
+        return input.holdRepair
+          ? Effect.promise(() => releaseRepair.promise).pipe(Effect.as(value))
+          : Effect.succeed(value);
       }),
     "swarm.subscribe": ({ swarmId }: Parameters<SwarmClient["swarm.subscribe"]>[0]) =>
       Stream.suspend(() => {
@@ -399,7 +434,11 @@ const harness = Effect.fn("SwarmTest.harness")(function* (
         return Stream.concat(
           input.earlyDefect && subscriptions === 1
             ? Stream.die(new Error("broken stream"))
-            : Stream.make({ type: "snapshot" as const, snapshot: value }),
+            : input.holdFirstFrame || (input.holdReconnect && subscriptions > 1)
+              ? Stream.fromEffect(Effect.promise(() => releaseSnapshot.promise)).pipe(
+                  Stream.map(() => ({ type: "snapshot" as const, snapshot: value })),
+                )
+              : Stream.make({ type: "snapshot" as const, snapshot: value }),
           Stream.fromQueue(frames).pipe(
             Stream.map((event) => {
               if (event === "missing") throw new Error("Unknown request tag: swarm.subscribe");
@@ -421,11 +460,14 @@ const harness = Effect.fn("SwarmTest.harness")(function* (
           ),
         );
       }),
-    "swarm.post": () =>
-      Effect.promise(() => {
+    "swarm.post": ({ body }: Parameters<SwarmClient["swarm.post"]>[0]) =>
+      Effect.gen(function* () {
+        posts.push(body);
         started.resolve();
-        return rejectPost.promise;
-      }).pipe(Effect.andThen(Effect.fail(failure))),
+        yield* Effect.promise(() => releasePost.promise);
+        if (!input.successfulPost) return yield* failure;
+        return { message: message(2, body), wakes: [] };
+      }),
     "swarm.create": () =>
       Effect.sync(() => {
         creates++;
@@ -514,7 +556,8 @@ const harness = Effect.fn("SwarmTest.harness")(function* (
         return value.swarm;
       }),
   } satisfies Partial<M3Client>;
-  const session = yield* SubscriptionRef.make(
+  yield* SubscriptionRef.set(
+    session,
     Option.some({
       client,
       initialConfig: Effect.never,
@@ -523,12 +566,7 @@ const harness = Effect.fn("SwarmTest.harness")(function* (
   );
   const reconnect = Promise.withResolvers<void>();
   yield* Effect.promise(() => reconnect.promise).pipe(
-    Effect.andThen(
-      SubscriptionRef.update(
-        session,
-        Option.map((old) => ({ ...old })),
-      ),
-    ),
+    Effect.andThen(switchSession),
     Effect.forkScoped,
   );
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
@@ -664,7 +702,13 @@ const harness = Effect.fn("SwarmTest.harness")(function* (
     registry,
     updateMember,
     started,
-    rejectPost,
+    releasePost,
+    posts,
+    repairStarted: repairStarted.promise,
+    releaseRepair: releaseRepair.resolve,
+    emit(event: SwarmStreamEvent) {
+      Queue.offerUnsafe(frames, event);
+    },
     killed,
     added,
     modelRequests,
@@ -675,6 +719,7 @@ const harness = Effect.fn("SwarmTest.harness")(function* (
     assetBatchStarted: assetBatchStarted.promise,
     releaseAssets: releaseAssets.resolve,
     unsubscribed,
+    releaseSnapshot: releaseSnapshot.resolve,
     opened,
     closed,
     stops,
@@ -698,6 +743,12 @@ const harness = Effect.fn("SwarmTest.harness")(function* (
         .setInitialValue(AsyncResult.success({ ...auth, permissions: scopes }));
     },
     subscriptions: () => subscriptions,
+    listRequests: () => listRequests,
+    setOnline(online: boolean) {
+      registry
+        .ensureNode(environmentPresentations.connectionPhaseAtom(threadRef.environmentId))
+        .setInitialValue(online ? "connected" : "offline");
+    },
     creates: () => creates,
     repairs: () => repairs,
     replayGap() {
@@ -710,7 +761,8 @@ const harness = Effect.fn("SwarmTest.harness")(function* (
 
 it.effect("shares one stream and can stop while a message is in flight", () =>
   Effect.gen(function* () {
-    const { registry, started, rejectPost, killed, subscriptions, unsubscribed } = yield* harness();
+    const { registry, started, releasePost, killed, subscriptions, unsubscribed } =
+      yield* harness();
     yield* Effect.promise(async () => {
       await using screen = await render(
         <RegistryContext.Provider value={registry}>
@@ -722,7 +774,7 @@ it.effect("shares one stream and can stop while a message is in flight", () =>
       );
       await expect.element(screen.getByLabelText("Working: 1")).toBeInTheDocument();
       expect(subscriptions()).toBe(1);
-      await screen.getByRole("button", { name: "Board", exact: true }).click();
+      await screen.getByRole("tab", { name: "Board", exact: true }).click();
       const input = screen.getByRole("textbox", {
         name: "Write a message and use @ to mention members",
       });
@@ -739,7 +791,7 @@ it.effect("shares one stream and can stop while a message is in flight", () =>
       expect(killed).toEqual([{ swarmId: snapshot.swarm.id }]);
       await expect.element(screen.getByLabelText("Working: 0")).toBeInTheDocument();
       await expect.element(input).toBeDisabled();
-      rejectPost.resolve();
+      releasePost.resolve();
       await expect
         .element(screen.getByText(/Could not send\. Your draft was kept\./))
         .toBeVisible();
@@ -818,7 +870,7 @@ it.effect(
             </div>
           </RegistryContext.Provider>,
         );
-        await screen.getByRole("button", { name: "Board", exact: true }).click();
+        await screen.getByRole("tab", { name: "Board", exact: true }).click();
         await expect.element(screen.getByText("Message 1", { exact: true })).toBeVisible();
         await expect
           .element(screen.getByRole("button", { name: "Emergency stop" }))
@@ -851,7 +903,7 @@ it.effect(
             </div>
           </RegistryContext.Provider>,
         );
-        await screen.getByRole("button", { name: "Members", exact: true }).click();
+        await screen.getByRole("tab", { name: "Members", exact: true }).click();
         await screen.getByLabelText("View details for builder").click();
         await screen.getByRole("button", { name: "Terminate member", exact: true }).click();
         let dialog = page.getByRole("alertdialog");
@@ -961,7 +1013,7 @@ it.effect("添加接口不兼容只影响本环境的当前连接", () =>
     const h = yield* harness({ legacyAdd: true });
     yield* Effect.promise(async () => {
       await using screen = await render(panels(h.registry));
-      await screen.getByRole("button", { name: "Members", exact: true }).click();
+      await screen.getByRole("tab", { name: "Members", exact: true }).click();
       const add = screen.getByRole("button", { name: "Add member", exact: true });
       await add.click();
       const dialog = page.getByRole("dialog");
@@ -1012,7 +1064,7 @@ it.effect.each(["撤权", "移除环境"])("面板卸载后%s清除草稿和滚�
     const h = yield* harness();
     yield* Effect.promise(async () => {
       await using screen = await render(panels(h.registry));
-      const board = screen.getByRole("button", { name: "Board", exact: true });
+      const board = screen.getByRole("tab", { name: "Board", exact: true });
       await board.click();
       const input = screen.getByRole("textbox", {
         name: "Write a message and use @ to mention members",
@@ -1085,7 +1137,7 @@ it.effect("普通暂停与恢复，长提及列表键盘导航保持选中项可
         .element(screen.getByRole("button", { name: "Pause", exact: true }))
         .toBeEnabled();
       expect(h.stops).toEqual(["pause", "resume"]);
-      await screen.getByRole("button", { name: "Board", exact: true }).click();
+      await screen.getByRole("tab", { name: "Board", exact: true }).click();
       await userEvent.type(
         screen.getByRole("textbox", { name: "Write a message and use @ to mention members" }),
         "@",
@@ -1109,23 +1161,162 @@ it.effect("普通暂停与恢复，长提及列表键盘导航保持选中项可
   }),
 );
 
-it.effect("宽屏概览和消息板分别占据夹取后的宽度和剩余宽度", () =>
+it.effect("四档宽度共享一个看板，切换导航与分栏时保留草稿", () =>
   Effect.gen(function* () {
     const h = yield* harness();
     yield* Effect.promise(async () => {
-      await using screen = await render(panels(h.registry, 880));
+      await using screen = await render(panels(h.registry, 320));
+      const composer = screen.getByRole("textbox", {
+        name: "Write a message and use @ to mention members",
+      });
+      await expect.element(screen.getByRole("tablist")).toBeVisible();
+      for (const width of [320, 520, 879]) {
+        await screen.rerender(panels(h.registry, width));
+        await expect.element(screen.getByRole("tab", { name: "Overview" })).toBeVisible();
+        await expect.element(composer).not.toBeInTheDocument();
+      }
+      await screen.getByRole("tab", { name: "Overview" }).click();
+      await userEvent.keyboard("{ArrowRight}");
+      await expect.element(screen.getByRole("tab", { name: "Board" })).toHaveFocus();
+      await userEvent.keyboard("{Enter}");
+      await composer.fill("unfinished");
+      await screen.getByRole("tab", { name: "Graph" }).click();
+      await expect.element(screen.getByRole("tabpanel", { name: "Graph" })).toBeVisible();
+      await expect.element(composer).not.toBeInTheDocument();
+      await screen.getByRole("tab", { name: "Board" }).click();
+      await expect.element(composer).toHaveValue("unfinished");
+
       for (const width of [880, 1024]) {
         await screen.rerender(panels(h.registry, width));
-        const goal = screen.getByText(snapshot.overview.goalMarkdown);
-        await expect.element(goal).toBeVisible();
-        const left = goal.element().closest(".overflow-auto")?.parentElement;
-        const expected = Math.min(360, width * 0.36);
-        expect(left?.getBoundingClientRect().width).toBeCloseTo(expected, 1);
-        expect(left?.nextElementSibling?.getBoundingClientRect().width).toBeCloseTo(
-          width - expected,
+        await expect
+          .element(screen.getByRole("navigation", { name: "Swarm sections" }))
+          .toBeVisible();
+        const overview = screen.getByRole("region", { name: "Overview" });
+        const board = screen.getByRole("region", { name: "Board" });
+        await expect.element(overview).toBeVisible();
+        await expect.element(board).toBeVisible();
+        const expected = width >= 1024 ? 360 : width * 0.36;
+        expect(overview.element().parentElement?.getBoundingClientRect().width).toBeCloseTo(
+          expected,
           1,
         );
+        expect(board.element().getBoundingClientRect().width).toBeCloseTo(width - expected, 1);
+        expect(board.element().querySelectorAll("textarea")).toHaveLength(1);
+        await expect.element(composer).toHaveValue("unfinished");
+
+        await screen.getByRole("button", { name: "Members", exact: true }).click();
+        await screen.getByRole("button", { name: "Graph", exact: true }).click();
+        const graph = screen.getByRole("tabpanel", { name: "Graph" });
+        await expect.element(graph.getByRole("group", { name: "Graph view" })).toBeVisible();
+        expect(graph.element().getBoundingClientRect().width).toBeCloseTo(width, 1);
+        await expect.element(overview).not.toBeInTheDocument();
+        await expect.element(board).not.toBeInTheDocument();
+        await expect.element(composer).not.toBeInTheDocument();
+        expect(screen.container.querySelectorAll("textarea")).toHaveLength(1);
+
+        await screen.getByRole("tab", { name: "Board", exact: true }).click();
+        await expect.element(screen.getByRole("region", { name: "Members" })).toBeVisible();
+        await expect.element(composer).toHaveValue("unfinished");
+        await expect.element(composer).toBeVisible();
+        await screen.getByRole("button", { name: "Overview", exact: true }).click();
       }
+    });
+  }),
+);
+
+it.effect("关系图按成员跳转，并在离开页签或切换右栏时停止回放", () =>
+  Effect.gen(function* () {
+    const h = yield* harness({
+      messages: [
+        message(1, "Unfiltered user message"),
+        { ...message(2, "Builder update"), sender: member.name, memberId: member.id },
+        { ...message(3, "Builder follow-up"), sender: member.name, memberId: member.id },
+      ],
+    });
+    yield* Effect.promise(async () => {
+      await using screen = await render(panels(h.registry, 520));
+      const graphTab = screen.getByRole("tab", { name: "Graph" });
+      const boardTab = screen.getByRole("tab", { name: "Board" });
+      const graph = screen.getByRole("tabpanel", { name: "Graph" });
+      const builder = graph.getByRole("list", { name: "Graph nodes" }).getByRole("button", {
+        name: "@builder",
+        exact: true,
+      });
+      await graphTab.click();
+      await graph.getByRole("button", { name: "Jump to start" }).click();
+      await builder.click();
+      await graph.getByRole("button", { name: "View messages" }).click();
+      const board = screen.getByRole("tabpanel", { name: "Board" });
+      await expect.element(board).toHaveFocus();
+      await expect.element(board.getByText("Builder update", { exact: true })).toBeVisible();
+      await expect.element(board.getByText("Builder follow-up", { exact: true })).toBeVisible();
+      await expect.element(board.getByText("Unfiltered user message")).not.toBeInTheDocument();
+
+      await graphTab.click();
+      await builder.click();
+      await graph.getByRole("button", { name: "Inspect member" }).click();
+      const roster = screen.getByRole("tabpanel", { name: "Members" });
+      const memberRow = roster.getByRole("button", { name: "View details for builder" });
+      await expect.element(memberRow).toHaveAttribute("aria-expanded", "true");
+      await expect.element(memberRow).toHaveFocus();
+
+      await graphTab.click();
+      using _timers = fakeTimers();
+      using schedule = vi.spyOn(window, "setTimeout");
+      using cancel = vi.spyOn(window, "clearTimeout");
+      async function clickNow(element: Element) {
+        if (!(element instanceof HTMLButtonElement)) throw new Error("Expected a button");
+        await act(() => element.click());
+      }
+      async function scheduledStep() {
+        schedule.mockClear();
+        await clickNow(graph.getByRole("button", { name: "Play", exact: true }).element());
+        const step = schedule.mock.calls.findIndex(([, delay]) => delay === 1000);
+        expect(step).toBeGreaterThanOrEqual(0);
+        return schedule.mock.results[step]?.value;
+      }
+
+      const firstTimer = await scheduledStep();
+      await clickNow(boardTab.element());
+      expect(cancel).toHaveBeenCalledWith(firstTimer);
+      expect(screen.container.querySelector("[data-swarm-graph-view]")).toBeNull();
+      await clickNow(graphTab.element());
+      expect(graph.getByRole("button", { name: "Live" }).element()).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+
+      const secondTimer = await scheduledStep();
+      try {
+        await act(() => useRightPanelStore.getState().open(threadRef, "diff"));
+        expect(cancel).toHaveBeenCalledWith(secondTimer);
+        expect(screen.container.querySelector("[data-swarm-graph-view]")).toBeNull();
+        await act(() => vi.advanceTimersByTimeAsync(2000));
+        await act(() => useRightPanelStore.getState().open(threadRef, "swarm"));
+        expect(graph.getByRole("button", { name: "Live" }).element()).toHaveAttribute(
+          "aria-pressed",
+          "true",
+        );
+      } finally {
+        await act(() => useRightPanelStore.getState().closeSurface(threadRef, "diff"));
+      }
+    });
+  }),
+);
+
+it.effect("简体中文导航使用概览、看板、成员与关系图", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    yield* Effect.promise(async () => {
+      await using screen = await render(panels(h.registry, 520), { locale: "zh" });
+      const tabs = screen.getByRole("tablist");
+      for (const name of ["概览", "看板", "成员", "关系图"]) {
+        await expect.element(tabs.getByRole("tab", { name, exact: true })).toBeVisible();
+      }
+      await tabs.getByRole("tab", { name: "关系图" }).click();
+      const graph = screen.getByRole("tabpanel", { name: "关系图" });
+      await expect.element(graph.getByRole("button", { name: "蜂巢", exact: true })).toBeVisible();
+      await expect.element(graph.getByRole("button", { name: "提及", exact: true })).toBeVisible();
     });
   }),
 );
@@ -1355,7 +1546,7 @@ it.effect("仅为停驻成员显示 ADR-003 模型，并提示模型切换时收
     const h = yield* harness({ m3: true, modelBusy: true });
     yield* Effect.promise(async () => {
       await using screen = await render(panels(h.registry));
-      await screen.getByRole("button", { name: "Members", exact: true }).click();
+      await screen.getByRole("tab", { name: "Members", exact: true }).click();
       await screen.getByLabelText("View details for worker").click();
       await expect
         .element(screen.getByRole("button", { name: "Switch model" }))
@@ -1426,7 +1617,7 @@ it.effect.each(["stopped", "completed"] as const)(
       const h = yield* harness({ m3: true, filesAllowed: true, terminal });
       yield* Effect.promise(async () => {
         await using screen = await render(panels(h.registry));
-        await screen.getByRole("button", { name: "Members", exact: true }).click();
+        await screen.getByRole("tab", { name: "Members", exact: true }).click();
         await screen.getByLabelText("View details for builder").click();
         await screen.getByLabelText("View details for reviewer").click();
         h.updateMember("reviewer", { mergeStartedAt: snapshot.swarm.createdAt });
@@ -1456,7 +1647,7 @@ it.effect.each(["missing", "truncated", "empty", "no-sources", "no-merge-base"] 
       const h = yield* harness({ m3: true, filesAllowed: true, preview });
       yield* Effect.promise(async () => {
         await using screen = await render(panels(h.registry));
-        await screen.getByRole("button", { name: "Members", exact: true }).click();
+        await screen.getByRole("tab", { name: "Members", exact: true }).click();
         await screen.getByLabelText("View details for builder").click();
         await screen.getByRole("button", { name: "View changes" }).click();
         const dialog = page.getByRole("dialog", { name: "Worktree changes" });
@@ -1483,7 +1674,7 @@ it.effect("按文件读取权限打开 Worktree Diff，并渲染文件统计与�
     const h = yield* harness({ m3: true });
     yield* Effect.promise(async () => {
       await using screen = await render(panels(h.registry));
-      await screen.getByRole("button", { name: "Members", exact: true }).click();
+      await screen.getByRole("tab", { name: "Members", exact: true }).click();
       await screen.getByLabelText("View details for builder").click();
       const view = screen.getByRole("button", { name: "View changes" });
       await expect.element(view).toBeDisabled();
@@ -1521,7 +1712,7 @@ it.effect("在 Worktree Diff 中显示服务器拒绝原因", () =>
     const h = yield* harness({ m3: true, filesAllowed: true, reviewFails: true });
     yield* Effect.promise(async () => {
       await using screen = await render(panels(h.registry));
-      await screen.getByRole("button", { name: "Members", exact: true }).click();
+      await screen.getByRole("tab", { name: "Members", exact: true }).click();
       await screen.getByLabelText("View details for builder").click();
       await screen.getByRole("button", { name: "View changes" }).click();
       await expect
@@ -1536,26 +1727,32 @@ it.effect("工作中可取消或确认合流，合流后仍需点名确认终止
     const h = yield* harness({ m3: true });
     yield* Effect.promise(async () => {
       await using screen = await render(panels(h.registry));
-      await screen.getByRole("button", { name: "Members", exact: true }).click();
+      await screen.getByRole("tab", { name: "Members", exact: true }).click();
       const builder = screen.getByLabelText("View details for builder");
       const reviewer = screen.getByLabelText("View details for reviewer");
       await builder.click();
-      await expect.element(builder.getByText("Inherited from coordinator")).toBeVisible();
+      await expect
+        .element(screen.getByRole("paragraph").filter({ hasText: "Inherited from coordinator" }))
+        .toBeVisible();
       const begin = screen.getByRole("button", { name: "Start merge", exact: true });
       await begin.click();
       await reviewer.click();
       await expect.element(begin).toBeDisabled();
       await expect.element(screen.getByText("Wait for builder to finish merging.")).toBeVisible();
+      await builder.click();
       h.updateMember("builder", { status: "working" });
       await expect.element(builder.getByText("Working", { exact: true })).toBeVisible();
       await screen.getByRole("button", { name: "Cancel merge", exact: true }).click();
+      await reviewer.click();
       await expect.element(begin.last()).toBeEnabled();
       await begin.last().click();
       await expect.element(reviewer.getByText("Merging", { exact: true })).toBeVisible();
       h.updateMember("reviewer", { status: "working" });
       await expect.element(reviewer.getByText("Working", { exact: true })).toBeVisible();
       await screen.getByRole("button", { name: "Confirm merged", exact: true }).click();
-      await expect.element(reviewer.getByText("Merged", { exact: true })).toBeVisible();
+      await expect
+        .element(screen.getByRole("paragraph").filter({ hasText: /^Merged$/ }))
+        .toBeVisible();
       const terminate = screen
         .getByRole("button", { name: "Terminate member", exact: true })
         .last();
@@ -1580,6 +1777,7 @@ it.effect("工作中可取消或确认合流，合流后仍需点名确认终止
       ]);
       expect(h.killed).toEqual([{ swarmId: snapshot.swarm.id, memberName: "reviewer" }]);
       h.updateMember("builder", { status: "waiting" });
+      await builder.click();
       await begin.click();
       await expect.element(builder.getByText("Merging", { exact: true })).toBeVisible();
       await screen.getByRole("button", { name: "Terminate member", exact: true }).click();
@@ -1602,7 +1800,7 @@ it.effect("在同会话记住旧服务缺少的模型和合流方法，并在重
     const h = yield* harness({ m3: true, legacyModel: true, legacyMerge: true });
     yield* Effect.promise(async () => {
       await using screen = await render(panels(h.registry));
-      await screen.getByRole("button", { name: "Members", exact: true }).click();
+      await screen.getByRole("tab", { name: "Members", exact: true }).click();
       const builder = screen.getByLabelText("View details for builder");
       await builder.click();
       const begin = screen.getByRole("button", { name: "Start merge", exact: true });
@@ -1624,4 +1822,463 @@ it.effect("在同会话记住旧服务缺少的模型和合流方法，并在重
       expect(h.mergeRequests).toHaveLength(1);
     });
   }),
+);
+
+function chatEntries(
+  registry: AtomRegistry.AtomRegistry,
+  { server = true, footer = true, panel = false, messageCount = 8 } = {},
+) {
+  return (
+    <RegistryContext.Provider value={registry}>
+      <div style={{ position: "relative", width: 320 }}>
+        <div aria-label="Chat timeline fixture" style={{ height: 220, overflowY: "auto" }}>
+          <div>
+            {Array.from({ length: messageCount }, (_, i) => (
+              <p key={i} style={{ height: 50 }}>
+                普通消息 {i + 1}
+              </p>
+            ))}
+          </div>
+          {footer && swarmFooter(server ? { ...threadRef } : null)}
+          <div style={{ height: 72 }} />
+        </div>
+        <div
+          data-testid="swarm-composer-overlay"
+          data-chat-composer-overlay="true"
+          style={{ position: "absolute", inset: "auto 0 0" }}
+        >
+          <SwarmEntryBarSlot refKey={server ? { ...threadRef } : null} />
+          <textarea aria-label="Chat draft fixture" style={{ height: 44 }} />
+        </div>
+      </div>
+      {panel && (
+        <div className="h-[660px] w-[560px]">
+          <SwarmPanel threadRef={threadRef} />
+          <SwarmTabBadge threadRef={threadRef} />
+        </div>
+      )}
+    </RegistryContext.Provider>
+  );
+}
+
+it.effect("草稿和无群线程不加载入口，有群后追加普通消息不提交入口", () =>
+  Effect.gen(function* () {
+    const h = yield* harness({ empty: true });
+    yield* Effect.promise(async () => {
+      useRightPanelStore.getState().closeSurface(threadRef, "swarm");
+      using loadSwarmChatEntry = vi.spyOn(swarmChatEntry, "load");
+      performance.clearResourceTimings();
+      const loads = () =>
+        performance
+          .getEntriesByType("resource")
+          .filter(({ name }) => name.includes("/SwarmChatEntry.tsx"));
+      const footer = swarmFooter(threadRef);
+      if (!footer) throw new Error("缺少页脚入口");
+      // Count the render functions inside the real memo boundaries, excluding their parent.
+      using footerRender = vi.spyOn(footer.type as { type: ComponentType }, "type");
+      using barRender = vi.spyOn(SwarmEntryBarSlot as unknown as { type: ComponentType }, "type");
+      await using screen = await render(chatEntries(h.registry, { server: false }));
+      expect(loadSwarmChatEntry).toHaveBeenCalledTimes(0);
+      expect(loads()).toHaveLength(0);
+      await screen.rerender(chatEntries(h.registry));
+      const list = swarmList({
+        environmentId: threadRef.environmentId,
+        input: { parentThreadId: threadRef.threadId },
+      });
+      await vi.waitFor(() => expect(h.registry.get(list)._tag).toBe("Success"));
+      expect(loadSwarmChatEntry).toHaveBeenCalledTimes(0);
+      expect(loads()).toHaveLength(0);
+      h.external();
+      h.registry.refresh(list);
+      await expect
+        .element(screen.getByTestId("swarm-composer-overlay").getByRole("button"))
+        .toBeVisible();
+      expect(loadSwarmChatEntry).toHaveBeenCalledTimes(1);
+      expect(loads()).toHaveLength(1);
+      expect(footerRender).toHaveBeenCalled();
+      expect(barRender).toHaveBeenCalled();
+      footerRender.mockClear();
+      barRender.mockClear();
+      for (const messageCount of [9, 10, 11, 12])
+        await screen.rerender(chatEntries(h.registry, { messageCount }));
+      expect(footerRender).not.toHaveBeenCalled();
+      expect(barRender).not.toHaveBeenCalled();
+    });
+  }),
+);
+
+it.effect.each([false, true])("普通线程仅做一次发现，旧服务短路（%s）", (legacyList) =>
+  Effect.gen(function* () {
+    const h = yield* harness({ empty: true, legacyList });
+    yield* Effect.promise(async () => {
+      using observer = vi.spyOn(window, "IntersectionObserver");
+      await using screen = await render(chatEntries(h.registry, { server: false }));
+      expect(h.listRequests()).toBe(0);
+      expect(h.subscriptions()).toBe(0);
+      await screen.rerender(chatEntries(h.registry));
+      const discovery = swarmList({
+        environmentId: threadRef.environmentId,
+        input: { parentThreadId: threadRef.threadId },
+      });
+      await vi.waitFor(() => expect(h.listRequests()).toBe(1));
+      if (legacyList) {
+        await vi.waitFor(() =>
+          expect(
+            h.registry.get(swarmCapabilities(threadRef.environmentId)).subscribeUnsupported,
+          ).toBe(true),
+        );
+      } else {
+        await vi.waitFor(() => expect(h.registry.get(discovery)._tag).toBe("Success"));
+      }
+      await screen.rerender(chatEntries(h.registry, { messageCount: 9 }));
+      expect(h.listRequests()).toBe(1);
+      expect(h.subscriptions()).toBe(0);
+      expect(h.registry.getNodes().has(swarmLive(threadRef, snapshot.swarm.id))).toBe(false);
+      expect(observer).not.toHaveBeenCalled();
+      expect(document.querySelector("[data-swarm-entry-bar]")).toBeNull();
+      await expect
+        .element(screen.getByRole("button", { name: /^Open the Swarm UI/ }))
+        .not.toBeInTheDocument();
+    });
+  }),
+);
+
+it.effect("冷启动发现聊天入口，共享实时流并随可见性、撤读权和断线隐藏", () =>
+  Effect.gen(function* () {
+    const h = yield* harness({ holdFirstFrame: true });
+    yield* Effect.promise(async () => {
+      useRightPanelStore.getState().closeSurface(threadRef, "swarm");
+      await using screen = await render(chatEntries(h.registry));
+      const bar = screen
+        .getByTestId("swarm-composer-overlay")
+        .getByRole("button", { name: /Open the Swarm UI · Plan the release · Working 1/ });
+      const footer = screen
+        .getByLabelText("Chat timeline fixture")
+        .getByRole("button", { name: /^Open the Swarm UI/ });
+      await vi.waitFor(() => expect(h.opened.length - h.closed.length).toBe(1));
+      await expect.element(bar).not.toBeInTheDocument();
+      await expect.element(footer).not.toBeInTheDocument();
+      h.releaseSnapshot();
+      await expect.element(bar).toBeVisible();
+      expect(document.querySelector("[data-swarm-entry-bar]")).not.toBeNull();
+      expect(h.listRequests()).toBe(1);
+      expect(h.peak()).toBe(1);
+
+      const scroller = screen.getByLabelText("Chat timeline fixture").element();
+      scroller.scrollTop = scroller.scrollHeight;
+      await vi.waitFor(() => expect(document.querySelector("[data-swarm-entry-bar]")).toBeNull());
+      await expect.element(footer).toBeVisible();
+
+      await screen.rerender(chatEntries(h.registry, { footer: false }));
+      await vi.waitFor(() =>
+        expect(document.querySelector("[data-swarm-entry-bar]")).not.toBeNull(),
+      );
+      await expect.element(footer).not.toBeInTheDocument();
+      await screen.getByLabelText("Chat draft fixture").fill("chat draft");
+      await bar.click();
+      await expect.element(screen.getByLabelText("Chat draft fixture")).toHaveValue("chat draft");
+      await screen.rerender(chatEntries(h.registry, { panel: true }));
+      await expect.element(screen.getByText(snapshot.overview.goalMarkdown)).toBeVisible();
+      expect(document.querySelector("[data-swarm-entry-bar]")).toBeNull();
+      expect(h.peak()).toBe(1);
+      expect(h.opened.length - h.closed.length).toBe(1);
+
+      useRightPanelStore.getState().closeSurface(threadRef, "swarm");
+      h.setOnline(false);
+      await expect.element(footer).not.toBeInTheDocument();
+      await expect.element(bar).not.toBeInTheDocument();
+      await screen.rerender(chatEntries(h.registry, { footer: false }));
+      h.setOnline(true);
+      await expect.element(bar).toBeVisible();
+      h.access([]);
+      await expect.element(bar).not.toBeInTheDocument();
+      await h.unsubscribed.promise;
+      await vi.waitFor(() => expect(h.opened.length - h.closed.length).toBe(0));
+      expect(h.peak()).toBe(1);
+    });
+  }),
+);
+
+it.effect("概览跳转重置看板筛选并聚焦，成员展开与搜索保留各自草稿", () =>
+  Effect.gen(function* () {
+    const h = yield* harness({
+      m3: true,
+      groups: [{ id: "release", title: "Release", status: "blocked", owner: "builder" }],
+      messages: [
+        message(4, "Latest user message"),
+        {
+          ...message(5, "Release evidence"),
+          sender: "builder",
+          memberId: member.id,
+          mentions: ["reviewer"],
+          autoMirrored: true,
+        },
+        { ...message(6, "Coordinator message"), sender: "coordinator-1" },
+        { ...message(7, "System announcement"), sender: "system", kind: "system" },
+      ],
+    });
+    yield* Effect.promise(async () => {
+      await using screen = await render(panels(h.registry, 520));
+      await expect.element(screen.getByText("System announcement", { exact: true })).toBeVisible();
+      await screen.getByRole("button", { name: "View details for builder" }).click();
+      const builder = screen.getByRole("button", { name: "View details for builder" });
+      const reviewer = screen.getByRole("button", { name: "View details for reviewer" });
+      await expect.element(builder).toHaveFocus();
+      const note = screen.getByRole("textbox", { name: "Write a message for builder" });
+      await note.fill("private member draft");
+      await reviewer.click();
+      await expect.element(note).not.toBeInTheDocument();
+      const searchMembers = screen.getByRole("searchbox", { name: "Search team members" });
+      await searchMembers.fill("@buil");
+      await expect.element(reviewer).not.toBeInTheDocument();
+      await expect.element(screen.getByText("Coordinator message", { exact: true })).toBeVisible();
+      await builder.click();
+      await expect.element(note).toHaveValue("private member draft");
+      await searchMembers.fill("frontend implementation");
+      await expect.element(builder).toBeVisible();
+      await searchMembers.fill("stopped");
+      await expect.element(screen.getByText("No matching members")).toBeVisible();
+
+      await screen.getByRole("tab", { name: "Overview" }).click();
+      await screen.getByRole("button", { name: "Open board messages from builder" }).click();
+      const board = screen.getByRole("tabpanel", { name: "Board" });
+      await expect.element(board).toHaveFocus();
+      await expect.element(board.getByText("Release evidence", { exact: true })).toBeVisible();
+      await expect
+        .element(board.getByText("Coordinator message", { exact: true }))
+        .not.toBeInTheDocument();
+      await expect.element(board.getByText("Showing recent messages only")).toBeVisible();
+      const query = screen.getByRole("searchbox", { name: "Search board messages" });
+      await query.fill(" @REVIEWER ");
+      await expect.element(board.getByText("Release evidence", { exact: true })).toBeVisible();
+      const filters = screen.getByRole("button", { name: "Filter messages" });
+      await filters.click();
+      const dialog = page.getByRole("dialog", { name: "Filter messages" });
+      await expect.element(dialog.getByText("Matching 1 / 4")).toBeVisible();
+      await dialog.getByRole("checkbox", { name: "Auto-mirrored only" }).click();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(filters).toHaveFocus();
+      await query.fill("#7");
+      await expect.element(board.getByText("No matching messages")).toBeVisible();
+      await board.getByRole("button", { name: "Clear filters" }).click();
+      await expect.element(board.getByText("System announcement", { exact: true })).toBeVisible();
+      await query.fill("draft");
+      await screen.getByRole("tab", { name: "Overview" }).click();
+      await screen.getByRole("button", { name: "Open all board messages" }).click();
+      await expect.element(query).toHaveValue("");
+    });
+  }),
+);
+
+it.effect("旧视口回调在页脚卸载重建后不能改写新一代可见性", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    yield* Effect.promise(async () => {
+      useRightPanelStore.getState().closeSurface(threadRef, "swarm");
+      using observer = vi.spyOn(window, "IntersectionObserver");
+      await using screen = await render(chatEntries(h.registry));
+      const bar = screen.getByTestId("swarm-composer-overlay").getByRole("button");
+      await expect.element(bar).toBeVisible();
+      const old = observer.mock.calls.at(-1)?.[0];
+      const instance = observer.mock.results.at(-1)?.value;
+      if (!old || !instance) throw new Error("缺少页脚观察器");
+      await screen.rerender(chatEntries(h.registry, { server: false }));
+      await expect.element(bar).not.toBeInTheDocument();
+      await screen.rerender(chatEntries(h.registry, { messageCount: 1 }));
+      const footer = screen.getByLabelText("Chat timeline fixture").getByRole("button");
+      await expect.element(footer).toBeVisible();
+      expect(observer.mock.calls.at(-1)?.[0]).not.toBe(old);
+      await act(() => old([], instance));
+      await expect.element(bar).not.toBeInTheDocument();
+      await expect.element(footer).toBeVisible();
+    });
+  }),
+);
+
+it.effect.each([false, true])("新会话首帧前拒绝旧快照及跨连接修复（修复中 %s）", (repair) =>
+  Effect.gen(function* () {
+    const h = yield* harness({ holdRepair: true, holdReconnect: true });
+    yield* Effect.promise(async () => {
+      useRightPanelStore.getState().closeSurface(threadRef, "swarm");
+      const buffered = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const drained = Promise.withResolvers<void>();
+      const { subscribeSwarm } = swarmTransport;
+      using transport = vi.spyOn(swarmTransport, "subscribeSwarm");
+      transport.mockImplementation((...args) =>
+        subscribeSwarm(...args).pipe(
+          Stream.flatMap((frame) => {
+            const [, event] = frame;
+            if (event.type !== "snapshot" || event.snapshot.swarm.title !== "过期快照")
+              return Stream.make(frame);
+            buffered.resolve();
+            return Stream.concat(
+              Stream.fromEffect(Effect.promise(() => release.promise).pipe(Effect.as(frame))),
+              Stream.fromEffect(Effect.sync(() => drained.resolve())).pipe(Stream.drain),
+            );
+          }),
+        ),
+      );
+      await using screen = await render(chatEntries(h.registry, { panel: true }));
+      const badge = screen.getByLabelText("Working: 1");
+      const bar = screen.getByTestId("swarm-composer-overlay").getByRole("button");
+      const stop = screen.getByRole("button", { name: "Emergency stop" });
+      await expect.element(bar).toBeVisible();
+      await expect.element(stop).toBeEnabled();
+      const live = swarmLive(threadRef, snapshot.swarm.id);
+      const before = h.registry.get(live);
+      if (repair) {
+        h.replayGap();
+        await h.repairStarted;
+        h.reconnect();
+      } else {
+        h.emit({
+          type: "snapshot",
+          snapshot: { ...snapshot, swarm: { ...snapshot.swarm, title: "过期快照" } },
+        });
+        await buffered.promise;
+        h.reconnect();
+      }
+      await vi.waitFor(() => expect(h.subscriptions()).toBe(2));
+      if (repair) {
+        h.releaseRepair();
+        await vi.waitFor(() => expect(h.subscriptions()).toBe(3));
+      } else {
+        release.resolve();
+        await drained.promise;
+        expect(h.registry.get(live)).toBe(before);
+      }
+      await expect.element(bar).not.toBeInTheDocument();
+      await expect.element(badge).not.toBeInTheDocument();
+      await expect.element(stop).toBeDisabled();
+      expect(screen.container.textContent).not.toContain("过期快照");
+      h.releaseSnapshot();
+      await expect.element(bar).toBeVisible();
+      await expect.element(badge).toBeVisible();
+      await expect.element(stop).toBeEnabled();
+      expect(h.peak()).toBe(1);
+    });
+  }),
+);
+
+it.effect("跳号修复挂起时双入口和角标消失，面板禁写并立即停止回放，修复后沿原流恢复", () =>
+  Effect.gen(function* () {
+    const h = yield* harness({ holdRepair: true, messages: [message(0), message(1)] });
+    yield* Effect.promise(async () => {
+      useRightPanelStore.getState().closeSurface(threadRef, "swarm");
+      await using screen = await render(chatEntries(h.registry, { panel: true }));
+      const bar = screen.getByTestId("swarm-composer-overlay").getByRole("button");
+      const footer = screen.getByLabelText("Chat timeline fixture").getByRole("button");
+      const badge = screen.getByLabelText("Working: 1");
+      const stop = screen.getByRole("button", { name: "Emergency stop" });
+      await expect.element(bar).toBeVisible();
+      await expect.element(footer).toBeInTheDocument();
+      await expect.element(badge).toBeInTheDocument();
+      await bar.click();
+      await screen.getByRole("tab", { name: "Graph" }).click();
+      const graph = screen.getByRole("tabpanel", { name: "Graph" });
+      const play = graph.getByRole("button", { name: "Play", exact: true });
+      await expect.element(play).toBeEnabled();
+      {
+        using _timers = fakeTimers();
+        const button = play.element();
+        if (!(button instanceof HTMLButtonElement)) throw new Error("缺少播放按钮");
+        await act(() => button.click());
+        expect(screen.container.querySelector("[data-playback-position]")?.textContent).toBe(
+          "Playing #0",
+        );
+        await act(async () => {
+          h.replayGap();
+          await h.repairStarted;
+        });
+        await act(() => vi.advanceTimersByTimeAsync(1000));
+        expect(screen.container.querySelector("[data-playback-position]")?.textContent).toBe(
+          "Paused #0",
+        );
+      }
+      await expect.element(play).toBeDisabled();
+      await expect.element(bar).not.toBeInTheDocument();
+      await expect.element(footer).not.toBeInTheDocument();
+      await expect.element(badge).not.toBeInTheDocument();
+      expect(screen.container.querySelector("header")?.textContent).not.toContain("Live");
+      await expect.element(stop).toBeDisabled();
+      expect(h.subscriptions()).toBe(1);
+      useRightPanelStore.getState().closeSurface(threadRef, "swarm");
+      await expect.element(graph).not.toBeInTheDocument();
+      await expect.element(bar).not.toBeInTheDocument();
+      useRightPanelStore.getState().open(threadRef, "swarm");
+      await screen.getByRole("tab", { name: "Graph" }).click();
+      await expect.element(play).toBeDisabled();
+      h.releaseRepair();
+      await expect.element(play).toBeEnabled();
+      await expect.element(footer).toBeInTheDocument();
+      await expect.element(badge).toBeInTheDocument();
+      await expect.element(stop).toBeEnabled();
+      await screen.getByRole("tab", { name: "Board", exact: true }).click();
+      await expect.element(screen.getByText("Message 4", { exact: true })).toBeVisible();
+      expect(h.subscriptions()).toBe(1);
+      expect(h.peak()).toBe(1);
+      useRightPanelStore.getState().closeSurface(threadRef, "swarm");
+      await expect.element(bar).toBeVisible();
+    });
+  }),
+);
+
+it.effect.each([true, false])(
+  "组合输入与重复提交受保护，成功后保留续写且只展示一次（回执先到 %s）",
+  (receiptFirst) =>
+    Effect.gen(function* () {
+      const h = yield* harness({ successfulPost: true });
+      yield* Effect.promise(async () => {
+        await using screen = await render(panels(h.registry));
+        await screen.getByRole("tab", { name: "Board", exact: true }).click();
+        const input = screen.getByRole("textbox", {
+          name: "Write a message and use @ to mention members",
+        });
+        const send = screen.getByRole("button", { name: "Send", exact: true });
+        const body = "已提交的内容";
+        await input.fill(body);
+        const editor = input.element();
+        const enter = (options: KeyboardEventInit) =>
+          editor.dispatchEvent(
+            new KeyboardEvent("keydown", {
+              bubbles: true,
+              cancelable: true,
+              key: "Enter",
+              ...options,
+            }),
+          );
+        await act(() => {
+          expect(enter({ isComposing: true })).toBe(true);
+          expect(enter({ keyCode: 229 })).toBe(true);
+        });
+        expect(h.posts).toHaveLength(0);
+        const button = send.element();
+        if (!(button instanceof HTMLButtonElement)) throw new Error("缺少发送按钮");
+        await act(() => {
+          if (receiptFirst) {
+            button.click();
+            button.click();
+          } else {
+            enter({});
+            enter({});
+          }
+        });
+        await h.started.promise;
+        await userEvent.keyboard("{End}tail");
+        await expect.element(input).toHaveValue(body + "tail");
+        const row = screen.getByText(body, { exact: true });
+        const deliver = () => h.emit({ type: "message.appended", message: message(2, body) });
+        if (receiptFirst) h.releasePost.resolve();
+        else deliver();
+        await expect.element(row).toBeVisible();
+        if (receiptFirst) deliver();
+        else h.releasePost.resolve();
+        await expect.element(input).toHaveValue("tail");
+        h.emit({ type: "message.appended", message: message(3) });
+        await expect.element(screen.getByText("Message 3", { exact: true })).toBeVisible();
+        expect(row.elements()).toHaveLength(1);
+        expect(h.posts).toEqual([body]);
+      });
+    }),
 );
