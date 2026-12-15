@@ -15,6 +15,7 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { lazy, Suspense } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
+import { SwarmSurfaceSlot } from "../swarm/entry";
 import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
@@ -77,7 +78,25 @@ interface RightPanelFileProps {
   readonly onPendingChange: (relativePath: string, pending: boolean) => void;
 }
 
-export function RightPanelSurfaceContent(props: {
+export function RightPanelSurfaceContent(
+  props: Parameters<typeof SurfaceContent>[0] & {
+    readonly swarmMounted?: boolean;
+  },
+) {
+  const { serverThreadRef, visible, surface } = props;
+  return (
+    <>
+      {serverThreadRef && visible && props.swarmMounted ? (
+        <div className={surface?.kind === "swarm" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
+          <SwarmSurfaceSlot key={scopedThreadKey(serverThreadRef)} threadRef={serverThreadRef} />
+        </div>
+      ) : null}
+      <SurfaceContent {...props} />
+    </>
+  );
+}
+
+function SurfaceContent(props: {
   readonly surface: RightPanelSurface | null;
   readonly activeSurfaceId: string | null;
   readonly threadRef: ScopedThreadRef;
@@ -263,6 +282,8 @@ export function RightPanelSurfaceContent(props: {
           <ThreadPullRequestsPanel threadRef={threadRef} />
         </Suspense>
       );
+    case "swarm":
+      return null;
     case "subagents":
       return <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
     case "thread":

@@ -1,3 +1,4 @@
+import { openSwarm, SwarmIcon, swarmShow } from "./swarm/entry";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
@@ -1781,6 +1782,14 @@ function OpenCommandPaletteDialog(props: {
 
   if (activeThread != null) {
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
+    actionItems.push({
+      kind: "action",
+      value: "action:open-thread-swarm",
+      searchTerms: ["swarm", "team", "board", "panel"],
+      title: messages(swarmShow),
+      icon: <SwarmIcon className={ITEM_ICON_CLASS} />,
+      run: async () => openSwarm(threadRef),
+    });
     const hasSubagents =
       activeThread.pendingBackgroundTasks.some((task) => task.kind === "subagent") ||
       (activeThread.runningSubagentCount ?? 0) > 0 ||
