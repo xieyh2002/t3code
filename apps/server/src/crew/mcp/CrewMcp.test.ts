@@ -282,10 +282,7 @@ it.effect("顶层线程通过延迟代理搜索、建群、读取状态并持久
         members: [{ name: "docs", status: "pending" }],
       });
       for (const [code, spec] of [
-        [
-          "forbidden_model",
-          { name: "other", target: { role: "design", providerInstanceId: "codex", model: "aoko" } },
-        ],
+        ["invalid_request", { name: "other" }],
         ["name_taken", { name: "docs", preset: "docs" }],
       ] as const) {
         const rejected = yield* invoke({ action: "add", members: [{ ...spec, task: "测试" }] });

@@ -23843,5 +23843,21 @@
   "776810488d1b75ce": ["Passende Mitglieder: ", ["count"]],
   "d11c275db94d506c": "Keine passenden Mitglieder",
   "dffe3deef0899671": "Aufgabe",
-  "23007e7576429340": "Neueste Nachricht im Board"
+  "23007e7576429340": "Neueste Nachricht im Board",
+  "af9c1ff48701163b": "Modell nach Aufgabenabsicht auswählen",
+  "4d4b36426d1bc14d": ["Nicht verfügbar: ", ["model"]],
+  "44b0ed276822f3ef": "Standardmodell für Mitglieder",
+  "24eeb0ad2d6b08ea": "Rollenvorgaben verwenden",
+  "c5927efec87faeda": "Modell zur Absichtserkennung",
+  "ad7681f2fa07234f": "Modell des Hauptthreads verwenden",
+  "84fc0755eba51667": "Aufgabenabsicht",
+  "5a9b844d4afaa0b3": "Beispiel: Änderungen auf Regressionen prüfen",
+  "be1e47d669ce8735": "Regel entfernen",
+  "0e689df0ef3df15f": "Mitgliedsmodell",
+  "178d719be9278c78": "Crew-Einstellungen",
+  "e71fb384896f7622": "Gilt für neue Mitglieder dieser Umgebung. Ohne Treffer wird das Standardmodell verwendet.",
+  "dde9d138a8c5441e": "Bei aktiven Regeln wählt nur das Klassifizierungsmodell die passende Absicht. Es erhält die Aufgabe und die Beschreibungen.",
+  "e6c5f3666992c520": "Absichtsregeln",
+  "17894372adb439a9": "Regel hinzufügen",
+  "40e2d4abbd12cd44": "Wähle ein Standardmodell und für jede Regel eine eindeutige Absicht und ein Modell. Ein eigenes Klassifizierungsmodell benötigt mindestens eine Regel."
 }

@@ -411,6 +411,7 @@ export function CrewCreateView({
                 {member ? (
                   <div className="mb-2 ml-6">
                     <CrewMemberFields
+                      threadRef={threadRef}
                       fields={member}
                       disabled={stage !== null || uncertain}
                       taken={taken}

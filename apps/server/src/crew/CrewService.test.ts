@@ -1,3 +1,4 @@
+import { ServerSettingsService } from "../serverSettings.ts";
 import { vi } from "vite-plus/test";
 import * as CrewWakes from "./CrewWakes.ts";
 import { expect, it } from "@effect/vitest";
@@ -894,116 +895,87 @@ it.effect(
     }),
 );
 
-it.effect(
-  "model 仅 Coordinator 可切，拒绝成员忙碌、禁用/非白名单模型与同 Coordinator 模型，且忙碌时不派发不记账",
-  () =>
-    Effect.gen(function* () {
-      const fixture = yield* harness;
-      yield* Effect.gen(function* () {
-        const service = yield* CrewService.CrewService;
-        const store = yield* CrewStore.CrewStore;
-        const crew = yield* initCoordinator(service);
-        const members = yield* addTwoMembers(service, crew.id);
-        const front = members[0] as CrewMember;
-        const docs = members[1] as CrewMember;
-        const caller = { kind: "coordinator" as const, crewId: crew.id };
-        const opencodeTarget = (model: string) =>
-          ({
-            role: "design",
-            providerInstanceId: "opencode",
-            model,
-            options: [{ id: "variant", value: "high" }],
-          }) as const;
+it.effect("model 仅 Coordinator 可切，允许与主会话同模型，且忙碌时不派发不记账", () =>
+  Effect.gen(function* () {
+    const fixture = yield* harness;
+    yield* Effect.gen(function* () {
+      const service = yield* CrewService.CrewService;
+      const store = yield* CrewStore.CrewStore;
+      const crew = yield* initCoordinator(service);
+      const members = yield* addTwoMembers(service, crew.id);
+      const front = members[0] as CrewMember;
+      const docs = members[1] as CrewMember;
+      const caller = { kind: "coordinator" as const, crewId: crew.id };
+      const opencodeTarget = (model: string) =>
+        ({
+          role: "design",
+          providerInstanceId: "opencode",
+          model,
+          options: [{ id: "variant", value: "high" }],
+        }) as const;
 
-        expect(
-          (yield* failureOf(
-            service.switchModel({
-              caller: { kind: "member", crewId: crew.id, member: docs },
-              crewId: crew.id,
-              memberName: "docs",
-              target: opencodeTarget("magpie/group/deepseek-v4.1-flash") as never,
-            }),
-          )).code,
-        ).toBe("not_coordinator");
-        expect(
-          (yield* failureOf(
-            service.switchModel({
-              caller: { kind: "thread", threadId: ThreadId.make("thread:outsider") },
-              crewId: crew.id,
-              memberName: "docs",
-              target: opencodeTarget("magpie/group/deepseek-v4.1-flash") as never,
-            }),
-          )).code,
-        ).toBe("not_member");
-
-        yield* store.updateMember({ memberId: front.id, status: "working" });
-        const busy = yield* failureOf(
+      expect(
+        (yield* failureOf(
           service.switchModel({
-            caller,
-            crewId: crew.id,
-            memberName: "front",
-            target: {
-              role: "design",
-              providerInstanceId: "codex",
-              model: "gpt-6.3-astra",
-              options: [{ id: "reasoningEffort", value: "low" }],
-            } as never,
-          }),
-        );
-        expect(busy.code).toBe("member_busy");
-        expect(yield* Ref.get(fixture.dispatched)).toHaveLength(0);
-        expect(
-          (yield* store.listMembers(crew.id)).find((member) => member.name === "front")?.model,
-        ).toBe("gpt-6.2-sol");
-
-        yield* store.updateMember({ memberId: docs.id, status: "waiting" });
-        fixture.registry.updateMember({ ...docs, status: "waiting" });
-        for (const [expected, target] of [
-          ["forbidden_model", opencodeTarget("magpie/group/aoko/test")],
-          [
-            "forbidden_model",
-            {
-              role: "design",
-              providerInstanceId: "antigravity",
-              model: "gemini-pro-orchestrator",
-            },
-          ],
-        ] as const) {
-          const failure = yield* failureOf(
-            service.switchModel({
-              caller,
-              crewId: crew.id,
-              memberName: "docs",
-              target: target as never,
-            }),
-          );
-          expect(failure.code).toBe(expected);
-        }
-
-        yield* Ref.set(fixture.coordinatorModel, {
-          instanceId: "codex" as never,
-          model: "gpt-6.3-astra",
-        });
-        const sameAsCoordinator = yield* failureOf(
-          service.switchModel({
-            caller,
+            caller: { kind: "member", crewId: crew.id, member: docs },
             crewId: crew.id,
             memberName: "docs",
-            target: {
-              role: "design",
-              providerInstanceId: "codex",
-              model: "gpt-6.3-astra",
-              options: [{ id: "reasoningEffort", value: "medium" }],
-            } as never,
+            target: opencodeTarget("magpie/group/deepseek-v4.1-flash") as never,
           }),
-        );
-        expect(sameAsCoordinator.code).toBe("forbidden_model");
-        expect(yield* Ref.get(fixture.dispatched)).toHaveLength(0);
-        expect(
-          (yield* store.listMembers(crew.id)).find((member) => member.name === "docs")?.model,
-        ).toBe("magpie/workbuddy/glm-5.4");
-      }).pipe(Effect.provide(fixture.layer));
-    }),
+        )).code,
+      ).toBe("not_coordinator");
+      expect(
+        (yield* failureOf(
+          service.switchModel({
+            caller: { kind: "thread", threadId: ThreadId.make("thread:outsider") },
+            crewId: crew.id,
+            memberName: "docs",
+            target: opencodeTarget("magpie/group/deepseek-v4.1-flash") as never,
+          }),
+        )).code,
+      ).toBe("not_member");
+
+      yield* store.updateMember({ memberId: front.id, status: "working" });
+      const busy = yield* failureOf(
+        service.switchModel({
+          caller,
+          crewId: crew.id,
+          memberName: "front",
+          target: {
+            role: "design",
+            providerInstanceId: "codex",
+            model: "gpt-6.3-astra",
+            options: [{ id: "reasoningEffort", value: "low" }],
+          } as never,
+        }),
+      );
+      expect(busy.code).toBe("member_busy");
+      expect(yield* Ref.get(fixture.dispatched)).toHaveLength(0);
+      expect(
+        (yield* store.listMembers(crew.id)).find((member) => member.name === "front")?.model,
+      ).toBe("gpt-6.2-sol");
+
+      yield* store.updateMember({ memberId: docs.id, status: "waiting" });
+      fixture.registry.updateMember({ ...docs, status: "waiting" });
+      yield* Ref.set(fixture.coordinatorModel, {
+        instanceId: "codex" as never,
+        model: "gpt-6.3-astra",
+      });
+      const sameAsCoordinator = yield* service.switchModel({
+        caller,
+        crewId: crew.id,
+        memberName: "docs",
+        target: {
+          role: "design",
+          providerInstanceId: "codex",
+          model: "gpt-6.3-astra",
+          options: [{ id: "reasoningEffort", value: "medium" }],
+        } as never,
+      });
+      expect(sameAsCoordinator.model).toBe("gpt-6.3-astra");
+      expect(yield* Ref.get(fixture.dispatched)).toHaveLength(1);
+    }).pipe(Effect.provide(fixture.layer));
+  }),
 );
 
 it.effect("model 热切换派发官方命令并记账，保持状态不变；派发失败不落库", () =>
@@ -1056,12 +1028,7 @@ it.effect("model 热切换派发官方命令并记账，保持状态不变；派
         model: "gpt-6.3-astra",
         status: "waiting",
       });
-      expect(crossProvider.options).toEqual(
-        expect.arrayContaining([
-          { id: "reasoningEffort", value: "low" },
-          { id: "serviceTier", value: "priority" },
-        ]),
-      );
+      expect(crossProvider.options).toEqual([{ id: "reasoningEffort", value: "low" }]);
       expect(yield* Ref.get(fixture.dispatched)).toMatchObject([
         { type: "thread.model-selection.set" },
         { type: "provider.switch" },
@@ -1713,4 +1680,60 @@ it.effect.each(["stopped", "completed"] as const)(
         expect(afterMember?.mergedAt).toBeNull();
       }).pipe(Effect.provide(fixture.layer));
     }),
+);
+
+it.effect("意图判断只采用配置内的成员模型，支持主会话判断、无匹配和无效结果", () =>
+  Effect.gen(function* () {
+    const h = yield* harness;
+    const instanceId = ProviderInstanceId.make("codex");
+    const parent = { instanceId, model: "parent" };
+    yield* Ref.set(h.coordinatorModel, parent);
+    yield* Effect.gen(function* () {
+      const settings = yield* ServerSettingsService;
+      const service = yield* CrewService.CrewService;
+      const crew = yield* initCoordinator(service);
+      const defaultModel = {
+        instanceId,
+        model: "gpt-6.2-sol",
+        options: [{ id: "reasoningEffort", value: "high" }],
+      };
+      const selection = {
+        instanceId,
+        model: "gpt-6.3-astra",
+        options: [{ id: "reasoningEffort", value: "low" }],
+      };
+      const rules = [{ intent: "检查回归", selection }];
+      const caller = { kind: "coordinator" as const, crewId: crew.id };
+      const add = (task: string) =>
+        service.addMembers({ caller, crewId: crew.id, members: [{ name: task, task }] });
+      yield* settings.updateSettings({ crewRouting: { defaultModel, judge: null, rules } });
+      yield* add("review");
+      const judge = { instanceId, model: "judge" };
+      yield* settings.updateSettings({ crewRouting: { defaultModel, judge, rules } });
+      yield* add("other");
+      const target = { role: "general" as const, providerInstanceId: instanceId, model: "ignored" };
+      yield* service.addMembers({
+        caller,
+        crewId: crew.id,
+        members: [{ name: "forced", task: "verify", target }],
+      });
+      expect(
+        (yield* failureOf(
+          service.switchModel({ caller, crewId: crew.id, memberName: "forced", target }),
+        )).code,
+      ).toBe("forbidden_model");
+      expect((yield* failureOf(add("invalid"))).code).toBe("invalid_request");
+      expect(h.judgments.map((item) => item.modelSelection.model)).toEqual([
+        "parent",
+        "judge",
+        "judge",
+        "judge",
+      ]);
+      expect((yield* Ref.get(h.launches)).map((item) => item.modelSelection?.model)).toEqual([
+        selection.model,
+        defaultModel.model,
+        selection.model,
+      ]);
+    }).pipe(Effect.provide(h.layer));
+  }),
 );

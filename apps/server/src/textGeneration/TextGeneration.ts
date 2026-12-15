@@ -42,6 +42,7 @@ export class TextGeneration extends Context.Service<TextGeneration, ProviderText
 ) {}
 
 type TextGenerationOp =
+  | "classifyIntent"
   | "generateCommitMessage"
   | "generatePrContent"
   | "generateBranchName"
@@ -126,6 +127,9 @@ export const make = Effect.gen(function* () {
             }),
         ),
       );
+      if (operation === "classifyIntent") {
+        return yield* new TextGenerationError({ operation, detail: "意图判断模型暂不可用。" });
+      }
       const rejected = selection;
       const fallbackWhere = (sameInstance: boolean) =>
         fallbackTextGenerationModelSelection(
@@ -174,6 +178,11 @@ export const make = Effect.gen(function* () {
     );
   });
   return TextGeneration.of({
+    classifyIntent: Effect.fn("TextGeneration.classifyIntent")((input) =>
+      generate("classifyIntent", input.modelSelection, input.projectId, (service) =>
+        TextGenerationOperations.classifyIntent(service, input),
+      ),
+    ),
     generateCommitMessage: Effect.fn("TextGeneration.generateCommitMessage")(function (input) {
       return generate(
         "generateCommitMessage",

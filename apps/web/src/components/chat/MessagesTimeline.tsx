@@ -1627,7 +1627,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
             />
           ))
       : null;
-  const renderItem = ({ item }: { item: MessagesTimelineRow }) => (
+  const renderItem = ({
+    item,
+    data,
+    index,
+  }: {
+    item: MessagesTimelineRow;
+    data: readonly MessagesTimelineRow[];
+    index: number;
+  }) => (
     <TimelineRowCtx value={sharedState}>
       {gapControls(item.id)}
       <div
@@ -1641,6 +1649,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
           // An HTML preview can run wider than this lane, which stays the chat column's width.
           className={cn("chat-content-lane", item.kind !== "html-render" && "overflow-x-clip")}
           data-timeline-root="true"
+          data-rail-start={index === 0 || !hasReplyRail(data[index - 1]!) ? "" : undefined}
         >
           <AudioPreviewUnmountContext value={onAudioUnmount}>
             <TimelineRowContent row={item} />

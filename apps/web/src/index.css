@@ -1056,7 +1056,15 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 
   [data-timeline-root] [data-t3-reply-rail] {
-    @apply relative ps-[clamp(15px,3vw,27px)] before:pointer-events-none before:absolute before:[inset-block:-1px] before:start-0 before:w-[3px] before:bg-[#93b4ff] before:content-[''];
+    @apply relative ps-[clamp(15px,3vw,27px)] before:pointer-events-none before:absolute before:[inset-block:-1px] before:start-0 before:w-[3px] before:rounded-full before:bg-[#93b4ff] before:content-[''];
+  }
+
+  [data-timeline-root][data-rail-start] [data-t3-reply-rail]::before {
+    inset-block-start: 6px;
+  }
+
+  [data-timeline-root] [data-t3-reply-rail][data-message-role="assistant"].pb-4::before {
+    inset-block-end: 18px;
   }
 
   /* ChatCanvas sets these only while HTML previews run wider than the chat column. */

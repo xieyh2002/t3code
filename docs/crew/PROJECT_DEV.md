@@ -91,15 +91,16 @@ T3 Code Crew Fork 是在官方 `pingdotgg/t3code` 源码上建立的独立定制
 | `summary` 长文本归纳 / 大范围梳理 / 多路成果汇总           | `research` / `review` / `general`       | `opencode`           | `magpie/workbuddy/minimax-m4`      | `{"variant":"high"}`                                    | `shared`                                          | 长文档归纳、多路子代理结果汇总、PR/CHANGELOG 润色                          |
 | `escalation` 疑难升级（连续 2 轮未解）                     | `general` / `review` / `implementation` | `codex`              | `gpt-6.3-astra`                    | `{"reasoningEffort":"low","serviceTier":"priority"}`    | 只读排障 `shared` / 直接修补 `worktree`           | 高难度根因排查、并发竞态、复杂类型/构建故障、跨模块冲突                    |
 
+在右栏打开「Crew 设置」，可为当前环境指定默认成员模型和意图规则。每条规则描述一种任务并指定一个成员模型。新建成员时，主会话只需提交成员名和任务。服务端优先使用匹配规则，未命中时使用默认成员模型，忽略任务自带的模型。未添加规则时直接使用默认成员模型。重置并保存即可恢复原有预设。
+
+意图判断是一次独立的结构化请求，使用指定的判断模型，留空时使用主会话当前模型。判断请求只包含任务与意图描述，不携带主会话历史。判断失败会停止本次添加。指定判断模型后，主会话不能再主动切换成员模型，用户仍可手动调整已停驻的成员。
+
 **硬性护栏**：
 
-1. **严禁继承主模型**：所有子代理必须显式带 `target`；成员模型不得与 Coordinator 的（`providerInstanceId`, `model`）相同。
-2. **严禁派发 `aoko` 系列**：`claudeAgent` 的 `group/aoko[1m]`、`opencode` 的 `magpie/group/aoko`、`antigravity` 的 `gemini-pro-orchestrator-*`，除非用户当轮显式点名。
-3. **Codex 档位**：Fast Mode 参数写作 `"serviceTier": "priority"`（不是 `fastMode`），不可省略；`gpt-6.3-astra` 只允许 `medium`（设计/审查）或 `low`（疑难升级）；`gpt-6.2-sol` 固定 `high` + `priority`。
-4. **OpenCode 档位**：三个 `magpie/*` 模型固定 `{"variant":"high"}`。
-5. **按需组队**：只拉起任务真正需要的角色。
-6. **全简体中文**：标题、角色标签、看板、任务拆解、报告一律简体中文（路径、命令、模型 ID 除外）。
-7. **禁止套娃**：子代理严禁再启动子代理或调用 `delegate_task`。
+1. **成员选模**：可选当前环境中可用的模型，包括自定义实例和主会话使用的模型。上表仅为角色预设，手动选择模型时可以使用提供方默认参数。
+2. **按需组队**：只拉起任务真正需要的角色。
+3. **全简体中文**：标题、角色标签、看板、任务拆解、报告一律简体中文（路径、命令、模型 ID 除外）。
+4. **禁止套娃**：子代理严禁再启动子代理或调用 `delegate_task`。
 
 ---
 

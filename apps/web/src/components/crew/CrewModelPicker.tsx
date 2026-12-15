@@ -5,22 +5,27 @@ import {
   CREW_WS_METHODS,
   type ModelSelection,
   type ProjectId,
-  type ProviderOptionSelection,
   type ScopedThreadRef,
   type CrewMember,
-  type CrewMcpTarget,
 } from "@t3tools/contracts";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
-import { T, useMessages } from "gt-react";
+import {
+  createModelSelection,
+  pickModelSelection,
+  modelSelectionsEqual,
+} from "@t3tools/shared/model";
+import { T, useGT, useMessages } from "gt-react";
 import { useContext, useState } from "react";
 
 import { useEnvironmentSettings } from "~/hooks/useSettings";
-import { getAppModelOptionsForInstance } from "~/modelSelection";
-import { isProviderInstancePickerReady, providerInstanceEntriesFor } from "~/providerInstances";
+import { getCustomModelOptionsByInstance } from "~/modelSelection";
+import {
+  type ProviderInstanceEntry,
+  isProviderInstancePickerReady,
+  providerInstanceEntriesFor,
+} from "~/providerInstances";
 import { useEnvironmentProviders } from "~/state/environments";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { failureMessage, modelCopy } from "./copy";
 import { useCrewOperationLock, useCrewWriteGuard } from "./hooks";
 import {
@@ -31,26 +36,99 @@ import {
   unsupportedCrew,
 } from "./state";
 
-const openCodeModels = new Set([
-  "magpie/group/deepseek-v4.1-flash",
-  "magpie/workbuddy/glm-5.4",
-  "magpie/workbuddy/minimax-m4",
-]);
+import { ProviderModelPicker } from "../chat/ProviderModelPicker";
+import { TraitsPicker } from "../chat/TraitsPicker";
+import { SETTINGS_PICKER_TRIGGER_CLASSNAME } from "../settings/settingsLayout";
 
-function crewModelOptions(
-  provider: string,
-  model: string,
-): readonly (readonly ProviderOptionSelection[])[] {
-  if (provider === "opencode" && openCodeModels.has(model)) {
-    return [[{ id: "variant", value: "high" }]];
-  }
-  if (provider !== "codex") return [];
-  const efforts =
-    model === "gpt-6.3-astra" ? ["medium", "low"] : model === "gpt-6.2-sol" ? ["high"] : [];
-  return efforts.map((value) => [
-    { id: "reasoningEffort", value },
-    { id: "serviceTier", value: "priority" },
-  ]);
+export function CrewModelField({
+  label,
+  environmentId,
+  entries,
+  models,
+  value,
+  empty,
+  onChange,
+  classifier = false,
+  disabled = false,
+  cwd,
+}: {
+  label: string;
+  environmentId: ScopedThreadRef["environmentId"];
+  entries: readonly ProviderInstanceEntry[];
+  models: ReturnType<typeof getCustomModelOptionsByInstance>;
+  value: ModelSelection | null;
+  empty?: string;
+  onChange: (next: ModelSelection | null) => void;
+  classifier?: boolean;
+  disabled?: boolean;
+  cwd?: string | null;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const selected = entries.find((entry) => entry.instanceId === value?.instanceId);
+  const active = selected ?? entries[0];
+  const available =
+    value &&
+    selected &&
+    models
+      .get(value.instanceId)
+      ?.some((model) => model.slug === value.model && !model.isUnavailable);
+  const placeholder = value
+    ? available
+      ? undefined
+      : gt`Unavailable: ${{ model: value.model }}`
+    : (empty ?? gt`Choose a model`);
+  return (
+    <div className="grid min-w-0 gap-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-medium">{label}</span>
+        {empty && value ? (
+          <Button size="xs" variant="ghost" onClick={() => onChange(null)}>
+            {empty}
+          </Button>
+        ) : null}
+      </div>
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        {active ? (
+          <ProviderModelPicker
+            environmentId={environmentId}
+            disabled={disabled}
+            workspaceCwd={cwd ?? null}
+            activeInstanceId={active.instanceId}
+            model={value?.model ?? ""}
+            lockedProvider={null}
+            instanceEntries={entries}
+            modelOptionsByInstance={models}
+            triggerAriaLabel={label}
+            {...(placeholder ? { triggerLabel: placeholder } : {})}
+            triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME + " max-w-full"}
+            onInstanceModelChange={(instanceId, model) =>
+              onChange(pickModelSelection(value, instanceId, model))
+            }
+          />
+        ) : (
+          <span className="text-xs text-muted-foreground">
+            {value ? placeholder : m(modelCopy.empty)}
+          </span>
+        )}
+        {value && selected && available ? (
+          <TraitsPicker
+            disabled={disabled}
+            provider={selected.driverKind}
+            instanceId={selected.instanceId}
+            models={selected.models}
+            model={value.model}
+            modelOptions={value.options ?? []}
+            allowPromptInjectedEffort={!classifier}
+            triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+            onModelOptionsChange={(options) =>
+              onChange(createModelSelection(value.instanceId, value.model, options))
+            }
+          />
+        ) : null}
+      </div>
+    </div>
+  );
 }
 
 export function CrewModelPicker({
@@ -79,7 +157,7 @@ export function CrewModelPicker({
   const switchModel = useAtomCommand(crewModel, { reportFailure: false });
   const lock = useCrewOperationLock();
   const [pending, setPending] = useState(false);
-  const [pick, setPick] = useState<string | null>(null);
+  const [pick, setPick] = useState<ModelSelection | null>(null);
   const [error, setError] = useState<string | null>(null);
   const settings = useEnvironmentSettings(environmentId);
   const providersByEnv = useEnvironmentProviders();
@@ -98,61 +176,42 @@ export function CrewModelPicker({
     options: member.options,
   };
 
-  const choices = visible
-    ? providerInstanceEntriesFor(
-        resolveProvidersForCwd(providersByEnv.get(environmentId) ?? [], cwd),
-        settings,
-        projectId,
-      )
-        .filter(
-          (entry) =>
-            (entry.instanceId === "codex" || entry.instanceId === "opencode") &&
-            entry.driverKind === String(entry.instanceId) &&
-            isProviderInstancePickerReady(entry),
-        )
-        .flatMap((entry) =>
-          getAppModelOptionsForInstance(settings, entry).flatMap((model) => {
-            if (
-              model.isUnavailable ||
-              (entry.instanceId === coordinator.instanceId && model.slug === coordinator.model)
-            )
-              return [];
-            return crewModelOptions(entry.instanceId, model.slug).flatMap((options) => {
-              const selection = { instanceId: entry.instanceId, model: model.slug, options };
-              if (modelSelectionsEqual(current, selection)) return [];
-              const target: CrewMcpTarget = {
-                role: member.role,
-                providerInstanceId: entry.instanceId,
-                model: model.slug,
-                options,
-              };
-              return [
-                {
-                  id: JSON.stringify(selection),
-                  label: [entry.displayName, model.name, ...options.map(({ value }) => value)].join(
-                    " · ",
-                  ),
-                  target,
-                },
-              ];
-            });
-          }),
-        )
+  const providers = visible
+    ? resolveProvidersForCwd(providersByEnv.get(environmentId) ?? [], cwd)
     : [];
-  const selected = choices.find((choice) => choice.id === pick);
-
+  const entries = providerInstanceEntriesFor(providers, settings, projectId).filter(
+    isProviderInstancePickerReady,
+  );
+  const models = getCustomModelOptionsByInstance(settings, providers);
+  const canApply =
+    pick !== null &&
+    !modelSelectionsEqual(current, pick) &&
+    entries.some((entry) => entry.instanceId === pick.instanceId) &&
+    models.get(pick.instanceId)?.some((model) => model.slug === pick.model && !model.isUnavailable);
   async function apply() {
-    if (!visible || selected === undefined || !canWriteNow(permission) || !lock.acquire()) return;
+    if (!visible || !canApply || !pick || !canWriteNow(permission) || !lock.acquire()) return;
     setPending(true);
     setError(null);
-    setPick(null);
     const result = await switchModel({
       environmentId,
-      input: { crewId: member.crewId, memberName: member.name, target: selected.target },
+      input: {
+        crewId: member.crewId,
+        memberName: member.name,
+        target: {
+          role: member.role,
+          providerInstanceId: pick.instanceId,
+          model: pick.model,
+          options: pick.options ?? [],
+        },
+      },
     });
     lock.release();
     setPending(false);
-    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+    if (result._tag === "Success") {
+      setPick(null);
+      return;
+    }
+    if (isAtomCommandInterrupted(result)) return;
     if (unsupportedCrew(result.cause, CREW_WS_METHODS.model)) {
       markUnsupported(registry, environmentId, session, "modelUnsupported");
     } else {
@@ -164,32 +223,24 @@ export function CrewModelPicker({
     <>
       {visible ? (
         <div className="flex flex-wrap items-center gap-2">
-          <div className="min-w-0 flex-1">
-            <Select
-              items={choices.map(({ id, label }) => ({ value: id, label }))}
-              value={selected?.id ?? null}
-              onValueChange={setPick}
-              disabled={pending || choices.length === 0}
-            >
-              <SelectTrigger aria-label={m(modelCopy.pick)} size="sm">
-                <SelectValue
-                  placeholder={m(choices.length === 0 ? modelCopy.empty : modelCopy.pick)}
-                />
-              </SelectTrigger>
-              <SelectPopup>
-                {choices.map(({ id, label }) => (
-                  <SelectItem key={id} value={id}>
-                    {label}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          </div>
+          <CrewModelField
+            label={m(modelCopy.pick)}
+            environmentId={environmentId}
+            cwd={cwd}
+            entries={entries}
+            models={models}
+            value={pick ?? current}
+            disabled={pending}
+            onChange={(next) => {
+              setError(null);
+              setPick(next);
+            }}
+          />
           <Button
             size="sm-touch"
             variant="outline"
             onClick={() => void apply()}
-            disabled={pending || selected === undefined}
+            disabled={pending || !canApply}
           >
             <T>Switch model</T>
           </Button>

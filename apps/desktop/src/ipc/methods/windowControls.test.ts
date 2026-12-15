@@ -49,6 +49,7 @@ describe("windowControls", () => {
     vi.stubEnv("T3CODE_LINUX_GLASS_WINDOW", "");
     assert.deepEqual(glassOptions({ linuxGlassWindow: true }, "linux"), {
       transparent: true,
+      backgroundColor: "#00000000",
       titleBarOverlay: false,
     });
     assert.deepEqual(glassOptions({ linuxGlassWindow: false }, "linux"), {});

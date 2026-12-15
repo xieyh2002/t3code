@@ -20,7 +20,7 @@ export function glassOptions(
 ) {
   return platform === "linux" &&
     (settings.linuxGlassWindow || process.env.T3CODE_LINUX_GLASS_WINDOW === "1")
-    ? { transparent: true, titleBarOverlay: false as const }
+    ? { transparent: true, backgroundColor: "#00000000", titleBarOverlay: false as const }
     : {};
 }
 
@@ -69,7 +69,7 @@ function applyBlurRegion(window: Electron.BrowserWindow): void {
       "32c",
       "-set",
       "_KDE_NET_WM_BLUR_BEHIND_REGION",
-      "0",
+      "0, 0, 65535, 65535",
     ],
     (cause) => {
       if (cause !== null) {

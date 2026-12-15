@@ -23469,5 +23469,21 @@
   "776810488d1b75ce": ["Matching members: ", ["count"]],
   "d11c275db94d506c": "No matching members",
   "dffe3deef0899671": "Assignment",
-  "23007e7576429340": "Latest board message"
+  "23007e7576429340": "Latest board message",
+  "af9c1ff48701163b": "Model selected by task intent",
+  "4d4b36426d1bc14d": ["Unavailable: ", ["model"]],
+  "44b0ed276822f3ef": "Default member model",
+  "24eeb0ad2d6b08ea": "Use role presets",
+  "c5927efec87faeda": "Intent classifier",
+  "ad7681f2fa07234f": "Use the main thread model",
+  "84fc0755eba51667": "Task intent",
+  "5a9b844d4afaa0b3": "Example: Review changes for regressions",
+  "be1e47d669ce8735": "Remove rule",
+  "0e689df0ef3df15f": "Member model",
+  "178d719be9278c78": "Crew settings",
+  "e71fb384896f7622": "Applies to new members in this environment. Unmatched tasks use the default member model.",
+  "dde9d138a8c5441e": "With rules, only the classifier chooses a match. It receives the task and intent descriptions.",
+  "e6c5f3666992c520": "Intent rules",
+  "17894372adb439a9": "Add rule",
+  "40e2d4abbd12cd44": "Select a default model and give each rule a unique intent and model. A dedicated classifier needs at least one rule."
 }

@@ -1,3 +1,5 @@
+import * as ServerSettings from "../serverSettings.ts";
+import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import {
   type MessageId,
@@ -260,7 +262,18 @@ export const harness = Effect.gen(function* () {
     Layer.provide(orchestratorLayer),
   );
 
+  const judgments: Array<{ task: string; modelSelection: ModelSelection }> = [];
   const serviceLayer = CrewService.layer.pipe(
+    Layer.provideMerge(ServerSettings.layerTest()),
+    Layer.provide(
+      stub(TextGeneration.TextGeneration, {
+        classifyIntent: (input) =>
+          Effect.sync(() => {
+            judgments.push(input);
+            return { choice: input.task === "other" ? 0 : input.task === "invalid" ? 99 : 1 };
+          }),
+      }),
+    ),
     Layer.provideMerge(infrastructure),
     Layer.provideMerge(wakesLayer),
     Layer.provideMerge(breakerLayer),
@@ -289,6 +302,7 @@ export const harness = Effect.gen(function* () {
     assistantMessages,
     diffSources,
     coordinatorModel,
+    judgments,
     registry,
     storeLayer,
     threadIdByName: (name: string) =>

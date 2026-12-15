@@ -23887,5 +23887,21 @@
   "776810488d1b75ce": ["Membres correspondants : ", ["count"]],
   "d11c275db94d506c": "Aucun membre ne correspond",
   "dffe3deef0899671": "Mission",
-  "23007e7576429340": "Dernier message du tableau"
+  "23007e7576429340": "Dernier message du tableau",
+  "af9c1ff48701163b": "Modèle choisi selon l’intention de la tâche",
+  "4d4b36426d1bc14d": ["Indisponible: ", ["model"]],
+  "44b0ed276822f3ef": "Modèle par défaut des membres",
+  "24eeb0ad2d6b08ea": "Utiliser les préréglages par rôle",
+  "c5927efec87faeda": "Classificateur d’intentions",
+  "ad7681f2fa07234f": "Utiliser le modèle du fil principal",
+  "84fc0755eba51667": "Intention de la tâche",
+  "5a9b844d4afaa0b3": "Exemple : vérifier les régressions après modification",
+  "be1e47d669ce8735": "Supprimer la règle",
+  "0e689df0ef3df15f": "Modèle du membre",
+  "178d719be9278c78": "Paramètres de Crew",
+  "e71fb384896f7622": "S’applique aux nouveaux membres de cet environnement. Sans correspondance, le modèle par défaut est utilisé.",
+  "dde9d138a8c5441e": "Avec des règles, seul le classificateur choisit la correspondance. Il reçoit la tâche et les descriptions des intentions.",
+  "e6c5f3666992c520": "Règles d’intention",
+  "17894372adb439a9": "Ajouter une règle",
+  "40e2d4abbd12cd44": "Choisissez un modèle par défaut et attribuez une intention unique et un modèle à chaque règle. Un classificateur dédié exige au moins une règle."
 }

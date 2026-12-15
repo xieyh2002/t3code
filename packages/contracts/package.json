@@ -11,6 +11,10 @@
       "types": "./src/index.ts",
       "import": "./src/index.ts"
     },
+    "./desktopWindowControls": {
+      "types": "./src/desktopWindowControls.ts",
+      "import": "./src/desktopWindowControls.ts"
+    },
     "./settings": {
       "types": "./src/settings.ts",
       "import": "./src/settings.ts"

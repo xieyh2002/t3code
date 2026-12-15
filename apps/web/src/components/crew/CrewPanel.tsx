@@ -1,3 +1,4 @@
+import { CrewSettings } from "./CrewSettings";
 import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
   AuthOrchestrationOperateScope,
@@ -159,6 +160,7 @@ function ReadableCrewPanel({ threadRef }: { threadRef: ScopedThreadRef }) {
 
   return (
     <div className="@container/crew flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
+      <CrewSettings threadRef={threadRef} online={online} />
       {!online && (query.data !== null || !query.isPending) ? (
         <div className="px-3 pt-2">
           <Notice>{m(readCopy.offline)}</Notice>

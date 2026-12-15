@@ -25,6 +25,7 @@ import { isMuseUsageLimitFailure } from "./usageLimits.ts";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import {
   generatedThreadTitle,
+  intentRequest,
   investigationUnsupported,
   timeoutResponse,
   TranscriptionPostProcessingOutput,
@@ -398,6 +399,7 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = () =>
     Effect.fail(investigationUnsupported("generateReviewGuide", "Muse Code"));
   return {
+    classifyIntent: (input) => runMuseJson(intentRequest(input)),
     generateCommitMessage,
     generatePrContent,
     generateBranchName,

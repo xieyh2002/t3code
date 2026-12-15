@@ -122,6 +122,13 @@ export interface TranscriptionPostProcessingResult {
 }
 
 export interface ProviderTextGeneration {
+  readonly classifyIntent?: (input: {
+    cwd: string;
+    modelSelection: ModelSelection;
+    task: string;
+    intents: readonly string[];
+    projectId: ProjectId;
+  }) => Effect.Effect<{ choice: number }, TextGenerationError>;
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
   ) => Effect.Effect<TranscriptionPostProcessingResult, TextGenerationError>;

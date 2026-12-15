@@ -23780,5 +23780,21 @@
   "776810488d1b75ce": ["Miembros que coinciden: ", ["count"]],
   "d11c275db94d506c": "No hay miembros que coincidan",
   "dffe3deef0899671": "Tarea",
-  "23007e7576429340": "Último mensaje del tablero"
+  "23007e7576429340": "Último mensaje del tablero",
+  "af9c1ff48701163b": "Modelo según la intención de la tarea",
+  "4d4b36426d1bc14d": ["No disponible: ", ["model"]],
+  "44b0ed276822f3ef": "Modelo predeterminado de miembros",
+  "24eeb0ad2d6b08ea": "Usar ajustes por rol",
+  "c5927efec87faeda": "Clasificador de intenciones",
+  "ad7681f2fa07234f": "Usar el modelo del hilo principal",
+  "84fc0755eba51667": "Intención de la tarea",
+  "5a9b844d4afaa0b3": "Ejemplo: Revisar cambios para detectar regresiones",
+  "be1e47d669ce8735": "Eliminar regla",
+  "0e689df0ef3df15f": "Modelo del miembro",
+  "178d719be9278c78": "Ajustes de Crew",
+  "e71fb384896f7622": "Se aplica a nuevos miembros de este entorno. Si no hay coincidencias, se usa el modelo predeterminado.",
+  "dde9d138a8c5441e": "Con reglas, solo el clasificador elige la coincidencia. Recibe la tarea y las descripciones de las intenciones.",
+  "e6c5f3666992c520": "Reglas de intención",
+  "17894372adb439a9": "Añadir regla",
+  "40e2d4abbd12cd44": "Elige un modelo predeterminado y asigna una intención única y un modelo a cada regla. Un clasificador específico requiere al menos una regla."
 }

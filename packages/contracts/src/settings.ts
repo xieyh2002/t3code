@@ -1451,7 +1451,19 @@ export const CloudSpeechCredentials = Schema.Struct({
   elevenlabs: CloudSpeechCredential,
 });
 
+const CrewRouting = Schema.Struct({
+  defaultModel: ModelSelection,
+  judge: Schema.NullOr(ModelSelection),
+  rules: Schema.Array(
+    Schema.Struct({
+      intent: TrimmedNonEmptyString.check(Schema.isMaxLength(500)),
+      selection: ModelSelection,
+    }),
+  ).check(Schema.isMaxLength(32)),
+});
+
 export const ServerSettings = Schema.Struct({
+  crewRouting: Schema.NullOr(CrewRouting).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   providerModelPreferences: Schema.NullOr(ProviderModelPreferences).pipe(
@@ -2329,6 +2341,7 @@ export const ServerSettingsPatch = Schema.Struct({
   worktreeSubmodules: Schema.optionalKey(Schema.NullOr(WorktreeSubmodules)),
   addProjectBaseDirectory: Schema.optionalKey(TrimmedString),
   ghqCloneLayout: Schema.optionalKey(Schema.Boolean),
+  crewRouting: Schema.optionalKey(Schema.NullOr(CrewRouting)),
   textGenerationModelSelection: Schema.optionalKey(ModelSelectionPatch),
   threadTitleInstructions: Schema.optionalKey(TrimmedString),
   branchNamingMode: Schema.optionalKey(BranchNamingMode),

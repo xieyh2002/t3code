@@ -2,7 +2,7 @@ import {
   DISABLED_WINDOW_CONTROLS_STATE,
   type WindowControlAction,
   type WindowControlsState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopWindowControls";
 import { ipcRenderer } from "electron";
 
 import { WAYLAND_PASTE_ARGUMENT } from "./waylandSession.ts";

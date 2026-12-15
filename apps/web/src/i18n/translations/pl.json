@@ -25419,5 +25419,21 @@
   "776810488d1b75ce": ["Pasujących członków: ", ["count"]],
   "d11c275db94d506c": "Brak pasujących członków",
   "dffe3deef0899671": "Zadanie",
-  "23007e7576429340": "Najnowsza wiadomość na tablicy"
+  "23007e7576429340": "Najnowsza wiadomość na tablicy",
+  "af9c1ff48701163b": "Model według celu zadania",
+  "4d4b36426d1bc14d": ["Niedostępny: ", ["model"]],
+  "44b0ed276822f3ef": "Domyślny model członka",
+  "24eeb0ad2d6b08ea": "Użyj ustawień roli",
+  "c5927efec87faeda": "Klasyfikator intencji",
+  "ad7681f2fa07234f": "Użyj modelu głównego wątku",
+  "84fc0755eba51667": "Cel zadania",
+  "5a9b844d4afaa0b3": "Przykład: sprawdź zmiany pod kątem regresji",
+  "be1e47d669ce8735": "Usuń regułę",
+  "0e689df0ef3df15f": "Model członka",
+  "178d719be9278c78": "Ustawienia Crew",
+  "e71fb384896f7622": "Dotyczy nowych członków tego środowiska. Bez dopasowania używany jest model domyślny.",
+  "dde9d138a8c5441e": "Gdy są reguły, tylko klasyfikator wybiera dopasowanie. Otrzymuje zadanie i opisy intencji.",
+  "e6c5f3666992c520": "Reguły intencji",
+  "17894372adb439a9": "Dodaj regułę",
+  "40e2d4abbd12cd44": "Wybierz model domyślny i przypisz każdej regule unikalną intencję oraz model. Osobny klasyfikator wymaga co najmniej jednej reguły."
 }

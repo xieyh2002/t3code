@@ -1,5 +1,10 @@
+import * as NodeOS from "node:os";
+import { classifyIntent } from "@t3tools/provider-core/server/textGenerationOperations";
+import * as ServerSettings from "../serverSettings.ts";
+import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import {
   CommandId,
+  resolveProjectProviderInstanceEnabled,
   type ModelSelection,
   type ProjectId,
   type Crew,
@@ -190,6 +195,13 @@ export class CrewService extends Context.Service<
 >()("t3/crew/CrewService") {}
 
 const make = Effect.gen(function* () {
+  const settings = yield* ServerSettings.ServerSettingsService;
+  const generation = yield* TextGeneration.TextGeneration;
+  const readSettings = settings.getSettings.pipe(
+    Effect.mapError(
+      (cause) => new CrewFailure({ code: "not_available", message: "无法读取 Crew 设置。", cause }),
+    ),
+  );
   const store = yield* CrewStore.CrewStore;
   const registry = yield* CrewRegistry.CrewRegistry;
   const breaker = yield* CrewCircuitBreaker.CrewCircuitBreaker;
@@ -498,10 +510,8 @@ const make = Effect.gen(function* () {
           message: `成员数超过上限 ${crew.budget.maxMembers}。`,
         });
       }
-      const coordinatorRoute = {
-        providerInstanceId: parent.thread.modelSelection.instanceId,
-        model: parent.thread.modelSelection.model,
-      };
+      const config = yield* readSettings;
+      const routing = config.crewRouting;
       const seenNames = new Set(roster.map((member) => member.name));
       const baseRefName = parent.thread.branch ?? "HEAD";
       const validated: Array<{
@@ -525,7 +535,50 @@ const make = Effect.gen(function* () {
           });
         }
         seenNames.add(spec.name);
-        const route = yield* CrewRouterGuard.resolveRoute({ spec, coordinator: coordinatorRoute });
+        let selection = routing?.defaultModel;
+        if (routing && routing.rules.length > 0) {
+          const judge = routing.judge ?? parent.thread.modelSelection;
+          if (!resolveProjectProviderInstanceEnabled(config, crew.projectId, judge.instanceId)) {
+            return yield* new CrewFailure({
+              code: "not_available",
+              message: "此项目未启用意图判断模型。",
+            });
+          }
+          const { choice } = yield* classifyIntent(generation, {
+            cwd: parent.thread.worktreePath ?? NodeOS.tmpdir(),
+            projectId: crew.projectId,
+            modelSelection: judge,
+            task: spec.task,
+            intents: routing.rules.map((rule) => rule.intent),
+          }).pipe(
+            Effect.timeout("60 seconds"),
+            Effect.mapError(
+              (cause) =>
+                new CrewFailure({
+                  code: "not_available",
+                  message: "意图判断失败，请检查判断模型后重试。",
+                  cause,
+                }),
+            ),
+          );
+          if (!Number.isInteger(choice) || choice < 0 || choice > routing.rules.length) {
+            return yield* new CrewFailure({
+              code: "invalid_request",
+              message: "判断模型返回了无效的意图编号。",
+            });
+          }
+          if (choice > 0) selection = routing.rules[choice - 1]?.selection;
+        }
+        const route = selection
+          ? yield* CrewRouterGuard.validateTarget({
+              role: spec.preset
+                ? CrewRouterGuard.PRESETS[spec.preset].role
+                : (spec.target?.role ?? "general"),
+              providerInstanceId: selection.instanceId,
+              model: selection.model,
+              options: selection.options ?? [],
+            })
+          : yield* CrewRouterGuard.resolveRoute({ spec });
         const workspace =
           spec.workspace ??
           (spec.preset === undefined ? "worktree" : CrewRouterGuard.defaultWorkspace[spec.preset]);
@@ -593,6 +646,12 @@ const make = Effect.gen(function* () {
           workspaceLabel: workspace === "worktree" ? "独立 worktree" : "共享工作区",
           ...(entry.forkSummary === undefined ? {} : { forkSummary: entry.forkSummary }),
         });
+        if (routing?.rules.length && (yield* requireMutableCrew(crew.id)).status !== "active") {
+          return yield* new CrewFailure({
+            code: "crew_halted",
+            message: "意图判断期间 Crew 已暂停。",
+          });
+        }
         const launch = yield* launches
           .launch({
             commandId: CommandId.make(yield* randomUuidV4),
@@ -1005,6 +1064,12 @@ const make = Effect.gen(function* () {
         message: `成员 ${input.memberName} 不存在或已结束。`,
       });
     }
+    if (input.caller.kind === "coordinator" && (yield* readSettings).crewRouting?.judge) {
+      return yield* new CrewFailure({
+        code: "forbidden_model",
+        message: "已由意图判断模型接管成员模型选择。",
+      });
+    }
     const memberId = member.id;
     return yield* wakes.withMemberTurnLock(
       memberId,
@@ -1027,19 +1092,10 @@ const make = Effect.gen(function* () {
             message: `成员 ${current.name} 还没有分配线程，无法切换模型。`,
           });
         }
-        const parent = yield* loadProjection(latestCrew.parentThreadId);
-        const route = yield* CrewRouterGuard.validateTarget(
-          {
-            role: current.role,
-            providerInstanceId: input.target.providerInstanceId,
-            model: input.target.model,
-            ...(input.target.options === undefined ? {} : { options: input.target.options }),
-          },
-          {
-            providerInstanceId: parent.thread.modelSelection.instanceId,
-            model: parent.thread.modelSelection.model,
-          },
-        );
+        const route = yield* CrewRouterGuard.validateTarget({
+          ...input.target,
+          role: current.role,
+        });
         const selection: ModelSelection = {
           instanceId: route.providerInstanceId,
           model: route.model,
@@ -1320,6 +1376,8 @@ const make = Effect.gen(function* () {
 export const layer: Layer.Layer<
   CrewService,
   never,
+  | ServerSettings.ServerSettingsService
+  | TextGeneration.TextGeneration
   | CrewStore.CrewStore
   | CrewRegistry.CrewRegistry
   | CrewCircuitBreaker.CrewCircuitBreaker

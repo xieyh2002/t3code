@@ -1,3 +1,4 @@
+import { useEnvironmentSettings } from "~/hooks/useSettings";
 import { useAtomValue } from "@effect/atom-react";
 import {
   CREW_WS_METHODS,
@@ -11,7 +12,6 @@ import {
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import { msg, T, useMessages } from "gt-react";
 import { useId, useState } from "react";
-import { useQuietThreadShell } from "~/state/entities";
 import { useEnvironmentProviders } from "~/state/environments";
 import { useAtomCommand } from "~/state/use-atom-command";
 
@@ -135,16 +135,14 @@ export function toMemberSpec(fields: MemberFields): CrewMcpMemberSpec {
 }
 
 export function usePresetAvailability(threadRef: ScopedThreadRef) {
-  const coordinator = useQuietThreadShell(threadRef);
+  const routing = useEnvironmentSettings(
+    threadRef.environmentId,
+    (settings) => settings.crewRouting,
+  );
   const providers = useEnvironmentProviders().get(threadRef.environmentId);
   return (id: CrewRolePreset) => {
+    if (routing) return null;
     const preset = presets[id];
-    if (
-      coordinator?.modelSelection.instanceId === preset.provider &&
-      coordinator.modelSelection.model === preset.model
-    ) {
-      return failureCopy.forbidden_model;
-    }
     const provider = providers?.find((entry) => entry.instanceId === preset.provider);
     if (
       provider?.availability === "unavailable" ||
@@ -157,11 +155,13 @@ export function usePresetAvailability(threadRef: ScopedThreadRef) {
 }
 
 export function CrewMemberFields({
+  threadRef,
   fields,
   taken,
   disabled,
   onChange,
 }: {
+  threadRef: ScopedThreadRef;
   fields: MemberFields;
   taken: ReadonlySet<string>;
   disabled: boolean;
@@ -170,18 +170,35 @@ export function CrewMemberFields({
   const m = useMessages();
   const id = useId();
   const preset = presets[fields.preset];
+  const routing = useEnvironmentSettings(
+    threadRef.environmentId,
+    (settings) => settings.crewRouting,
+  );
   const error = nameError(fields.name, taken);
   return (
     <div className="grid min-w-0 gap-2">
       <div className="min-w-0 space-y-1 text-xs text-muted-foreground">
-        <p>
-          {preset.role} · {preset.provider} · <span className="wrap-anywhere">{preset.model}</span>
-        </p>
-        <p className="wrap-anywhere">
-          {Object.entries(preset.options)
-            .map(([key, value]) => `${key}=${value}`)
-            .join(" · ")}
-        </p>
+        {routing ? (
+          <p>
+            {routing.rules.length ? (
+              <T>Model selected by task intent</T>
+            ) : (
+              routing.defaultModel.model
+            )}
+          </p>
+        ) : (
+          <>
+            <p>
+              {preset.role} · {preset.provider} ·{" "}
+              <span className="wrap-anywhere">{preset.model}</span>
+            </p>
+            <p className="wrap-anywhere">
+              {Object.entries(preset.options)
+                .map(([key, value]) => `${key}=${value}`)
+                .join(" · ")}
+            </p>
+          </>
+        )}
         <p>{m(workspaceCopy[preset.workspace])}</p>
       </div>
       <Label htmlFor={`${id}-name`}>
@@ -380,7 +397,13 @@ function AddForm({
             {disabledReason ? (
               <p className="text-xs text-muted-foreground">{m(disabledReason)}</p>
             ) : null}
-            <CrewMemberFields fields={fields} taken={taken} disabled={busy} onChange={setFields} />
+            <CrewMemberFields
+              threadRef={threadRef}
+              fields={fields}
+              taken={taken}
+              disabled={busy}
+              onChange={setFields}
+            />
             {error ? (
               <p role="alert" className="text-sm text-destructive">
                 {error}

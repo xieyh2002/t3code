@@ -23614,5 +23614,21 @@
   "776810488d1b75ce": ["Matchande medlemmar: ", ["count"]],
   "d11c275db94d506c": "Inga matchande medlemmar",
   "dffe3deef0899671": "Uppdrag",
-  "23007e7576429340": "Senaste meddelandet på tavlan"
+  "23007e7576429340": "Senaste meddelandet på tavlan",
+  "af9c1ff48701163b": "Modell efter uppgiftens syfte",
+  "4d4b36426d1bc14d": ["Otillgänglig: ", ["model"]],
+  "44b0ed276822f3ef": "Standardmodell för medlemmar",
+  "24eeb0ad2d6b08ea": "Använd rollförval",
+  "c5927efec87faeda": "Modell för avsiktsbedömning",
+  "ad7681f2fa07234f": "Använd huvudtrådens modell",
+  "84fc0755eba51667": "Uppgiftens syfte",
+  "5a9b844d4afaa0b3": "Exempel: granska ändringar för att hitta regressioner",
+  "be1e47d669ce8735": "Ta bort regel",
+  "0e689df0ef3df15f": "Medlemsmodell",
+  "178d719be9278c78": "Crew-inställningar",
+  "e71fb384896f7622": "Gäller nya medlemmar i den här miljön. Om ingen regel matchar används standardmodellen.",
+  "dde9d138a8c5441e": "Med regler väljer endast bedömningsmodellen en matchning. Den får uppgiften och beskrivningarna av syftena.",
+  "e6c5f3666992c520": "Regler för syften",
+  "17894372adb439a9": "Lägg till regel",
+  "40e2d4abbd12cd44": "Välj en standardmodell och ange ett unikt syfte och en modell för varje regel. En separat bedömningsmodell kräver minst en regel."
 }

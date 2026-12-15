@@ -23788,5 +23788,21 @@
   "776810488d1b75ce": ["Membros correspondentes: ", ["count"]],
   "d11c275db94d506c": "Nenhum membro correspondente",
   "dffe3deef0899671": "Tarefa",
-  "23007e7576429340": "Última mensagem no quadro"
+  "23007e7576429340": "Última mensagem no quadro",
+  "af9c1ff48701163b": "Modelo escolhido pela intenção da tarefa",
+  "4d4b36426d1bc14d": ["Indisponível: ", ["model"]],
+  "44b0ed276822f3ef": "Modelo padrão dos membros",
+  "24eeb0ad2d6b08ea": "Usar predefinições por função",
+  "c5927efec87faeda": "Classificador de intenções",
+  "ad7681f2fa07234f": "Usar o modelo da conversa principal",
+  "84fc0755eba51667": "Intenção da tarefa",
+  "5a9b844d4afaa0b3": "Exemplo: revisar alterações em busca de regressões",
+  "be1e47d669ce8735": "Remover regra",
+  "0e689df0ef3df15f": "Modelo do membro",
+  "178d719be9278c78": "Configurações do Crew",
+  "e71fb384896f7622": "Aplica-se a novos membros deste ambiente. Sem correspondência, usa-se o modelo padrão.",
+  "dde9d138a8c5441e": "Com regras, somente o classificador escolhe a correspondência. Ele recebe a tarefa e as descrições das intenções.",
+  "e6c5f3666992c520": "Regras de intenção",
+  "17894372adb439a9": "Adicionar regra",
+  "40e2d4abbd12cd44": "Escolha um modelo padrão e defina uma intenção exclusiva e um modelo para cada regra. Um classificador dedicado exige pelo menos uma regra."
 }

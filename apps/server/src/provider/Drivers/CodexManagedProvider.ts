@@ -1,3 +1,4 @@
+import { classifyIntent } from "@t3tools/provider-core/server/textGenerationOperations";
 import {
   ProviderDriverKind,
   ProviderSetupError,
@@ -279,6 +280,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
       ),
     );
   const textGeneration: ProviderInstance["textGeneration"] = {
+    classifyIntent: (input) => protect("classifyIntent", classifyIntent(nativeGeneration, input)),
     generateCommitMessage: (value) =>
       protect("generateCommitMessage", nativeGeneration.generateCommitMessage(value)),
     generatePrContent: (value) =>

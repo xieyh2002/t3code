@@ -1,3 +1,4 @@
+import { classifyIntent } from "@t3tools/provider-core/server/textGenerationOperations";
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import {
   ProviderDriverKind,
@@ -211,6 +212,8 @@ function selectOpenCodeRuntimeTextGeneration(
   v2: ProviderTextGeneration,
 ): ProviderTextGeneration {
   return {
+    classifyIntent: (input) =>
+      byOpenCodeRuntime(resolve, { v1: classifyIntent(v1, input), v2: classifyIntent(v2, input) }),
     generateCommitMessage: (input) =>
       byOpenCodeRuntime(resolve, {
         v1: v1.generateCommitMessage(input),

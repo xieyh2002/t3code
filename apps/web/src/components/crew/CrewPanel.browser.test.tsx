@@ -1,4 +1,5 @@
 import "~/index.css";
+import { createModelCapabilities } from "@t3tools/shared/model";
 
 import { RegistryContext } from "@effect/atom-react";
 import { expect, it } from "@effect/vitest";
@@ -13,6 +14,8 @@ import {
 import { presentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
 import {
+  type ServerSettingsPatch,
+  AuthSettingsWriteScope,
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -81,6 +84,7 @@ const decodeEvent = Schema.decodeUnknownSync(CrewStreamEvent);
 type CrewClient = RpcGroup.HandlersFrom<(typeof CREW_WS_RPCS)[number]>;
 
 type M3Client = CrewClient & {
+  "server.updateSettings": (input: { patch: ServerSettingsPatch }) => unknown;
   "assets.createUrl": (input: AssetCreateUrlInput) => unknown;
   "review.getDiffPreview": (input: ReviewDiffPreviewInput) => unknown;
 };
@@ -144,7 +148,29 @@ function provider(instanceId: string, driver: string, models: string[]): ServerP
     availability: "available",
     version: null,
     checkedAt: "2026-01-01T00:00:00.000Z",
-    models: models.map((slug) => ({ slug, name: slug, isCustom: false, capabilities: null })),
+    models: models.map((slug) => ({
+      slug,
+      name: slug,
+      isCustom: false,
+      capabilities:
+        slug === "gpt-6.2-sol"
+          ? createModelCapabilities({
+              optionDescriptors: [
+                {
+                  id: "reasoningEffort",
+                  label: "Reasoning effort",
+                  type: "select",
+                  options: [
+                    { id: "low", label: "Low", isDefault: true },
+                    { id: "high", label: "High" },
+                  ],
+                  currentValue: "low",
+                },
+                { id: "fastMode", label: "Fast Mode", type: "boolean" },
+              ],
+            })
+          : null,
+    })),
     slashCommands: [],
     skills: [],
   };
@@ -293,7 +319,13 @@ const harness = Effect.fn("CrewTest.harness")(function* (
     session,
     Option.map((old) => ({ ...old })),
   );
+  const savedSettings: ServerSettingsPatch[] = [];
   const client = {
+    "server.updateSettings": ({ patch }) =>
+      Effect.sync(() => {
+        savedSettings.push(patch);
+        return DEFAULT_SERVER_SETTINGS;
+      }),
     "assets.createUrl": (request: AssetCreateUrlInput) =>
       Effect.gen(function* () {
         assetRequests.push(request);
@@ -742,6 +774,7 @@ const harness = Effect.fn("CrewTest.harness")(function* (
         .ensureNode(environmentSession.sessionStateAtom(threadRef.environmentId))
         .setInitialValue(AsyncResult.success({ ...auth, permissions: scopes }));
     },
+    savedSettings,
     subscriptions: () => subscriptions,
     listRequests: () => listRequests,
     setOnline(online: boolean) {
@@ -1537,7 +1570,7 @@ it.effect("按页签发时间线文件，拒绝无效路径并在 404 后回退�
   }),
 );
 
-it.effect("仅为停驻成员显示 ADR-003 模型，并提示模型切换时收到的忙碌状态", () =>
+it.effect("停驻成员可选环境模型，并提示模型切换时收到的忙碌状态", () =>
   Effect.gen(function* () {
     const h = yield* harness({ m3: true, modelBusy: true });
     yield* Effect.promise(async () => {
@@ -1563,19 +1596,12 @@ it.effect("仅为停驻成员显示 ADR-003 模型，并提示模型切换时收
       await expect.element(switcher).toBeVisible();
       await screen.getByLabelText("View details for reviewer").click();
       await screen.getByLabelText("View details for builder").click();
-      await screen.getByRole("combobox", { name: "Choose a model" }).click();
-      const options = page.getByRole("option");
-      await expect.element(options).toHaveLength(4);
-      await expect
-        .element(page.getByRole("option", { name: /gpt-6.3-astra.*medium.*priority/ }))
-        .toBeVisible();
-      await expect
-        .element(page.getByRole("option", { name: /gpt-6.3-astra.*low.*priority/ }))
-        .toBeVisible();
-      await expect
-        .element(page.getByRole("option", { name: /magpie\/workbuddy\/minimax-m4.*high/ }))
-        .toBeVisible();
-      await page.getByRole("option", { name: /magpie\/workbuddy\/glm-5.4.*high/ }).click();
+      await screen.getByRole("button", { name: "Choose a model" }).click();
+      await page.getByPlaceholder("Search models...").fill("glm-5.4");
+      await page
+        .getByRole("option", { name: /glm-5.4/i })
+        .first()
+        .click();
       await screen.getByRole("button", { name: "Switch model" }).click();
       await expect
         .element(
@@ -1589,18 +1615,24 @@ it.effect("仅为停驻成员显示 ADR-003 模型，并提示模型切换时收
           role: worktreeMember.role,
           providerInstanceId: "opencode",
           model: "magpie/workbuddy/glm-5.4",
-          options: [{ id: "variant", value: "high" }],
+          options: [],
         },
       });
-      await screen.getByRole("combobox", { name: "Choose a model" }).click();
-      await page.getByRole("option", { name: /gpt-6.3-astra.*medium.*priority/ }).click();
-      await screen.getByRole("button", { name: "Switch model" }).click();
-      await expect
-        .element(screen.getByText("reasoningEffort=medium · serviceTier=priority", { exact: true }))
-        .toBeVisible();
+      await screen.getByRole("button", { name: "Choose a model" }).click();
+      await page.getByPlaceholder("Search models...").fill("gpt-6.2-sol");
+      await page
+        .getByRole("option", { name: /gpt-6.2-sol/i })
+        .first()
+        .click();
+      await screen.getByRole("button", { name: "Low", exact: true }).click();
+      await page.getByRole("menuitemradio", { name: /^High/ }).click();
+      await screen.getByRole("button", { name: "High", exact: true }).click();
+      await page.getByRole("menuitemradio", { name: "On", exact: true }).click();
+      await switcher.click();
+      await expect.element(switcher).toBeDisabled();
       expect(h.modelRequests[1]?.target.options).toEqual([
-        { id: "reasoningEffort", value: "medium" },
-        { id: "serviceTier", value: "priority" },
+        { id: "reasoningEffort", value: "high" },
+        { id: "fastMode", value: true },
       ]);
     });
   }),
@@ -1619,7 +1651,7 @@ it.effect.each(["stopped", "completed"] as const)(
         h.updateMember("reviewer", { mergeStartedAt: snapshot.crew.createdAt });
         await expect.element(screen.getByText("Merging", { exact: true })).toBeVisible();
         await expect
-          .element(screen.getByRole("combobox", { name: "Choose a model" }))
+          .element(screen.getByRole("button", { name: "Choose a model" }))
           .not.toBeInTheDocument();
         await expect
           .element(
@@ -1801,8 +1833,11 @@ it.effect("在同会话记住旧服务缺少的模型和合流方法，并在重
       await builder.click();
       const begin = screen.getByRole("button", { name: "Start merge", exact: true });
       const switchModel = screen.getByRole("button", { name: "Switch model", exact: true });
-      await screen.getByRole("combobox", { name: "Choose a model" }).click();
-      await page.getByRole("option", { name: /gpt-6.3-astra.*low/ }).click();
+      await screen.getByRole("button", { name: "Choose a model" }).click();
+      await page
+        .getByRole("option", { name: /gpt-6.3-astra/i })
+        .first()
+        .click();
       await switchModel.click();
       await expect.element(switchModel).not.toBeInTheDocument();
       await begin.click();
@@ -2277,4 +2312,70 @@ it.effect.each([true, false])(
         expect(h.posts).toEqual([body]);
       });
     }),
+);
+
+it.effect("Crew 设置要求完整的意图规则，重置后可恢复角色预设", () =>
+  Effect.gen(function* () {
+    const h = yield* harness({ m3: true });
+    h.access([AuthOrchestrationReadScope, AuthOrchestrationOperateScope, AuthSettingsWriteScope]);
+    yield* Effect.promise(async () => {
+      await using screen = await render(
+        <RegistryContext.Provider value={h.registry}>
+          <CrewPanel threadRef={threadRef} />
+        </RegistryContext.Provider>,
+      );
+      await screen.getByRole("button", { name: "Crew settings" }).click();
+      await page.getByRole("button", { name: "Add rule" }).click();
+      const save = page.getByRole("button", { name: "Save", exact: true });
+      await expect.element(save).toBeDisabled();
+      await page.getByLabelText("Task intent").fill("检查回归");
+      await page.getByRole("button", { name: "Default member model" }).click();
+      await page.getByPlaceholder("Search models...").fill("gpt-6.2-sol");
+      await page
+        .getByRole("option", { name: /gpt-6.2-sol/i })
+        .first()
+        .click();
+      await page.getByRole("button", { name: "Low", exact: true }).click();
+      await page.getByRole("menuitemradio", { name: /^High/ }).click();
+      await page.getByRole("button", { name: "High", exact: true }).click();
+      await page.getByRole("menuitemradio", { name: "On", exact: true }).click();
+      await page.getByRole("button", { name: "Member model", exact: true }).click();
+      await page.getByPlaceholder("Search models...").fill("gpt-6.3-astra");
+      await page
+        .getByRole("option", { name: /gpt-6.3-astra/i })
+        .first()
+        .click();
+      await expect.element(page.getByPlaceholder("Search models...")).not.toBeInTheDocument();
+      await page.getByRole("button", { name: "Intent classifier" }).click();
+      await page.getByPlaceholder("Search models...").fill("gpt-6.2-sol");
+      await page
+        .getByRole("option", { name: /gpt-6.2-sol/i })
+        .first()
+        .click();
+      await page.getByRole("button", { name: "Low", exact: true }).click();
+      await page.getByRole("menuitemradio", { name: "Off", exact: true }).click();
+      await expect.element(save).toBeEnabled();
+      await save.click();
+      await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+      expect(h.savedSettings[0]?.crewRouting).toMatchObject({
+        defaultModel: {
+          model: "gpt-6.2-sol",
+          options: expect.arrayContaining([
+            { id: "reasoningEffort", value: "high" },
+            { id: "fastMode", value: true },
+          ]),
+        },
+        judge: {
+          model: "gpt-6.2-sol",
+          options: expect.arrayContaining([{ id: "fastMode", value: false }]),
+        },
+        rules: [{ intent: "检查回归", selection: { model: "gpt-6.3-astra" } }],
+      });
+      await screen.getByRole("button", { name: "Crew settings" }).click();
+      await page.getByRole("button", { name: "Add rule" }).click();
+      await page.getByRole("button", { name: "Reset", exact: true }).click();
+      await expect.element(page.getByLabelText("Task intent")).not.toBeInTheDocument();
+      await expect.element(save).toBeEnabled();
+    });
+  }),
 );
