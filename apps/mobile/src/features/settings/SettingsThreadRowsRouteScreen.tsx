@@ -34,6 +34,7 @@ import {
   seededPreviewRandom,
 } from "@t3tools/client-runtime/thread-row-preview-threads";
 import { EnvironmentId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { groupBy } from "effect/Array";
 import { AsyncResult } from "effect/reactivity";
 import { useGT, useLocale, useMessages } from "gt-react-native";
 import { useState, type ReactNode } from "react";
@@ -261,8 +262,6 @@ function ThreadRowsEditor({ initialProjectKey }: { readonly initialProjectKey: s
   const canEdit = ready && !unavailable;
   const defaultScope = gt`Default (all projects)`;
   const unavailableLabel = gt`Unavailable project`;
-  const scopeName =
-    selectedProjectKey === null ? defaultScope : (selectedGroup?.label ?? unavailableLabel);
   const scopeStatus = unavailable
     ? unavailableLabel
     : selectedProjectKey === null
@@ -281,6 +280,37 @@ function ThreadRowsEditor({ initialProjectKey }: { readonly initialProjectKey: s
       (left, right) =>
         Number(right.pinned) - Number(left.pinned) || left.label.localeCompare(right.label, locale),
     );
+  const scopeNames = new Map<string, string>();
+  for (const [label, groups] of Object.entries(groupBy(scopeGroups, (group) => group.label))) {
+    if (groups.length === 1) {
+      scopeNames.set(groups[0].key, label);
+      continue;
+    }
+    const byEnvironment = groupBy(groups, (group) =>
+      [
+        ...new Set(
+          group.memberProjectRefs
+            .map(({ environmentId }) =>
+              savedConnectionsById[environmentId]?.environmentLabel.trim(),
+            )
+            .filter(Boolean),
+        ),
+      ]
+        .sort()
+        .join(", "),
+    );
+    for (const [environments, matchingGroups] of Object.entries(byEnvironment)) {
+      for (const group of matchingGroups) {
+        const path =
+          environments && matchingGroups.length === 1 ? null : group.representative.workspaceRoot;
+        scopeNames.set(group.key, [label, environments, path].filter(Boolean).join(" · "));
+      }
+    }
+  }
+  const scopeName =
+    selectedProjectKey === null
+      ? defaultScope
+      : (scopeNames.get(selectedProjectKey) ?? unavailableLabel);
   const scopeRow = (
     <SettingsRow
       disabled={dragging}
@@ -421,9 +451,10 @@ function ThreadRowsEditor({ initialProjectKey }: { readonly initialProjectKey: s
                   state: selectedProjectKey === null ? "on" : "off",
                 },
                 ...scopeGroups.map((group) => {
+                  const projectName = scopeNames.get(group.key) ?? group.label;
                   const name = group.archived
-                    ? gt`${{ name: group.label }} (archived)`
-                    : group.label;
+                    ? gt`${{ name: projectName }} (archived)`
+                    : projectName;
                   return {
                     id: projectScopeId(group.key),
                     title: hasStoredSidebarRowLayout(overrides?.[group.key])

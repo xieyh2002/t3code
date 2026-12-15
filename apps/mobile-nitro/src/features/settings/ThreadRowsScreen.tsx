@@ -35,6 +35,7 @@ import {
   seededPreviewRandom,
 } from "@t3tools/client-runtime/thread-row-preview-threads";
 import { EnvironmentId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { groupBy } from "effect/Array";
 import { msg } from "gt-i18n";
 import { useRoute } from "nitro-ui-navigation";
 import { useState } from "react";
@@ -42,6 +43,7 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useLocale, useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
+import { environmentPresentations } from "../../state/environments.ts";
 import {
   preferencesAtom,
   preferencesLoadedAtom,
@@ -219,6 +221,7 @@ function ThreadRowsEditor({ initialProjectKey }: { readonly initialProjectKey: s
   const preferences = useAtomValue(preferencesAtom);
   const ready = useAtomValue(preferencesLoadedAtom);
   const projectGroups = useAtomValue(projectGroupsAtom);
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const [selectedProjectKey, setSelectedProjectKey] = useState(initialProjectKey);
   const overrides = preferences.threadRowLayoutOverrides;
   const selectedGroup = projectGroups.find((group) => group.key === selectedProjectKey);
@@ -229,8 +232,6 @@ function ThreadRowsEditor({ initialProjectKey }: { readonly initialProjectKey: s
   const canEdit = ready && !unavailable;
   const defaultScope = m(msg("Default (all projects)"));
   const unavailableLabel = m(msg("Unavailable project"));
-  const scopeName =
-    selectedProjectKey === null ? defaultScope : (selectedGroup?.label ?? unavailableLabel);
   const scopeStatus = unavailable
     ? unavailableLabel
     : selectedProjectKey === null
@@ -249,6 +250,35 @@ function ThreadRowsEditor({ initialProjectKey }: { readonly initialProjectKey: s
       (left, right) =>
         Number(right.pinned) - Number(left.pinned) || left.label.localeCompare(right.label, locale),
     );
+  const scopeNames = new Map<string, string>();
+  for (const [label, groups] of Object.entries(groupBy(scopeGroups, (group) => group.label))) {
+    if (groups.length === 1) {
+      scopeNames.set(groups[0].key, label);
+      continue;
+    }
+    const byEnvironment = groupBy(groups, (group) =>
+      [
+        ...new Set(
+          group.memberProjectRefs
+            .map(({ environmentId }) => presentations.get(environmentId)?.entry.target.label.trim())
+            .filter(Boolean),
+        ),
+      ]
+        .sort()
+        .join(", "),
+    );
+    for (const [environments, matchingGroups] of Object.entries(byEnvironment)) {
+      for (const group of matchingGroups) {
+        const path =
+          environments && matchingGroups.length === 1 ? null : group.representative.workspaceRoot;
+        scopeNames.set(group.key, [label, environments, path].filter(Boolean).join(" · "));
+      }
+    }
+  }
+  const scopeName =
+    selectedProjectKey === null
+      ? defaultScope
+      : (scopeNames.get(selectedProjectKey) ?? unavailableLabel);
   const swipes = preferences.threadSwipes;
   const swipeLabels = {
     settle: m(msg({ context: "verb, thread action" })`Settle`),
@@ -466,9 +496,10 @@ function ThreadRowsEditor({ initialProjectKey }: { readonly initialProjectKey: s
                 on: selectedProjectKey === null,
               },
               ...scopeGroups.map((group) => {
+                const projectName = scopeNames.get(group.key) ?? group.label;
                 const name = group.archived
-                  ? m(msg`${{ name: group.label }} (archived)`)
-                  : group.label;
+                  ? m(msg`${{ name: projectName }} (archived)`)
+                  : projectName;
                 return {
                   id: projectScopeId(group.key),
                   title: hasStoredSidebarRowLayout(overrides[group.key])
