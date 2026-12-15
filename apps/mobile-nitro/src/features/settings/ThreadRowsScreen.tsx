@@ -11,17 +11,20 @@ import { resolveThreadProviderInstance } from "@t3tools/client-runtime/state/thr
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import {
   findSidebarRowToken,
+  hasStoredSidebarRowLayout,
   insertSidebarRowSpacer,
   isDefaultSidebarRowLayout,
   MOBILE_DEFAULT_STORED_LAYOUT,
   moveSidebarRowToken,
-  resolveSidebarRowLayout,
+  resolveProjectSidebarRowLayout,
+  serializeSidebarRowLayout,
   setSidebarRowLineKept,
   setSidebarRowTokenForm,
   SIDEBAR_ROW_ITEMS,
   sidebarRowItemForms,
   storedSidebarRowLayout,
   withoutSidebarRowItem,
+  withProjectSidebarRowLayoutOverride,
   type SidebarRowItemForm,
   type SidebarRowLayout,
   type SidebarRowLine,
@@ -33,11 +36,19 @@ import {
 } from "@t3tools/client-runtime/thread-row-preview-threads";
 import { EnvironmentId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
-import { Fragment, useState } from "react";
+import { useRoute } from "nitro-ui-navigation";
+import { useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
-import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
-import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
+import { type MessageResolver, useLocale, useMessages } from "../../i18n/messages.ts";
+import type { SettingsRoutes } from "../../routes.ts";
+import {
+  preferencesAtom,
+  preferencesLoadedAtom,
+  readPreferences,
+  savePreferences,
+} from "../../state/preferences.ts";
+import { projectGroupsAtom } from "../../state/projects.ts";
 import { threadListEnvironmentsAtom, workspaceConnections } from "../../state/threadList.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
@@ -127,18 +138,22 @@ function HeightChoiceCard(props: {
   readonly label: string;
   readonly sameHeight: boolean;
   readonly selected: boolean;
+  readonly disabled: boolean;
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
   return (
     <Pressable
-      onPress={props.onPress}
+      onPress={() => {
+        if (!props.disabled) props.onPress();
+      }}
       layout={{ flex: 1, justifyContent: "space-between", gap: 10, padding: 12, borderWidth: 2 }}
       style={{
         background: theme.groupedCard,
         cornerRadius: 20,
         cornerCurve: "continuous",
         borderColor: props.selected ? theme.primary : theme.screenClear,
+        opacity: props.disabled ? 0.5 : 1,
       }}
     >
       <HeightSketch sameHeight={props.sameHeight} />
@@ -183,10 +198,57 @@ function tokenShortLabel(token: SidebarRowToken, m: MessageResolver): string {
   return base;
 }
 
+const DEFAULT_SCOPE_ID = "default";
+const projectScopeId = (key: string) => `project:${key}`;
+
 export function ThreadRowsScreen() {
+  const params = useRoute().params as SettingsRoutes["ThreadRows"];
+  const projectKey = params?.projectKey ?? null;
+  return (
+    <ThreadRowsEditor
+      key={projectKey === null ? DEFAULT_SCOPE_ID : projectScopeId(projectKey)}
+      initialProjectKey={projectKey}
+    />
+  );
+}
+
+function ThreadRowsEditor({ initialProjectKey }: { readonly initialProjectKey: string | null }) {
   const m = useMessages();
+  const locale = useLocale();
   const theme = useTheme();
   const preferences = useAtomValue(preferencesAtom);
+  const ready = useAtomValue(preferencesLoadedAtom);
+  const projectGroups = useAtomValue(projectGroupsAtom);
+  const [selectedProjectKey, setSelectedProjectKey] = useState(initialProjectKey);
+  const overrides = preferences.threadRowLayoutOverrides;
+  const selectedGroup = projectGroups.find((group) => group.key === selectedProjectKey);
+  const selectedProject = selectedGroup?.representative;
+  const projectOverride = selectedProjectKey === null ? undefined : overrides[selectedProjectKey];
+  const hasOverride = hasStoredSidebarRowLayout(projectOverride);
+  const unavailable = selectedProjectKey !== null && selectedGroup === undefined;
+  const canEdit = ready && !unavailable;
+  const defaultScope = m(msg("Default (all projects)"));
+  const unavailableLabel = m(msg("Unavailable project"));
+  const scopeName =
+    selectedProjectKey === null ? defaultScope : (selectedGroup?.label ?? unavailableLabel);
+  const scopeStatus = unavailable
+    ? unavailableLabel
+    : selectedProjectKey === null
+      ? m(msg("Projects without a custom layout use this layout."))
+      : hasOverride
+        ? m(msg("Customized"))
+        : m(msg("Using default"));
+  const scopeGroups = projectGroups
+    .filter(
+      (group) =>
+        !group.archived ||
+        hasStoredSidebarRowLayout(overrides[group.key]) ||
+        group.key === selectedProjectKey,
+    )
+    .sort(
+      (left, right) =>
+        Number(right.pinned) - Number(left.pinned) || left.label.localeCompare(right.label, locale),
+    );
   const swipes = preferences.threadSwipes;
   const swipeLabels = {
     settle: m(msg({ context: "verb, thread action" })`Settle`),
@@ -203,20 +265,63 @@ export function ThreadRowsScreen() {
       choices: THREAD_SWIPE_ACTIONS.filter((id) => id !== swipes.full),
     },
   ] as const;
-  const layout = resolveSidebarRowLayout(preferences.threadRowLayout, MOBILE_DEFAULT_STORED_LAYOUT);
+  const layout = resolveProjectSidebarRowLayout(
+    preferences.threadRowLayout,
+    projectOverride,
+    MOBILE_DEFAULT_STORED_LAYOUT,
+  );
   const rowLayout = withoutSidebarRowItem(layout, "terminals");
-  const isDefault = isDefaultSidebarRowLayout(layout, MOBILE_DEFAULT_STORED_LAYOUT);
+  const canReset =
+    canEdit &&
+    (selectedProjectKey === null
+      ? !isDefaultSidebarRowLayout(layout, MOBILE_DEFAULT_STORED_LAYOUT)
+      : hasOverride);
   const sameHeight = layout.keepLines.length > 0;
 
   const edit = (change: (current: SidebarRowLayout) => SidebarRowLayout) => {
-    const current = resolveSidebarRowLayout(
-      readPreferences().threadRowLayout,
+    if (!canEdit) return;
+    const current = readPreferences();
+    const currentLayout = resolveProjectSidebarRowLayout(
+      current.threadRowLayout,
+      selectedProjectKey === null
+        ? undefined
+        : current.threadRowLayoutOverrides[selectedProjectKey],
       MOBILE_DEFAULT_STORED_LAYOUT,
     );
-    const next = change(current);
+    const next = change(currentLayout);
+    if (selectedProjectKey === null) {
+      void savePreferences({
+        threadRowLayout: storedSidebarRowLayout(next, MOBILE_DEFAULT_STORED_LAYOUT),
+      });
+      return;
+    }
+    if (
+      JSON.stringify(serializeSidebarRowLayout(next)) ===
+      JSON.stringify(serializeSidebarRowLayout(currentLayout))
+    )
+      return;
     void savePreferences({
-      threadRowLayout: storedSidebarRowLayout(next, MOBILE_DEFAULT_STORED_LAYOUT),
+      threadRowLayoutOverrides: withProjectSidebarRowLayoutOverride(
+        current.threadRowLayoutOverrides,
+        selectedProjectKey,
+        next,
+      ),
     });
+  };
+
+  const reset = () => {
+    if (!canReset) return;
+    if (selectedProjectKey === null) {
+      void savePreferences({ threadRowLayout: {} });
+    } else {
+      void savePreferences({
+        threadRowLayoutOverrides: withProjectSidebarRowLayoutOverride(
+          readPreferences().threadRowLayoutOverrides,
+          selectedProjectKey,
+          null,
+        ),
+      });
+    }
   };
 
   const setSameHeight = (value: boolean) =>
@@ -238,25 +343,27 @@ export function ThreadRowsScreen() {
   const [seed, setSeed] = useState<number | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [previewNow] = useState(() => Date.now());
-  const primaryEnvironment = environments[0];
-  const primaryProviders =
-    primaryEnvironment === undefined
-      ? undefined
-      : listEnvironments.providersByEnvironmentId.get(primaryEnvironment.environmentId);
+  const primaryEnvironment = selectedProject
+    ? environments.find(
+        (environment) => environment.environmentId === selectedProject.environmentId,
+      )
+    : environments[0];
+  const primaryEnvironmentId =
+    selectedProject?.environmentId ?? primaryEnvironment?.environmentId ?? SAMPLE_ENVIRONMENT_ID;
+  const primaryProviders = listEnvironments.providersByEnvironmentId.get(primaryEnvironmentId);
   const previewProviders =
     primaryProviders !== undefined && primaryProviders.length > 0
       ? primaryProviders
       : FALLBACK_PROVIDERS;
   const localMachine =
-    (primaryEnvironment === undefined
-      ? undefined
-      : listEnvironments.machineByEnvironmentId.get(primaryEnvironment.environmentId)) ?? "server";
+    listEnvironments.machineByEnvironmentId.get(primaryEnvironmentId) ?? "server";
   const localLabel =
     primaryEnvironment?.environmentLabel ?? m(msg({ context: "sample machine name" })`Workstation`);
   const remoteLabel = m(msg({ context: "sample machine name" })`Studio Mac`);
   const showsEnvironments = several ?? environments.length > 1;
   const samples = previewThreads({
-    environmentId: SAMPLE_ENVIRONMENT_ID,
+    environmentId: selectedProject?.environmentId ?? SAMPLE_ENVIRONMENT_ID,
+    project: selectedProject ?? null,
     providerInstanceId: previewProviders[0]?.instanceId ?? FALLBACK_PROVIDER_INSTANCE_ID,
     resolve: m,
     now: previewNow,
@@ -341,6 +448,49 @@ export function ThreadRowsScreen() {
 
   return (
     <SettingsPage>
+      <GroupedSection footer={scopeStatus}>
+        <View>
+          <GroupedRow
+            icon="folder"
+            title={m(msg("Project"))}
+            subtitle={scopeName}
+            accessory={<Icon name="chevron.up.chevron.down" size={12} color={theme.tertiary} />}
+          />
+          <MenuOverlay
+            accessibilityTitle={m(msg`Project scope: ${{ name: scopeName }}`)}
+            items={[
+              {
+                id: DEFAULT_SCOPE_ID,
+                title: defaultScope,
+                group: "default",
+                on: selectedProjectKey === null,
+              },
+              ...scopeGroups.map((group) => {
+                const name = group.archived
+                  ? m(msg`${{ name: group.label }} (archived)`)
+                  : group.label;
+                return {
+                  id: projectScopeId(group.key),
+                  title: hasStoredSidebarRowLayout(overrides[group.key])
+                    ? m(msg`${{ name }} (customized)`)
+                    : name,
+                  group: "projects",
+                  on: group.key === selectedProjectKey,
+                };
+              }),
+            ]}
+            onSelect={(id) => {
+              const next =
+                id === DEFAULT_SCOPE_ID
+                  ? null
+                  : scopeGroups.find((group) => projectScopeId(group.key) === id)?.key;
+              if (next === undefined || next === selectedProjectKey) return;
+              setSelectedId(null);
+              setSelectedProjectKey(next);
+            }}
+          />
+        </View>
+      </GroupedSection>
       <View layout={{ gap: 8 }}>
         <View
           layout={{
@@ -519,11 +669,15 @@ export function ThreadRowsScreen() {
                       >
                         {tokenShortLabel(token, m)}
                       </Text>
-                      <Icon name="chevron.up.chevron.down" size={10} color={theme.tertiary} />
-                      <MenuOverlay
-                        items={chipMenuItems(line, token, tokens)}
-                        onSelect={(id) => handleChipAction(line, token, id)}
-                      />
+                      {canEdit ? (
+                        <>
+                          <Icon name="chevron.up.chevron.down" size={10} color={theme.tertiary} />
+                          <MenuOverlay
+                            items={chipMenuItems(line, token, tokens)}
+                            onSelect={(id) => handleChipAction(line, token, id)}
+                          />
+                        </>
+                      ) : null}
                     </View>
                   ))
                 )}
@@ -547,6 +701,7 @@ export function ThreadRowsScreen() {
             paddingLeft: 18,
             paddingRight: 18,
           }}
+          style={{ opacity: canEdit ? 1 : 0.5 }}
         >
           <Icon name="plus" size={14} color={theme.primaryText} />
           <Text fontSize={15} fontWeight="medium" color={theme.primaryText}>
@@ -568,59 +723,65 @@ export function ThreadRowsScreen() {
             label={m(msg("Fit each thread"))}
             sameHeight={false}
             selected={!sameHeight}
+            disabled={!canEdit}
             onPress={() => setSameHeight(false)}
           />
           <HeightChoiceCard
             label={m(msg("Same height"))}
             sameHeight
             selected={sameHeight}
+            disabled={!canEdit}
             onPress={() => setSameHeight(true)}
           />
         </View>
       </View>
-      <Fragment>
-        <Button
-          label={m(msg("Reset to default"))}
-          tone="secondary"
-          disabled={isDefault}
-          onPress={() => void savePreferences({ threadRowLayout: {} })}
-        />
-      </Fragment>
-      <GroupedSection
-        title={m(msg("Swipe actions"))}
-        footer={m(msg("A full swipe runs the first button. Snooze opens a time picker."))}
-      >
-        {swipeRows.map(({ slot, title, choices }) => (
-          <View key={slot}>
+      <Button
+        label={
+          selectedProjectKey === null
+            ? m(msg("Reset to default"))
+            : m(msg({ context: "thread row layout" })`Use default`)
+        }
+        tone="secondary"
+        disabled={!canReset}
+        onPress={reset}
+      />
+      {selectedProjectKey === null ? (
+        <GroupedSection
+          title={m(msg("Swipe actions"))}
+          footer={m(msg("A full swipe runs the first button. Snooze opens a time picker."))}
+        >
+          {swipeRows.map(({ slot, title, choices }) => (
+            <View key={slot}>
+              <GroupedRow
+                title={title}
+                detail={swipeLabels[swipes[slot]]}
+                accessory={<Icon name="chevron.up.chevron.down" size={12} color={theme.tertiary} />}
+              />
+              <MenuOverlay
+                accessibilityTitle={`${title}, ${swipeLabels[swipes[slot]]}`}
+                items={choices.map((id) => ({
+                  id,
+                  title: swipeLabels[id],
+                  group: slot,
+                  on: id === swipes[slot],
+                }))}
+                onSelect={(id) =>
+                  void savePreferences({
+                    threadSwipes: changeThreadSwipe(readPreferences().threadSwipes, slot, id),
+                  })
+                }
+              />
+            </View>
+          ))}
+          {!hasDefaultThreadSwipes(swipes) ? (
             <GroupedRow
-              title={title}
-              detail={swipeLabels[swipes[slot]]}
-              accessory={<Icon name="chevron.up.chevron.down" size={12} color={theme.tertiary} />}
+              title={m(msg("Reset swipe actions"))}
+              tint={theme.primaryText}
+              onPress={() => void savePreferences({ threadSwipes: DEFAULT_THREAD_SWIPES })}
             />
-            <MenuOverlay
-              accessibilityTitle={`${title}, ${swipeLabels[swipes[slot]]}`}
-              items={choices.map((id) => ({
-                id,
-                title: swipeLabels[id],
-                group: slot,
-                on: id === swipes[slot],
-              }))}
-              onSelect={(id) =>
-                void savePreferences({
-                  threadSwipes: changeThreadSwipe(readPreferences().threadSwipes, slot, id),
-                })
-              }
-            />
-          </View>
-        ))}
-        {!hasDefaultThreadSwipes(swipes) ? (
-          <GroupedRow
-            title={m(msg("Reset swipe actions"))}
-            tint={theme.primaryText}
-            onPress={() => void savePreferences({ threadSwipes: DEFAULT_THREAD_SWIPES })}
-          />
-        ) : null}
-      </GroupedSection>
+          ) : null}
+        </GroupedSection>
+      ) : null}
     </SettingsPage>
   );
 }

@@ -82,7 +82,7 @@ import { DEFAULT_THREAD_ROW_PERMISSIONS } from "../../state/thread-row-permissio
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { useQueuedThreadKeys } from "../../state/use-thread-outbox";
 import { showMoreOlderSettled } from "../../state/olderSettledShelf";
-import { useThreadRowLayout, useThreadSwipes } from "../threads/thread-row-layout";
+import { useThreadRowLayouts, useThreadSwipes } from "../threads/thread-row-layout";
 import {
   renderThreadListV2ProjectFolderRow,
   ThreadListV2GroupHeader,
@@ -256,7 +256,10 @@ function renderHomeScrollView(props: ScrollViewProps) {
 
 export function HomeScreen(props: HomeScreenProps) {
   const gt = useGT();
-  const rowLayout = useThreadRowLayout();
+  const { defaultLayout, layoutByScopedProjectKey } = useThreadRowLayouts(
+    props.projects,
+    props.projectGroupingMode,
+  );
   const threadSwipes = useThreadSwipes();
   const m = useMessages();
   const usesNativeWorkspaceColumns = useNativeWorkspaceColumnsSupported();
@@ -771,12 +774,13 @@ export function HomeScreen(props: HomeScreenProps) {
     }
     const thread = item.item.thread;
     const threadKey = scopedThreadKey(thread.environmentId, thread.id);
+    const projectKey = scopedProjectKey(thread.environmentId, thread.projectId);
     const rowPermissions =
       rowPermissionsByEnvironmentId.get(thread.environmentId) ?? DEFAULT_THREAD_ROW_PERMISSIONS;
     return (
       <ThreadListV2Row
         threadSwipes={threadSwipes}
-        rowLayout={rowLayout}
+        rowLayout={layoutByScopedProjectKey.get(projectKey) ?? defaultLayout}
         pane={sidebarSurface ? "sidebar" : "screen"}
         selected={threadKey === selectedThreadKey}
         selectionMode={selectionMode}
@@ -805,10 +809,8 @@ export function HomeScreen(props: HomeScreenProps) {
         snoozeWakeLabelText={item.snoozeWakeLabelText}
         timeLabel={item.timeLabel}
         showTrailingDivider={item.showTrailingDivider}
-        project={projectByKey.get(scopedProjectKey(thread.environmentId, thread.projectId)) ?? null}
-        projectIconFallbacks={projectIconFallbacksByKey.get(
-          scopedProjectKey(thread.environmentId, thread.projectId),
-        )}
+        project={projectByKey.get(projectKey) ?? null}
+        projectIconFallbacks={projectIconFallbacksByKey.get(projectKey)}
         providerInstance={resolveProviderInstance(thread)}
         providers={providersByEnvironmentId.get(thread.environmentId)}
         environmentLabel={
@@ -889,7 +891,8 @@ export function HomeScreen(props: HomeScreenProps) {
     preferredFolderProjectKey,
     folderScopeByKey,
     threadSearchMatchByKey,
-    rowLayout,
+    defaultLayout,
+    layoutByScopedProjectKey,
     threadSwipes,
   };
 

@@ -1,4 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, plural, part } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
@@ -16,12 +17,15 @@ import {
   type ProjectGroup,
 } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { hasStoredSidebarRowLayout } from "@t3tools/client-runtime/thread-row-layout";
 import { useNavigation } from "@react-navigation/native";
+import { AsyncResult } from "effect/reactivity";
 import { useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { projectEnvironment } from "../../state/projects";
+import { mobilePreferencesAtom } from "../../state/preferences";
 import { useThreadShells } from "../../state/entities";
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
@@ -37,6 +41,7 @@ import {
 } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsScreen } from "./components/SettingsScreen";
+import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
@@ -144,6 +149,13 @@ function ProjectOverviewContent(props: {
   readonly onProjectRemoved: (projectKey: string | null) => void;
 }) {
   const gt = useGT();
+  const navigation = useNavigation();
+  const hasOverride = useAtomValue(
+    mobilePreferencesAtom,
+    (preferences) =>
+      AsyncResult.isSuccess(preferences) &&
+      hasStoredSidebarRowLayout(preferences.value.threadRowLayoutOverrides?.[props.group.key]),
+  );
   const { isRemoving, setIsRemoving, startRemoval, finishRemoval } = props;
   const representative = props.members[0]!;
   const displayName = deriveProjectGroupLabel({
@@ -371,6 +383,13 @@ function ProjectOverviewContent(props: {
             ) : null}
           </View>
         </View>
+        <SettingsRow
+          icon="text.alignleft"
+          label={gt`Thread rows`}
+          valuePosition="trailing"
+          value={hasOverride ? gt`Customized` : gt`Using default`}
+          onPress={() => navigation.navigate("SettingsThreadRows", { projectKey: props.group.key })}
+        />
       </SettingsSection>
 
       {canOrganize ? (

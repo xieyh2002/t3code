@@ -13889,5 +13889,13 @@
   "280f5129804c69ed": [["label"], " (optional)"],
   "025dcc42eb22e58a": "Open threads at your last message",
   "3b2d9ef9d4799c03": "Opening threads",
-  "a4b4399b75cd2179": "Show your last message at the top with the reply below it, instead of jumping to the end."
+  "a4b4399b75cd2179": "Show your last message at the top with the reply below it, instead of jumping to the end.",
+  "eb6e32b5c7e3deca": "Customized",
+  "fb0baf11f3ba880a": "Using default",
+  "524377bf302992ba": "Default (all projects)",
+  "d879d741fa1c71cf": "Projects without a custom layout use this layout.",
+  "e5e540a047f26634": ["Project scope: ", ["name"]],
+  "af7b2e8de4230e53": [["name"], " (archived)"],
+  "b1e45868f715722f": [["name"], " (customized)"],
+  "a02443e13b963bc2": "Use default"
 }

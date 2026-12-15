@@ -14974,5 +14974,13 @@
   "280f5129804c69ed": [["label"], " (необязательно)"],
   "025dcc42eb22e58a": "Открывать треды с последнего сообщения",
   "3b2d9ef9d4799c03": "Открытие тредов",
-  "a4b4399b75cd2179": "Показывает ваше последнее сообщение вверху, а ответ под ним, вместо перехода в конец."
+  "a4b4399b75cd2179": "Показывает ваше последнее сообщение вверху, а ответ под ним, вместо перехода в конец.",
+  "eb6e32b5c7e3deca": "Customized",
+  "fb0baf11f3ba880a": "Using default",
+  "524377bf302992ba": "Default (all projects)",
+  "d879d741fa1c71cf": "Projects without a custom layout use this layout.",
+  "e5e540a047f26634": ["Project scope: ", ["name"]],
+  "af7b2e8de4230e53": [["name"], " (archived)"],
+  "b1e45868f715722f": [["name"], " (customized)"],
+  "a02443e13b963bc2": "Use default"
 }

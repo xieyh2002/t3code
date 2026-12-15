@@ -7,20 +7,24 @@ import {
 import { Menu } from "../../components/ui/Menu";
 import { SettingsRow } from "./components/SettingsRow";
 import { useAtomValue } from "@effect/atom-react";
+import type { StaticScreenProps } from "@react-navigation/native";
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import {
   MOBILE_DEFAULT_STORED_LAYOUT,
   SIDEBAR_ROW_ITEMS,
   findSidebarRowToken,
+  hasStoredSidebarRowLayout,
   insertSidebarRowSpacer,
   isDefaultSidebarRowLayout,
   moveSidebarRowToken,
-  resolveSidebarRowLayout,
+  resolveProjectSidebarRowLayout,
+  serializeSidebarRowLayout,
   setSidebarRowLineKept,
   setSidebarRowTokenForm,
   sidebarRowItemForms,
   storedSidebarRowLayout,
   withoutSidebarRowItem,
+  withProjectSidebarRowLayoutOverride,
   type SidebarRowItemForm,
   type SidebarRowLayout,
   type SidebarRowToken,
@@ -31,7 +35,7 @@ import {
 } from "@t3tools/client-runtime/thread-row-preview-threads";
 import { EnvironmentId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { useGT, useMessages } from "gt-react-native";
+import { useGT, useLocale, useMessages } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -58,6 +62,7 @@ import {
 import { resolveThreadProviderInstance } from "../threads/thread-provider-instance";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
+import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { ThreadRowLayoutLanes } from "./ThreadRowLayoutLanes";
 
 const SAMPLE_ENVIRONMENT_ID = EnvironmentId.make("thread-rows-sample");
@@ -210,8 +215,24 @@ function HeightSketch(props: { readonly sameHeight: boolean }) {
   );
 }
 
-export function SettingsThreadRowsRouteScreen() {
+const DEFAULT_SCOPE_ID = "default";
+const projectScopeId = (key: string) => `project:${key}`;
+
+export function SettingsThreadRowsRouteScreen({
+  route,
+}: StaticScreenProps<{ readonly projectKey?: string } | undefined>) {
+  const projectKey = route.params?.projectKey ?? null;
+  return (
+    <ThreadRowsEditor
+      key={projectKey === null ? DEFAULT_SCOPE_ID : projectScopeId(projectKey)}
+      initialProjectKey={projectKey}
+    />
+  );
+}
+
+function ThreadRowsEditor({ initialProjectKey }: { readonly initialProjectKey: string | null }) {
   const gt = useGT();
+  const locale = useLocale();
   const m = useMessages();
   const insets = useSafeAreaInsets();
   const preferences = useAtomValue(mobilePreferencesAtom);
@@ -219,6 +240,7 @@ export function SettingsThreadRowsRouteScreen() {
   const save = useAtomCommand(saveMobilePreferences);
   const { savedConnectionsById } = useSavedRemoteConnections();
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
+  const { projectGroups } = useSettingsEnvironmentFilter();
   const sampleChipContent = useSampleChipContent();
   const [dragging, setDragging] = useState(false);
   const [formKey, setFormKey] = useState<string | null>(null);
@@ -226,10 +248,54 @@ export function SettingsThreadRowsRouteScreen() {
   const [seed, setSeed] = useState<number | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [previewNow] = useState(() => Date.now());
+  const [selectedProjectKey, setSelectedProjectKey] = useState(initialProjectKey);
 
+  const overrides = AsyncResult.isSuccess(preferences)
+    ? preferences.value.threadRowLayoutOverrides
+    : undefined;
+  const selectedGroup = projectGroups.find((group) => group.key === selectedProjectKey);
+  const selectedProject = selectedGroup?.representative;
+  const projectOverride = selectedProjectKey === null ? undefined : overrides?.[selectedProjectKey];
+  const hasOverride = hasStoredSidebarRowLayout(projectOverride);
+  const unavailable = selectedProjectKey !== null && selectedGroup === undefined;
+  const canEdit = ready && !unavailable;
+  const defaultScope = gt`Default (all projects)`;
+  const unavailableLabel = gt`Unavailable project`;
+  const scopeName =
+    selectedProjectKey === null ? defaultScope : (selectedGroup?.label ?? unavailableLabel);
+  const scopeStatus = unavailable
+    ? unavailableLabel
+    : selectedProjectKey === null
+      ? gt`Projects without a custom layout use this layout.`
+      : hasOverride
+        ? gt`Customized`
+        : gt`Using default`;
+  const scopeGroups = projectGroups
+    .filter(
+      (group) =>
+        !group.archived ||
+        hasStoredSidebarRowLayout(overrides?.[group.key]) ||
+        group.key === selectedProjectKey,
+    )
+    .sort(
+      (left, right) =>
+        Number(right.pinned) - Number(left.pinned) || left.label.localeCompare(right.label, locale),
+    );
+  const scopeRow = (
+    <SettingsRow
+      disabled={dragging}
+      icon="folder"
+      label={gt`Project`}
+      valuePosition="trailing"
+      value={scopeName}
+    />
+  );
   const connectionList = Object.values(savedConnectionsById);
-  const primaryConnection = connectionList[0] ?? null;
-  const primaryEnvironmentId = primaryConnection?.environmentId ?? SAMPLE_ENVIRONMENT_ID;
+  const primaryConnection = selectedProject
+    ? savedConnectionsById[selectedProject.environmentId]
+    : connectionList[0];
+  const primaryEnvironmentId =
+    selectedProject?.environmentId ?? primaryConnection?.environmentId ?? SAMPLE_ENVIRONMENT_ID;
   const primaryProviders = listEnvironments.providersByEnvironmentId.get(primaryEnvironmentId);
   const previewProviders =
     primaryProviders && primaryProviders.length > 0 ? primaryProviders : FALLBACK_PROVIDERS;
@@ -243,7 +309,8 @@ export function SettingsThreadRowsRouteScreen() {
   const remoteLabel = gt({ context: "sample machine name" })`Studio Mac`;
 
   const samples = previewThreads({
-    environmentId: SAMPLE_ENVIRONMENT_ID,
+    environmentId: selectedProject?.environmentId ?? SAMPLE_ENVIRONMENT_ID,
+    project: selectedProject ?? null,
     providerInstanceId: previewProviderInstanceId,
     resolve: m,
     now: previewNow,
@@ -266,24 +333,64 @@ export function SettingsThreadRowsRouteScreen() {
       choices: THREAD_SWIPE_ACTIONS.filter((id) => id !== swipes.full),
     },
   ] as const;
-  const layout = resolveSidebarRowLayout(
+  const layout = resolveProjectSidebarRowLayout(
     AsyncResult.isSuccess(preferences) ? (preferences.value.threadRowLayout ?? {}) : {},
+    projectOverride,
     MOBILE_DEFAULT_STORED_LAYOUT,
   );
   // The thread list does not track terminals, so the preview leaves them out as the list does.
   const rowLayout = withoutSidebarRowItem(layout, "terminals");
   // Each edit reads the newest saved layout, so quick changes never undo one another.
   const edit = (change: (current: SidebarRowLayout) => SidebarRowLayout) => {
+    if (!canEdit) return;
     void save({
-      transform: (current) => ({
-        threadRowLayout: storedSidebarRowLayout(
-          change(
-            resolveSidebarRowLayout(current.threadRowLayout ?? {}, MOBILE_DEFAULT_STORED_LAYOUT),
-          ),
+      transform: (current) => {
+        const currentLayout = resolveProjectSidebarRowLayout(
+          current.threadRowLayout ?? {},
+          selectedProjectKey === null
+            ? undefined
+            : current.threadRowLayoutOverrides?.[selectedProjectKey],
           MOBILE_DEFAULT_STORED_LAYOUT,
-        ),
-      }),
+        );
+        const next = change(currentLayout);
+        if (selectedProjectKey === null) {
+          return { threadRowLayout: storedSidebarRowLayout(next, MOBILE_DEFAULT_STORED_LAYOUT) };
+        }
+        if (
+          JSON.stringify(serializeSidebarRowLayout(next)) ===
+          JSON.stringify(serializeSidebarRowLayout(currentLayout))
+        )
+          return {};
+        return {
+          threadRowLayoutOverrides: withProjectSidebarRowLayoutOverride(
+            current.threadRowLayoutOverrides,
+            selectedProjectKey,
+            next,
+          ),
+        };
+      },
     });
+  };
+  const canReset =
+    canEdit &&
+    (selectedProjectKey === null
+      ? !isDefaultSidebarRowLayout(layout, MOBILE_DEFAULT_STORED_LAYOUT)
+      : hasOverride);
+  const reset = () => {
+    if (!canReset) return;
+    if (selectedProjectKey === null) {
+      void save({ threadRowLayout: {} });
+    } else {
+      void save({
+        transform: (current) => ({
+          threadRowLayoutOverrides: withProjectSidebarRowLayoutOverride(
+            current.threadRowLayoutOverrides,
+            selectedProjectKey,
+            null,
+          ),
+        }),
+      });
+    }
   };
   const sameHeight = layout.keepLines.length > 0;
   const formItem = formKey ? findSidebarRowToken(layout, formKey) : null;
@@ -301,6 +408,47 @@ export function SettingsThreadRowsRouteScreen() {
         contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
         scrollEnabled={!dragging}
       >
+        <SettingsSection footer={scopeStatus}>
+          {dragging ? (
+            scopeRow
+          ) : (
+            <Menu
+              accessibilityLabel={gt`Project scope: ${{ name: scopeName }}`}
+              actions={[
+                {
+                  id: DEFAULT_SCOPE_ID,
+                  title: defaultScope,
+                  state: selectedProjectKey === null ? "on" : "off",
+                },
+                ...scopeGroups.map((group) => {
+                  const name = group.archived
+                    ? gt`${{ name: group.label }} (archived)`
+                    : group.label;
+                  return {
+                    id: projectScopeId(group.key),
+                    title: hasStoredSidebarRowLayout(overrides?.[group.key])
+                      ? gt`${{ name }} (customized)`
+                      : name,
+                    state: group.key === selectedProjectKey ? ("on" as const) : ("off" as const),
+                  };
+                }),
+              ]}
+              onPressAction={({ nativeEvent: { event } }) => {
+                if (dragging) return;
+                const next =
+                  event === DEFAULT_SCOPE_ID
+                    ? null
+                    : scopeGroups.find((group) => projectScopeId(group.key) === event)?.key;
+                if (next === undefined || next === selectedProjectKey) return;
+                setFormKey(null);
+                setSelectedId(null);
+                setSelectedProjectKey(next);
+              }}
+            >
+              {scopeRow}
+            </Menu>
+          )}
+        </SettingsSection>
         <View className="gap-2">
           <View className="flex-row items-center justify-between gap-2 px-2">
             <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
@@ -432,7 +580,7 @@ export function SettingsThreadRowsRouteScreen() {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={gt`Add spacer`}
-              disabled={!ready}
+              disabled={!canEdit}
               onPress={() =>
                 edit(
                   (current) =>
@@ -440,7 +588,7 @@ export function SettingsThreadRowsRouteScreen() {
                 )
               }
               className="-my-4 flex-row items-center gap-1 px-2 py-4 active:opacity-60"
-              style={{ opacity: ready ? 1 : 0.4 }}
+              style={{ opacity: canEdit ? 1 : 0.4 }}
             >
               <SymbolView name="plus" size={14} tintColorClassName="accent-primary-text" />
               <Text className="font-t3-medium text-primary-text">
@@ -452,7 +600,7 @@ export function SettingsThreadRowsRouteScreen() {
         >
           <ThreadRowLayoutLanes
             layout={layout}
-            disabled={!ready}
+            disabled={!canEdit}
             edit={edit}
             sample={sampleChipContent}
             onDragActiveChange={setDragging}
@@ -468,80 +616,84 @@ export function SettingsThreadRowsRouteScreen() {
               label={gt`Fit each thread`}
               picture={<HeightSketch sameHeight={false} />}
               selected={!sameHeight}
-              disabled={!ready}
+              disabled={!canEdit}
               onPress={() => setSameHeight(false)}
             />
             <PictureChoice
               label={gt({ context: "every thread row has the same height" })`Same height`}
               picture={<HeightSketch sameHeight />}
               selected={sameHeight}
-              disabled={!ready}
+              disabled={!canEdit}
               onPress={() => setSameHeight(true)}
             />
           </View>
         </View>
         <View className="rounded-full bg-grouped-card">
           <Button
-            label={gt`Reset to default`}
+            label={
+              selectedProjectKey === null
+                ? gt`Reset to default`
+                : gt({ context: "thread row layout" })`Use default`
+            }
             tone="text"
             fullWidth
-            disabled={!ready || isDefaultSidebarRowLayout(layout, MOBILE_DEFAULT_STORED_LAYOUT)}
-            onPress={() => {
-              void save({ threadRowLayout: {} });
-            }}
+            disabled={!canReset || dragging}
+            onPress={reset}
           />
         </View>
-        <SettingsSection
-          title={gt`Swipe actions`}
-          footer={gt`A full swipe runs the first button. Snooze opens a time picker.`}
-        >
-          {swipeRows.map(({ slot, title, choices }) => (
-            <Menu
-              key={slot}
-              title={title}
-              actions={choices.map((id) => ({
-                id,
-                title: swipeLabels[id],
-                state: id === swipes[slot] ? ("on" as const) : ("off" as const),
-              }))}
-              onPressAction={({ nativeEvent }) => {
-                const id = nativeEvent.event;
-                void save({
-                  transform: (current) => ({
-                    threadSwipes: changeThreadSwipe(
-                      current.threadSwipes ?? DEFAULT_THREAD_SWIPES,
-                      slot,
-                      id,
-                    ),
-                  }),
-                });
-              }}
-            >
-              <SettingsRow
-                disabled={!ready}
-                icon={slot === "full" ? "arrow.left" : "ellipsis"}
-                label={title}
-                valuePosition="trailing"
-                value={swipeLabels[swipes[slot]]}
+        {selectedProjectKey === null ? (
+          <SettingsSection
+            title={gt`Swipe actions`}
+            footer={gt`A full swipe runs the first button. Snooze opens a time picker.`}
+          >
+            {swipeRows.map(({ slot, title, choices }) => (
+              <Menu
+                key={slot}
+                title={title}
+                actions={choices.map((id) => ({
+                  id,
+                  title: swipeLabels[id],
+                  state: id === swipes[slot] ? ("on" as const) : ("off" as const),
+                }))}
+                onPressAction={({ nativeEvent }) => {
+                  const id = nativeEvent.event;
+                  void save({
+                    transform: (current) => ({
+                      threadSwipes: changeThreadSwipe(
+                        current.threadSwipes ?? DEFAULT_THREAD_SWIPES,
+                        slot,
+                        id,
+                      ),
+                    }),
+                  });
+                }}
+              >
+                <SettingsRow
+                  disabled={!ready}
+                  icon={slot === "full" ? "arrow.left" : "ellipsis"}
+                  label={title}
+                  valuePosition="trailing"
+                  value={swipeLabels[swipes[slot]]}
+                />
+              </Menu>
+            ))}
+            {!hasDefaultThreadSwipes(swipes) ? (
+              <Button
+                label={gt`Reset swipe actions`}
+                tone="text"
+                fullWidth
+                onPress={() => void save({ threadSwipes: DEFAULT_THREAD_SWIPES })}
               />
-            </Menu>
-          ))}
-          {!hasDefaultThreadSwipes(swipes) ? (
-            <Button
-              label={gt`Reset swipe actions`}
-              tone="text"
-              fullWidth
-              onPress={() => void save({ threadSwipes: DEFAULT_THREAD_SWIPES })}
-            />
-          ) : null}
-        </SettingsSection>
+            ) : null}
+          </SettingsSection>
+        ) : null}
       </ScreenScrollView>
-      {formToken?.form ? (
+      {canEdit && formToken?.form ? (
         <ItemFormSheet
           token={formToken}
           form={formToken.form}
           content={sampleChipContent}
-          disabled={!ready}
+          disabled={!canEdit}
           onChoose={(form) =>
             edit((current) => setSidebarRowTokenForm(current, formToken.key, form))
           }
