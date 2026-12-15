@@ -1,8 +1,10 @@
 # M3 实施规格书：产物时间线、Watchdog、`fork`、`model`、合流辅助
 
+> **命名说明（波次 6，`f4025ce932`）**：本文是 M3 拍板当时的施工规格，正文中的 `swarm` / `Swarm*` 路径、文件名与符号名均为旧名，未随波次 6 改写，行号与代码清单按本文基线阅读。现行名称为 `crew` / `Crew*`（目录 `packages/contracts/src/crew/`、`apps/server/src/crew/`、`apps/web/src/components/crew/`，数据库文件 `crew.sqlite`），新旧对照见 [项目开发文档](./PROJECT_DEV.md) §5.6。
+
 > **状态**：已拍板（#1A–#5A 全部通过，§5.3 补充允许 `forkFrom: "coordinator"`），进入施工。
 > **实读基线**：`swarm-dev` 的 `e222f6e6fa`（本文所有行号均取自该提交，上游同步后须重新实读）。M2 面板取自 M2 工作树的未提交文件，仅作只读参考。
-> **上游文档**：[PROJECT_DEV.md](./PROJECT_DEV.md)（ADR-002、ADR-003、§5 挂载点台账）、[M1_SWARM_SPEC.md](./M1_SWARM_SPEC.md)、[M2_SWARM_UI_SPEC.md](./M2_SWARM_UI_SPEC.md)。
+> **上游文档**：[PROJECT_DEV.md](./PROJECT_DEV.md)（ADR-002、ADR-003、§5 挂载点台账）、[M1_CREW_SPEC.md](./M1_CREW_SPEC.md)、[M2_CREW_UI_SPEC.md](./M2_CREW_UI_SPEC.md)。
 
 ---
 

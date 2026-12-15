@@ -1,8 +1,10 @@
 # M2 独立 Swarm 面板设计与工程规格
 
+> **命名说明（波次 6，`f4025ce932`）**：本文是 M2 合流当时的施工规格，正文中的 `swarm` / `Swarm*` 路径、文件名与符号名均为旧名，未随波次 6 改写，行号与代码清单按本文基线阅读。现行名称为 `crew` / `Crew*`（目录 `apps/web/src/components/crew/`），新旧对照见 [项目开发文档](./PROJECT_DEV.md) §5.6。
+
 适用基线为本工作树 `b197a5671e`。施工对象为 Web 和复用 Web 的 Electron。入口属于已落库的线程，跟随线程所连环境，支持本地、远程、隧道和独立窗口。原生移动端、设置、全局快捷键、桌面 IPC、模型提示词和自动组队均不在此改动内。窄屏 Web 仍需可用。
 
-依据为 [项目决策](PROJECT_DEV.md) 第 2、4、5、7 节、[M1 规格](M1_SWARM_SPEC.md) 第 2、3、5、9 节、根目录 AGENTS.md、[Web 规范](../internals/10_web-ui.md) 和[翻译规范](../internals/14_i18n.md)。下文行号指改动前。M1 另以工作树 `t3-18530b30-5c7c3c59f7a77a4e` 的 `packages/contracts/src/swarm/{types,rpc,mcp}.ts` 和服务实现为准，合流后再核对差异。
+依据为 [项目决策](PROJECT_DEV.md) 第 2、4、5、7 节、[M1 规格](M1_CREW_SPEC.md) 第 2、3、5、9 节、根目录 AGENTS.md、[Web 规范](../internals/10_web-ui.md) 和[翻译规范](../internals/14_i18n.md)。下文行号指改动前。M1 另以工作树 `t3-18530b30-5c7c3c59f7a77a4e` 的 `packages/contracts/src/swarm/{types,rpc,mcp}.ts` 和服务实现为准，合流后再核对差异。
 
 ## 1. 开工条件与交付边界
 

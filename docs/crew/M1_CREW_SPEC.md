@@ -1,5 +1,7 @@
 # M1 施工规格 · Swarm 服务端内核与跨 Provider `@mention` 闭环
 
+> **命名说明（波次 6，`f4025ce932`）**：本文是 M1 合流当时的施工规格，正文中的 `swarm` / `Swarm*` 路径、文件名与符号名均为旧名，未随波次 6 改写，行号与代码清单按本文基线阅读。现行名称为 `crew` / `Crew*`（目录 `packages/contracts/src/crew/`、`apps/server/src/crew/`，数据库文件 `crew.sqlite`），新旧对照见 [项目开发文档](./PROJECT_DEV.md) §5.6。
+
 > 面向 M1 全部施工子代理，可直接照表施工。项目级纪律、ADR 与挂载点总台账见 [PROJECT_DEV.md](./PROJECT_DEV.md)。
 > 所有行号均基于提交 `64fe9a63cd`（上游 Tag `v0.1.16`）实读核对。标注「施工时核对」的条目表示该结论需实现者在动手时以源码为准再确认一次。
 > 最后更新：2026-12-14（波次 2 · 落盘 Coordinator 6 项裁决，见 §9）
