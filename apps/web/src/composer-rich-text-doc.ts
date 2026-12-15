@@ -1242,7 +1242,7 @@ function readAtomSource(node: ProseMirrorNode): string {
       return typeof attrs.source === "string" ? attrs.source : "";
     case "composer-skill": {
       const name = typeof attrs.skillName === "string" ? attrs.skillName : "";
-      return name ? `$${name}` : "";
+      return name === "/crew" ? name : name ? `$${name}` : "";
     }
     default:
       return "";

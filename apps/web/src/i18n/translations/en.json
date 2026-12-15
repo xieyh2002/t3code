@@ -23590,5 +23590,6 @@
   "fc592f6d653c6661": "Could not create a worktree. Using the shared workspace.",
   "fd7ec0819b7570e9": "Task",
   "ff2f823f325afc5b": "Steer current task",
-  "ffc377f7c29f7417": "Open existing Crew"
+  "ffc377f7c29f7417": "Open existing Crew",
+  "357c7867ce2cd6fd": "Send a message to start the conversation."
 }

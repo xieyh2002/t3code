@@ -139,7 +139,7 @@ import { hasCommandForKeyDown } from "~/shortcuts/dispatcher";
 import { fileDisplayName } from "@t3tools/shared/path";
 import { WorkspaceEntryTooltip } from "./chat/WorkspaceEntryIcon";
 import { FileTagChipContent } from "./chat/FileTagChip";
-import { SkillChipPopover, skillPopoverDescription } from "./chat/SkillInlineText";
+import { CrewCommandChip, SkillChipPopover, skillPopoverDescription } from "./chat/SkillInlineText";
 import { AssistantCitationChip } from "./chat/AssistantCitationChip";
 import type { AssistantCitationSpeechTarget } from "./chat/AssistantCitationCommentEditor";
 import { HiddenThreadContext } from "./chat/backgroundThread";
@@ -500,6 +500,7 @@ function composerSkillMeta(
   skills: ReadonlyArray<ServerProviderSkill>,
   name: string,
 ): SkillMeta | null {
+  if (name === "/crew") return { label: name, description: null };
   const skill = skills.find(
     (candidate) => candidate.name === name && isProviderSkillUserInvocable(candidate),
   );
@@ -515,6 +516,12 @@ function ComposerSkillNodeView({ node }: NodeViewProps) {
   const actions = use(ComposerContextActionsContext);
   const skills = use(RichComposerSkillsContext);
   const skillName = (node.attrs.skillName as string) ?? "";
+  if (skillName === "/crew")
+    return (
+      <NodeViewWrapper as="span" className={CHIP_NODE_SELECTION_CLASS_NAME}>
+        <CrewCommandChip />
+      </NodeViewWrapper>
+    );
   const skillDescription = (node.attrs.skillDescription as string | null) ?? null;
   const skill = skills.find(
     (candidate) => candidate.name === skillName && isProviderSkillUserInvocable(candidate),

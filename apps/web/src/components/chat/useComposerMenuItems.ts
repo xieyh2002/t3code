@@ -282,6 +282,13 @@ export function useComposerMenuItems({
           label: "/model",
           description: messages(MODEL_COMMAND_DESCRIPTION),
         },
+        {
+          id: "slash:crew",
+          type: "slash-command",
+          command: "crew",
+          label: "/crew",
+          description: messages(msg("Show Crew")),
+        },
         ...(sideChatAvailable
           ? ([
               {
@@ -344,6 +351,7 @@ export function useComposerMenuItems({
       // T3's `/clear` replaces the provider's, which would clear a session T3 still treats as live.
       const visibleProviderSlashCommandItems = providerSlashCommandItems.filter(
         (item) =>
+          item.command.name !== "crew" &&
           (item.command.name !== "compact" || compactSlashCommandAvailable) &&
           (item.command.name !== "clear" || !freshSessionAvailable),
       );

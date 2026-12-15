@@ -1,0 +1,209 @@
+@media (min-width: 768px) {
+  html:root[data-t3glass]:not(.dark):is(:not([data-theme-id]), [data-theme-id="t3-code"]):has(
+      [data-slot="sidebar-inner"]
+    ) {
+    &,
+    & body,
+    & body :is(div, section, main, aside):has([data-slot="sidebar-inner"]),
+    & [data-slot="sidebar-gap"],
+    & [data-slot="sidebar-container"],
+    & [data-slot="sidebar-inner"] > * {
+      background: transparent !important;
+    }
+    & [data-slot="sidebar-container"] > [data-slot="sidebar-inner"] {
+      background: rgb(248 249 251 / 60%) !important;
+      --sidebar-muted-foreground: #394452;
+      --muted-foreground: #394452;
+    }
+    & [data-slot="sidebar-inner"]::before,
+    & [data-slot="sidebar-inner"]::after {
+      background: none !important;
+    }
+    & [data-slot="sidebar-inset"] {
+      background-color: var(--background) !important;
+    }
+    & [data-slot="sidebar-inner"],
+    & [data-slot="sidebar-inner"] [data-app-sidebar] {
+      --contrast-sidebar-foreground: #111621;
+      --contrast-foreground: #111621;
+      --contrast-muted-foreground: #242c39;
+      --contrast-icon-muted: #242c39;
+      --contrast-secondary-label: #242c39;
+      --contrast-sidebar-muted-foreground: #242c39;
+      --contrast-sidebar-row-selected: rgb(255 255 255/0.58);
+      --contrast-sidebar-row-active: rgb(255 255 255/0.58);
+      --contrast-sidebar-row-hover: rgb(255 255 255/0.26);
+    }
+    & [data-thread-item] [data-testid="sidebar-row-folder"] {
+      padding-inline-start: 1.75rem !important;
+      column-gap: 0.3rem !important;
+      & span.ml-auto.min-w-8 {
+        min-width: 0 !important;
+        width: auto !important;
+      }
+    }
+
+    &
+      [data-thread-item]
+      :is(
+        [class*="text-muted-foreground/"],
+        [class*="text-secondary-label/"],
+        [class*="text-sidebar-muted-foreground/"]
+      ) {
+      color: #242c39 !important;
+    }
+    &
+      [data-slot="sidebar-inner"]
+      :is(button, [role="button"], [data-slot="sidebar-trigger"], label)
+      svg:not(
+        [data-thread-item] *,
+        [data-slot="project-monogram"] *,
+        [disabled] *,
+        [aria-disabled="true"] *
+      ),
+    &
+      [data-slot="sidebar-inner"]
+      svg:is(.lucide-search, .lucide-folder, .lucide-square-pen):not(
+        [data-thread-item] *,
+        [disabled] *,
+        [aria-disabled="true"] *
+      ) {
+      color: #222b3a !important;
+      stroke: currentColor !important;
+      stroke-width: 1.85 !important;
+      opacity: 1 !important;
+    }
+    & [data-slot="sidebar-trigger"]:not(:disabled, [aria-disabled="true"]) {
+      color: #222b3a !important;
+      opacity: 1 !important;
+    }
+    &
+      [data-slot="sidebar-footer"]
+      :is(button, [role="button"], a, svg):not(
+        :disabled,
+        [aria-disabled="true"],
+        [disabled] *,
+        [aria-disabled="true"] *
+      ) {
+      color: #222b3a !important;
+      opacity: 1 !important;
+    }
+    & [data-slot="sidebar-footer"] svg {
+      stroke: currentColor !important;
+      stroke-width: 1.85 !important;
+    }
+  }
+}
+html:root[data-t3glass] [data-chat-composer-form] .composer-tiptap {
+  min-height: round(up, calc(1lh + 0.5rem), 1px) !important;
+}
+#t3-mac-window-controls {
+  position: fixed;
+  top: 0;
+  right: 0;
+  height: var(--workspace-topbar-height, 52px);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 14px 0 8px;
+  z-index: 2147483640;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+#t3-mac-window-controls[data-fullscreen="1"] {
+  display: none !important;
+}
+#t3-mac-window-controls .t3-mac-wc-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  pointer-events: auto !important;
+  -webkit-app-region: no-drag;
+}
+#t3-mac-window-controls .t3-mac-wc-btn {
+  appearance: none;
+  -webkit-appearance: none;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  cursor: default;
+  outline: none;
+  pointer-events: auto !important;
+  -webkit-app-region: no-drag;
+}
+#t3-mac-window-controls .t3-mac-wc-btn svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+  overflow: visible;
+  transition: transform 0.12s cubic-bezier(0.22, 1, 0.36, 1);
+}
+#t3-mac-window-controls .t3-mac-wc-btn:active svg {
+  transform: scale(0.93);
+}
+#t3-mac-window-controls .t3-mac-wc-btn[data-wc="minimize"] .wc-ring {
+  fill: #caa124;
+}
+#t3-mac-window-controls .t3-mac-wc-btn[data-wc="minimize"] .wc-fill {
+  fill: #fdc92d;
+}
+#t3-mac-window-controls .t3-mac-wc-btn[data-wc="minimize"]:active .wc-fill {
+  fill: #caa124;
+}
+#t3-mac-window-controls .t3-mac-wc-btn[data-wc="maximize"] .wc-ring {
+  fill: #20a932;
+}
+#t3-mac-window-controls .t3-mac-wc-btn[data-wc="maximize"] .wc-fill {
+  fill: #28d33f;
+}
+#t3-mac-window-controls .t3-mac-wc-btn[data-wc="maximize"]:active .wc-fill {
+  fill: #20a932;
+}
+#t3-mac-window-controls .t3-mac-wc-btn[data-wc="close"] .wc-ring {
+  fill: #cb4e43;
+}
+#t3-mac-window-controls .t3-mac-wc-btn[data-wc="close"] .wc-fill {
+  fill: #fe6254;
+}
+#t3-mac-window-controls .t3-mac-wc-btn[data-wc="close"]:active .wc-fill {
+  fill: #cb4e43;
+}
+#t3-mac-window-controls[data-focused="0"] .t3-mac-wc-group:not(:hover) .t3-mac-wc-btn .wc-ring {
+  fill: #bababa;
+}
+#t3-mac-window-controls[data-focused="0"] .t3-mac-wc-group:not(:hover) .t3-mac-wc-btn .wc-fill {
+  fill: #cecece;
+}
+html.dark
+  #t3-mac-window-controls[data-focused="0"]
+  .t3-mac-wc-group:not(:hover)
+  .t3-mac-wc-btn
+  .wc-ring {
+  fill: #5d5d5d;
+}
+html.dark
+  #t3-mac-window-controls[data-focused="0"]
+  .t3-mac-wc-group:not(:hover)
+  .t3-mac-wc-btn
+  .wc-fill {
+  fill: #5d5d5d;
+}
+#t3-mac-window-controls .wc-glyph {
+  fill: #000;
+  fill-opacity: 0.5;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+#t3-mac-window-controls .t3-mac-wc-group:hover .wc-glyph,
+#t3-mac-window-controls .t3-mac-wc-btn:focus-visible .wc-glyph {
+  opacity: 1;
+}

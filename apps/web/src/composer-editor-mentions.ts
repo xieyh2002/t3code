@@ -99,7 +99,13 @@ function collectModelTokens(text: string, inlineTokens: ReadonlyArray<ComposerIn
 }
 
 export function collectComposerPromptInlineTokens(text: string) {
-  const inlineTokens = collectComposerInlineTokens(text, { findMath: markdownMathRanges });
+  let inlineTokens = collectComposerInlineTokens(text, { findMath: markdownMathRanges });
+  if (/^\/crew\s/.test(text)) {
+    inlineTokens = [
+      { type: "skill", value: "/crew", source: "/crew", start: 0, end: 5 },
+      ...inlineTokens,
+    ];
+  }
   const models = collectModelTokens(text, inlineTokens);
   const tokens =
     models.length === 0

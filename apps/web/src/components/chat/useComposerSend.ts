@@ -1,3 +1,4 @@
+import { openCrew } from "../crew/entry";
 import * as Equal from "effect/Equal";
 import { msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -467,6 +468,31 @@ export function useComposerSend(input: ComposerSendInput) {
     // What the user pressed send on; uploads below can take a while, and a redirect must not
     // decline approvals for a draft that changed meanwhile.
     let promptAtSend = detachedOverride ? detachedOverride.prompt : promptRef.current;
+    const crewCommand =
+      !directAnnotation && !queuedRunEdit.isEditing && /^\/crew(?:\s|$)/.test(promptAtSend);
+    if (
+      crewCommand &&
+      promptAtSend.trim() === "/crew" &&
+      !draftHasNonPromptContent(composerDraftTarget)
+    ) {
+      if (activeThread && isServerThread) {
+        openCrew({ environmentId, threadId: activeThread.id });
+        setComposerDraftPrompt(composerDraftTarget, "");
+        promptRef.current = "";
+        composerRef.current?.resetCursorState();
+      } else {
+        toastManager.add(
+          stackedThreadToast({
+            type: "info",
+            title: m(msg("Send a message to start the conversation.")),
+          }),
+        );
+        composerRef.current?.focusAt(
+          collapseExpandedComposerCursor(promptAtSend, promptAtSend.length),
+        );
+      }
+      return;
+    }
     if (
       usageLimitsOffered &&
       usageLimitsKey !== null &&
@@ -1720,6 +1746,7 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
+        if (crewCommand) openCrew({ environmentId, threadId: threadIdForSend });
         if (isSkillReloadCommand(trimmed)) {
           void refreshProviders({
             environmentId,

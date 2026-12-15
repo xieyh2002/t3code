@@ -7,10 +7,15 @@ import { matchInlineSkills } from "@t3tools/shared/inlineSkills";
 
 import { useRightPanelStore } from "~/rightPanelStore";
 import { SKILL_CHIP_ICON_SVG } from "../composerInlineChip";
-import { ContextChipPopover } from "../contextChipParts";
+import { CrewIcon } from "../crew/CrewIcons";
+import { ContextChipPopover, ContextChipShell } from "../contextChipParts";
 import { Button } from "../ui/button";
 import { PopoverClose } from "../ui/popover";
 import { ModelMentionChip } from "./ModelMentionChip";
+
+export function CrewCommandChip() {
+  return <ContextChipShell kind="skill" icon={<CrewIcon aria-hidden="true" />} label="/crew" />;
+}
 
 function SkillInlineText(props: {
   text: string;
@@ -19,6 +24,8 @@ function SkillInlineText(props: {
   environmentId: EnvironmentId | null;
 }) {
   const chips: Array<{ start: number; end: number; node: ReactNode }> = [];
+  if (/^\/crew(?:\s|$)/.test(props.text))
+    chips.push({ start: 0, end: 5, node: <CrewCommandChip key="crew" /> });
   for (const { start, end, skill, rawText } of matchInlineSkills(props.text, props.skills)) {
     chips.push({
       start,

@@ -1,3 +1,5 @@
+// oxlint-disable shadcn/no-unknown-classes -- Window control glyphs are styled in linuxGlass.css.
+import "./linuxGlass.css";
 import { type WindowControlsState } from "@t3tools/contracts";
 import { msg, useMessages } from "gt-react";
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
@@ -7,14 +9,6 @@ import { onWindowControlsOverlayGeometryChange } from "../lib/windowControlsOver
 const WCO_CLASS_NAME = "wco";
 const TITLEBAR_HEIGHT = "52px";
 const WINDOW_CONTROLS_INSET = "100px";
-const BUTTON_SIZE = 16;
-const NO_DRAG = "[-webkit-app-region:no-drag]";
-const TONES = {
-  close: "#fe6254",
-  minimize: "#fdc92d",
-  maximize: "#28d33f",
-} as const;
-
 interface WindowControlsOverlayLike {
   readonly visible: boolean;
 }
@@ -82,8 +76,10 @@ export function LinuxWindowControls() {
       priority: root.style.getPropertyPriority(name),
     }));
     root.classList.add(WCO_CLASS_NAME);
+    root.dataset.t3glass = "1";
     for (const [name, value] of Object.entries(overrides)) root.style.setProperty(name, value);
     return () => {
+      delete root.dataset.t3glass;
       root.classList.toggle(WCO_CLASS_NAME, hadClass || windowControlsOverlayVisible());
       for (const { name, value, priority } of previous)
         root.style.setProperty(name, value, priority);
@@ -94,67 +90,56 @@ export function LinuxWindowControls() {
   if (!active || bridge === undefined) return null;
 
   const renderButton = (
-    tone: keyof typeof TONES,
+    tone: "close" | "minimize" | "maximize",
     label: string,
-    onClick: () => void,
-    symbol: "close" | "minimize" | "maximize" | "restore",
+    glyph: React.ReactNode,
   ) => (
     <button
       type="button"
       aria-label={label}
       tabIndex={-1}
-      onClick={onClick}
-      className={`group flex cursor-default items-center justify-center rounded-full transition-transform duration-75 active:scale-[.93] ${NO_DRAG}`}
-      style={{
-        width: BUTTON_SIZE,
-        height: BUTTON_SIZE,
-        backgroundColor: state.focused ? TONES[tone] : "#8b8b8b",
-      }}
+      data-wc={tone}
+      className="t3-mac-wc-btn"
+      onMouseDown={(event) => event.preventDefault()}
+      onDoubleClick={(event) => event.stopPropagation()}
+      onClick={() => void bridge.windowControl(tone === "maximize" ? "toggle-maximize" : tone)}
     >
-      <svg
-        width={8}
-        height={8}
-        viewBox="0 0 8 8"
-        aria-hidden="true"
-        className="opacity-0 group-hover:opacity-70"
-        style={{ stroke: "#3b1c15", strokeWidth: 1.2, fill: "none" }}
-      >
-        {symbol === "close" ? <path d="M1 1 L7 7 M7 1 L1 7" /> : null}
-        {symbol === "minimize" ? <path d="M1 4 H7" /> : null}
-        {symbol === "maximize" ? <rect x="1.2" y="1.2" width="5.6" height="5.6" /> : null}
-        {symbol === "restore" ? (
-          <>
-            <rect x="0.9" y="2.4" width="4.7" height="4.7" />
-            <path d="M2.4 0.9 H7.1 V5.6" />
-          </>
-        ) : null}
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <circle cx="8" cy="8" r="7" className="wc-ring" />
+        <circle cx="8" cy="8" r="6.5" className="wc-fill" />
+        {glyph}
       </svg>
     </button>
   );
-
   return (
-    <div
-      className={`fixed z-[2147483640] flex items-center gap-2 ${NO_DRAG}`}
-      style={{ top: 10, right: 12 }}
-    >
-      {renderButton(
-        "close",
-        m(msg("Close window")),
-        () => void bridge.windowControl("close"),
-        "close",
-      )}
-      {renderButton(
-        "minimize",
-        m(msg("Minimize window")),
-        () => void bridge.windowControl("minimize"),
-        "minimize",
-      )}
-      {renderButton(
-        "maximize",
-        state.maximized ? m(msg("Restore window")) : m(msg("Maximize window")),
-        () => void bridge.windowControl("toggle-maximize"),
-        state.maximized ? "restore" : "maximize",
-      )}
+    <div id="t3-mac-window-controls" data-focused={state.focused ? "1" : "0"}>
+      <div className="t3-mac-wc-group">
+        {renderButton(
+          "minimize",
+          m(msg("Minimize window")),
+          <rect x="4" y="7" width="8" height="2" rx="1" ry="1" className="wc-glyph" />,
+        )}
+        {renderButton(
+          "maximize",
+          state.maximized ? m(msg("Restore window")) : m(msg("Maximize window")),
+          <path
+            className="wc-glyph"
+            d={
+              state.maximized
+                ? "M8 3.414V7c0 .416.585 1 1 1h3.586zM8 12.586V9c0-.416-.585-1-1-1H3.414z"
+                : "M6.414 5L11 9.586V6c0-.416-.585-1-1-1zm-1.414 1.414V10c0 .416.585 1 1 1h3.586z"
+            }
+          />,
+        )}
+        {renderButton(
+          "close",
+          m(msg("Close window")),
+          <path
+            className="wc-glyph"
+            d="M5.172 5.172a1 1 0 0 0 0 1.414L6.586 8 5.172 9.414a1 1 0 1 0 1.414 1.414L8 9.414l1.414 1.414a1 1 0 0 0 1.414-1.414L9.414 8l1.414-1.414a1 1 0 0 0-1.414-1.414L8 6.586 6.586 5.172a1 1 0 0 0-1.414 0z"
+          />,
+        )}
+      </div>
     </div>
   );
 }

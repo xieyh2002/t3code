@@ -1,4 +1,5 @@
 // oxlint-disable shadcn/no-unknown-classes -- These component classes are defined in capsule.css.
+import type { createModelCapsule } from "../../../../vendor/model-capsule/model_capsule.d.ts";
 import { RegistryContext } from "@effect/atom-react";
 import { ProviderInstanceId } from "@t3tools/contracts";
 import {
@@ -10,6 +11,7 @@ import { BoltIcon, CheckIcon, ChevronDownIcon, OrbitIcon } from "lucide-react";
 import {
   cloneElement,
   useContext,
+  useLayoutEffect,
   useRef,
   useState,
   type ComponentProps,
@@ -186,6 +188,16 @@ function ThreadModelCapsule(props: Props & { traitsInput: TraitsSelectionInput }
       props.getModelDisabledReason(ProviderInstanceId.make(id), slug),
   };
 
+  if (window.desktopBridge) {
+    return (
+      <>
+        <ComposerLeadingControls {...props} />
+        <DesktopCapsule host={host} open={props.modelPickerOpen} />
+        {props.nativePicker}
+      </>
+    );
+  }
+
   const view = buildCapsuleViewModel(host, props.modelPickerOpen ? viewedInstanceId : null, {
     triggerOnly: !props.modelPickerOpen,
   });
@@ -307,6 +319,7 @@ function ThreadModelCapsule(props: Props & { traitsInput: TraitsSelectionInput }
               }}
               size={props.composerControlsCollapsed ? "xs" : "sm"}
               className="t3c-trigger"
+              aria-label={view.trigger.modelName || gt`Choose model`}
               data-chat-provider-model-picker="true"
               data-composer-shortcut={props.nativePicker.props.triggerShortcuts}
               disabled={view.trigger.disabled}
@@ -466,4 +479,36 @@ function ThreadModelCapsule(props: Props & { traitsInput: TraitsSelectionInput }
       </Popover>
     </>
   );
+}
+
+const loadDesktopCapsule = () => import("../../../../vendor/model-capsule/model_capsule.js");
+
+function DesktopCapsule({ host, open }: { host: BridgeHost; open: boolean }) {
+  const anchor = useRef<HTMLSpanElement>(null);
+  const capsule = useRef<ReturnType<typeof createModelCapsule> | null>(null);
+  const latest = useRef({ ...host, modelPickerOpen: open });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keep the original desktop popover synchronized with the provider catalog.
+  useLayoutEffect(() => {
+    latest.current = { ...host, modelPickerOpen: open };
+    capsule.current?.sync(latest.current);
+  }, [host, open]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The desktop capsule owns a shadow root and native event listeners.
+  useLayoutEffect(() => {
+    const container = anchor.current?.parentElement;
+    if (!container) return;
+    let disposed = false;
+    void loadDesktopCapsule()
+      .then(({ createModelCapsule }) => {
+        if (!disposed) capsule.current = createModelCapsule(container, latest.current);
+      })
+      .catch(() => {
+        // The built-in picker stays usable when the optional desktop chunk cannot load.
+      });
+    return () => {
+      disposed = true;
+      capsule.current?.dispose();
+      capsule.current = null;
+    };
+  }, []);
+  return <span ref={anchor} hidden />;
 }

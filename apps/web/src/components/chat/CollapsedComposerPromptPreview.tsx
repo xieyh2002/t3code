@@ -24,7 +24,7 @@ import type {
 import { ContextChip, ContextChipLabel } from "../ContextChip";
 import { ContextChipShell } from "../contextChipParts";
 import { PierreEntryIcon } from "./PierreEntryIcon";
-import { SkillChipIcon } from "./SkillInlineText";
+import { CrewCommandChip, SkillChipIcon } from "./SkillInlineText";
 
 type Theme = "light" | "dark";
 
@@ -111,6 +111,7 @@ export function CollapsedComposerPromptPreview(props: {
         );
       }
       case "skill": {
+        if (segment.name === "/crew") return <CrewCommandChip key={key} />;
         const skill = props.skills.find(
           (candidate) => candidate.name === segment.name && isProviderSkillUserInvocable(candidate),
         );

@@ -635,7 +635,7 @@ export const makeTarballUpdater = (options: TarballUpdaterOptions) => {
         });
       },
     ),
-    checkForUpdates: Effect.suspend(() => {
+    checkForUpdates: Effect.fn("TarballUpdater.checkForUpdates")(() => {
       const channel = state.channel;
       return Effect.tryPromise({
         try: async () => {

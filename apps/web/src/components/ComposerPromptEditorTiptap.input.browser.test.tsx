@@ -333,6 +333,16 @@ it.each(["Check why __init__ is called twice"])(
   },
 );
 
+it("将开头的 /crew 显示为带图标的标签并保留发送文本", async () => {
+  const value = "/crew 检查构建";
+  await using screen = await mountEditor(value);
+  expect(screen.editor.state.doc.textContent).toBe(" 检查构建");
+  expect(screen.container.querySelector(".tiptap svg")).not.toBeNull();
+  expect(serializeEditorDoc(screen.editor.state.doc).value).toBe(value);
+  await using path = await mountEditor("/crew/file");
+  expect(path.editor.state.doc.textContent).toBe("/crew/file");
+});
+
 it("keeps unknown dollar names editable when restoring and pasting a draft", async () => {
   const value = "echo $HOME $PATH $anything $notaskill $20 $20k $babysit ";
   await using screen = await mountEditor(value, true, [babysit]);

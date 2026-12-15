@@ -1,3 +1,4 @@
+import { ComposerFooterModeControls } from "./ComposerFooterControls";
 import { copySnapshot } from "./copySnapshot";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { recordingFile } from "../files/voiceWaveform";
@@ -2513,6 +2514,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return;
     }
     if (item.type === "slash-command") {
+      if (item.command === "crew") {
+        if (
+          applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "/crew ", {
+            expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
+          })
+        ) {
+          setComposerHighlightedItemId(null);
+        }
+        return;
+      }
       if (item.command === "model") {
         const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
           expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
@@ -3213,6 +3224,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         composerControlsCollapsed={composerControlsCollapsed}
         effortDisplay={settings.effortDisplay}
         permissionsShownInStrip={props.permissionsShownInStrip}
+        permissionsAtAttachment={!composerControlsCollapsed}
         composerControlsHidden={composerMenusClosed}
         restingHiddenBlockCount={restingHiddenBlockCount}
         iconOnlyBlockCount={iconOnlyBlockCount}
@@ -4458,12 +4470,31 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onRemoveFile={removeComposerFileFromDraft}
       />
     ) : null;
-  const composerAttachButton = showComposerAttachAction ? (
+  const attachAction = showComposerAttachAction ? (
     <ComposerAttachButton
       onOpenPicker={() => composerAttachInputRef.current?.click()}
       onPickFolder={canPickLocalFolder ? pickComposerFolderStable : undefined}
     />
   ) : null;
+  const composerAttachButton =
+    !composerControlsCollapsed && compatibleRuntimeModeOptions.length > 0 ? (
+      <div data-t3-permission-slot="" className="flex shrink-0 items-center gap-1">
+        {attachAction}
+        <RuntimeModeLimitsTargetContext value={runtimeModeLimitsFor}>
+          <ComposerFooterModeControls
+            runtimeMode={compatibleRuntimeMode}
+            runtimeModeOptions={compatibleRuntimeModeOptions}
+            onRuntimeModeChange={handleRuntimeModeChange}
+            size="sm"
+            accessDisplay="label"
+            hidden={composerMenusClosed}
+            emphasized={compatibleRuntimeMode !== props.defaultRuntimeMode}
+          />
+        </RuntimeModeLimitsTargetContext>
+      </div>
+    ) : (
+      attachAction
+    );
   // Resolved outside the footer's JSX: inline, the prompt becomes a dependency of the whole footer and every typed character rebuilds it.
   const alternateSendShortcutLabel = shortcutLabelForCommand(
     keybindings,

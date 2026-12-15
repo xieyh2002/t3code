@@ -2222,7 +2222,8 @@ function hastClassName(node: HastElement): string | undefined {
 function hastTextHasChip(node: HastElement, skills: ReadonlyArray<ServerProviderSkill>): boolean {
   return node.children.some((child) =>
     child.type === "text"
-      ? (skills.length > 0 && !matchInlineSkills(child.value, skills).next().done) ||
+      ? /^\/crew(?:\s|$)/.test(child.value) ||
+        (skills.length > 0 && !matchInlineSkills(child.value, skills).next().done) ||
         collectComposerModelMentions(child.value).length > 0
       : child.type === "element" &&
         child.tagName !== "code" &&

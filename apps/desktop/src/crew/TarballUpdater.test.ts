@@ -353,7 +353,7 @@ describe("TarballUpdater", () => {
         });
         yield* useGenericFeed(updater, server.url);
 
-        yield* updater.service.checkForUpdates;
+        yield* updater.service.checkForUpdates(false);
 
         assert.include(events.names, "checking-for-update");
         assert.include(events.names, "update-available");
@@ -378,7 +378,7 @@ describe("TarballUpdater", () => {
             const updater = makeUpdater({ root, resourcesPath });
             const events = recordEvents(updater);
             yield* useGenericFeed(updater, server.url);
-            yield* updater.service.checkForUpdates;
+            yield* updater.service.checkForUpdates(false);
             return events;
           });
 
@@ -401,12 +401,12 @@ describe("TarballUpdater", () => {
         const events = recordEvents(updater);
         yield* useGenericFeed(updater, server.url);
 
-        yield* updater.service.checkForUpdates;
+        yield* updater.service.checkForUpdates(false);
         assert.include(events.names, "update-not-available");
         assert.isFalse(yield* updater.service.allowDowngrade);
 
         yield* updater.service.setAllowDowngrade(true);
-        yield* updater.service.checkForUpdates;
+        yield* updater.service.checkForUpdates(false);
         assert.include(events.names, "update-available");
       }),
     ),
@@ -439,7 +439,7 @@ describe("TarballUpdater", () => {
         const events = recordEvents(updater);
         yield* useGenericFeed(updater, server.url);
 
-        yield* updater.service.checkForUpdates;
+        yield* updater.service.checkForUpdates(false);
         yield* updater.service.downloadUpdate;
 
         const progress = events.payloads.get("download-progress") ?? [];
@@ -503,7 +503,7 @@ describe("TarballUpdater", () => {
         const updater = makeUpdater({ root, resourcesPath });
         yield* useGenericFeed(updater, server.url);
 
-        yield* updater.service.checkForUpdates;
+        yield* updater.service.checkForUpdates(false);
         const exit = yield* Effect.exit(updater.service.downloadUpdate);
         assert.isTrue(Exit.isFailure(exit));
         if (Exit.isFailure(exit)) {
@@ -538,7 +538,7 @@ describe("TarballUpdater", () => {
           },
         });
         yield* useGenericFeed(updater, server.url);
-        yield* updater.service.checkForUpdates;
+        yield* updater.service.checkForUpdates(false);
         yield* updater.service.downloadUpdate;
 
         yield* Effect.promise(() =>
@@ -571,7 +571,7 @@ describe("TarballUpdater", () => {
           ),
         );
         const updater = makeUpdater({ root, resourcesPath });
-        yield* updater.service.checkForUpdates;
+        yield* updater.service.checkForUpdates(false);
         assert.equal(server.requests[0], `/${TARBALL_MANIFEST_FILE}`);
       }),
     ),
@@ -591,7 +591,7 @@ describe("TarballUpdater", () => {
         });
         const updater = makeUpdater({ root, resourcesPath, installRoot: null });
         yield* useGenericFeed(updater, server.url);
-        yield* updater.service.checkForUpdates;
+        yield* updater.service.checkForUpdates(false);
         yield* updater.service.downloadUpdate;
         const exit = yield* Effect.exit(
           updater.service.quitAndInstall({ isSilent: false, isForceRunAfter: true }),
@@ -828,7 +828,7 @@ describe("TarballUpdater hardening", () => {
         });
         const updater = makeUpdater({ root, resourcesPath });
         yield* useGenericFeed(updater, server.url);
-        yield* updater.service.checkForUpdates;
+        yield* updater.service.checkForUpdates(false);
         yield* updater.service.downloadUpdate;
 
         const exit = yield* Effect.exit(
@@ -865,7 +865,7 @@ describe("TarballUpdater hardening", () => {
         });
         const updater = makeUpdater({ root, resourcesPath });
         yield* useGenericFeed(updater, server.url);
-        yield* updater.service.checkForUpdates;
+        yield* updater.service.checkForUpdates(false);
         yield* updater.service.downloadUpdate;
 
         const exit = yield* Effect.exit(
@@ -901,7 +901,7 @@ describe("TarballUpdater hardening", () => {
           },
         });
         yield* useGenericFeed(updater, server.url);
-        yield* updater.service.checkForUpdates;
+        yield* updater.service.checkForUpdates(false);
         yield* updater.service.downloadUpdate;
 
         const held = yield* Effect.promise(() => TarballInstall.acquireInstallLock({ root }));
@@ -953,7 +953,7 @@ describe("TarballUpdater hardening", () => {
           },
         });
         yield* useGenericFeed(updater, server.url);
-        yield* updater.service.checkForUpdates;
+        yield* updater.service.checkForUpdates(false);
         yield* updater.service.downloadUpdate;
 
         const exit = yield* Effect.exit(
@@ -991,7 +991,7 @@ describe("TarballUpdater hardening", () => {
           },
         });
         yield* useGenericFeed(updater, server.url);
-        yield* updater.service.checkForUpdates;
+        yield* updater.service.checkForUpdates(false);
         yield* updater.service.downloadUpdate;
         const current = NodePath.join(root, "current");
         const original = NodePath.join(root, NEXT_VERSION, "original");
@@ -1047,7 +1047,7 @@ describe("TarballUpdater hardening", () => {
 
         const updater = makeUpdater({ root, resourcesPath });
         yield* useGenericFeed(updater, server.url);
-        yield* updater.service.checkForUpdates;
+        yield* updater.service.checkForUpdates(false);
         yield* updater.service.downloadUpdate;
         const exit = yield* Effect.exit(
           updater.service.quitAndInstall({ isSilent: false, isForceRunAfter: true }),
@@ -1093,7 +1093,7 @@ describe("TarballUpdater hardening", () => {
           },
         });
         yield* useGenericFeed(updater, server.url);
-        yield* updater.service.checkForUpdates;
+        yield* updater.service.checkForUpdates(false);
         yield* updater.service.downloadUpdate;
         yield* updater.service.quitAndInstall({ isSilent: false, isForceRunAfter: true });
         const second = yield* Effect.exit(
@@ -1145,7 +1145,7 @@ describe("TarballUpdater hardening", () => {
         });
         yield* useGenericFeed(repair, server.url);
         yield* repair.service.setAllowDowngrade(true);
-        yield* repair.service.checkForUpdates;
+        yield* repair.service.checkForUpdates(false);
         yield* repair.service.downloadUpdate;
         yield* repair.service.quitAndInstall({ isSilent: false, isForceRunAfter: true });
         const marker = NodePath.join(target, ".pending-install");
@@ -1222,7 +1222,7 @@ describe("TarballUpdater hardening", () => {
         const nightly = makeUpdater({ root, resourcesPath });
         yield* useGenericFeed(nightly, server.url);
         yield* nightly.service.setChannel("nightly");
-        const nightlyExit = yield* Effect.exit(nightly.service.checkForUpdates);
+        const nightlyExit = yield* Effect.exit(nightly.service.checkForUpdates(false));
         assert.isTrue(Exit.isFailure(nightlyExit));
         if (Exit.isFailure(nightlyExit)) {
           assert.include(Cause.pretty(nightlyExit.cause), "only update from the stable channel");
@@ -1234,7 +1234,7 @@ describe("TarballUpdater hardening", () => {
         });
         const channelUpdater = makeUpdater({ root, resourcesPath });
         yield* useGenericFeed(channelUpdater, manifestChannel.url);
-        const channelExit = yield* Effect.exit(channelUpdater.service.checkForUpdates);
+        const channelExit = yield* Effect.exit(channelUpdater.service.checkForUpdates(false));
         assert.isTrue(Exit.isFailure(channelExit));
 
         const manifestArch = yield* startUpdateServer({
@@ -1243,7 +1243,7 @@ describe("TarballUpdater hardening", () => {
         });
         const archUpdater = makeUpdater({ root, resourcesPath });
         yield* useGenericFeed(archUpdater, manifestArch.url);
-        const archExit = yield* Effect.exit(archUpdater.service.checkForUpdates);
+        const archExit = yield* Effect.exit(archUpdater.service.checkForUpdates(false));
         assert.isTrue(Exit.isFailure(archExit));
         if (Exit.isFailure(archExit)) {
           assert.include(Cause.pretty(archExit.cause), "runs on x64");
@@ -1269,7 +1269,7 @@ describe("TarballUpdater hardening", () => {
         });
         const updater = makeUpdater({ root, resourcesPath });
         yield* useGenericFeed(updater, server.url);
-        yield* updater.service.checkForUpdates;
+        yield* updater.service.checkForUpdates(false);
         const exit = yield* Effect.exit(updater.service.downloadUpdate);
         assert.isTrue(Exit.isFailure(exit));
         const leftovers = yield* Effect.promise(() =>
@@ -1298,7 +1298,7 @@ describe("TarballUpdater hardening", () => {
             archive,
           });
           yield* useGenericFeed(updater, server.url);
-          yield* updater.service.checkForUpdates;
+          yield* updater.service.checkForUpdates(false);
           yield* updater.service.downloadUpdate;
         }
         const archives = (yield* Effect.promise(() =>

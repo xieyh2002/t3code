@@ -6,6 +6,7 @@ import { ContextUsageRing } from "./contextUsage/ContextUsageRing";
 
 type LeadingControlsProps = { hideContextUsageRing?: boolean } & Pick<
   ComponentProps<typeof ComposerControlsBar>,
+  | "permissionsAtAttachment"
   | "routeThreadRef"
   | "compatibleRuntimeMode"
   | "compatibleRuntimeModeOptions"
@@ -22,7 +23,7 @@ export function composerShortcuts(ownsModeShortcut: boolean) {
 export function ComposerLeadingControls(props: LeadingControlsProps) {
   const contextUsageRing = <ContextUsageRing threadRef={props.routeThreadRef} />;
   const inlineRuntimeMode =
-    props.compatibleRuntimeModeOptions.length > 0 ? (
+    !props.permissionsAtAttachment && props.compatibleRuntimeModeOptions.length > 0 ? (
       <ComposerFooterModeControls
         runtimeMode={props.compatibleRuntimeMode}
         runtimeModeOptions={props.compatibleRuntimeModeOptions}
