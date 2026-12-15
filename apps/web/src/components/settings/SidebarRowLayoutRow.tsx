@@ -202,7 +202,9 @@ export function ProjectSidebarRowLayoutRow({
         hasOverride ? (
           <SettingResetButton
             ariaLabel={resetLabel}
-            tooltip={resetLabel}
+            tooltip={gt({
+              context: "restore the default sidebar thread row layout for this project",
+            })`Use default`}
             onClick={() => saveProjectLayout(projectKey, null)}
           />
         ) : null
@@ -212,7 +214,7 @@ export function ProjectSidebarRowLayoutRow({
   );
 }
 
-export function SidebarRowLayoutDialog(props: {
+function SidebarRowLayoutDialog(props: {
   initialProjectKey?: string | null;
   trigger?: ReactNode;
   open?: boolean;
