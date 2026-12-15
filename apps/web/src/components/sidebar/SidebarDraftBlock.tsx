@@ -349,6 +349,7 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
   projectDisplayNameByKey: ReadonlyMap<string, string>;
   routeDraftId: string | null;
   layout: SidebarRowLayout;
+  layoutByProjectKey?: ReadonlyMap<string, SidebarRowLayout>;
   onNavigateToDraft: (draftId: DraftId) => void;
   onDraftContextMenu: (
     draftId: DraftId,
@@ -380,11 +381,12 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
   if (drafts.length === 0) {
     return null;
   }
-  const cardHeight = `${draftCardHeightRem(props.layout)}rem`;
+  const defaultCardHeight = `${draftCardHeightRem(props.layout)}rem`;
   return (
     <>
       {drafts.map(({ composer, draftId, session }) => {
         const projectKey = `${session.environmentId}:${session.projectId}`;
+        const layout = props.layoutByProjectKey?.get(projectKey);
         return (
           <SidebarDraftRow
             key={draftId}
@@ -398,7 +400,7 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
             projectDisplayName={props.projectDisplayNameByKey.get(projectKey) ?? null}
             isActive={draftId === props.routeDraftId}
             jumpLabel={props.jumpLabelByDraftId?.get(draftId) ?? null}
-            cardHeight={cardHeight}
+            cardHeight={layout ? `${draftCardHeightRem(layout)}rem` : defaultCardHeight}
             onNavigate={props.onNavigateToDraft}
             onDiscard={discardComposerDraft}
             onContextMenu={props.onDraftContextMenu}

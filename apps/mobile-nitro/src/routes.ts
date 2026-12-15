@@ -319,7 +319,7 @@ export type SettingsRoutes = {
   General: undefined;
   Language: undefined;
   Appearance: undefined;
-  ThreadRows: undefined;
+  ThreadRows: { readonly projectKey?: string } | undefined;
   NavigationTabs: undefined;
   Chat: undefined;
   Keyboard: undefined;

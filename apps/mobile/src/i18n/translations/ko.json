@@ -13273,5 +13273,13 @@
   "280f5129804c69ed": [["label"], " (선택 사항)"],
   "025dcc42eb22e58a": "마지막 메시지에서 스레드 열기",
   "3b2d9ef9d4799c03": "스레드 열기",
-  "a4b4399b75cd2179": "끝으로 이동하는 대신 마지막으로 보낸 메시지를 맨 위에, 답변을 그 아래에 표시합니다."
+  "a4b4399b75cd2179": "끝으로 이동하는 대신 마지막으로 보낸 메시지를 맨 위에, 답변을 그 아래에 표시합니다.",
+  "eb6e32b5c7e3deca": "Customized",
+  "fb0baf11f3ba880a": "Using default",
+  "524377bf302992ba": "Default (all projects)",
+  "d879d741fa1c71cf": "Projects without a custom layout use this layout.",
+  "e5e540a047f26634": ["Project scope: ", ["name"]],
+  "af7b2e8de4230e53": [["name"], " (archived)"],
+  "b1e45868f715722f": [["name"], " (customized)"],
+  "a02443e13b963bc2": "Use default"
 }

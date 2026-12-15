@@ -13,6 +13,7 @@ import {
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
+import { derivePhysicalProjectKey } from "@t3tools/client-runtime/state/project-grouping";
 import * as shelfHooks from "../state/olderSettledShelf";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -25,7 +26,7 @@ import {
   ThreadId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
+import { resolveSidebarRowLayout, serializeSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -38,7 +39,11 @@ import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { makeThreadFixture } from "../test-fixtures";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useNowMinute } from "../hooks/useNowMinute";
-import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
+import {
+  __setClientSettingsForTests,
+  getClientSettings,
+  persistClientSettingsPatch,
+} from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { I18nProvider } from "../i18n/I18nProvider";
 import {
@@ -1249,6 +1254,58 @@ describe("sidebar thread card layout", () => {
       await userEvent.hover(card);
       expect(overflowingParts(card), `${state} hovered`).toEqual([]);
     }
+  });
+
+  it("updates the inherited layout without changing a customized project's thread rows", async () => {
+    await using _viewport = await useDesktopViewport();
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    const customized = project("Customized project");
+    const inherited = project("Inherited project");
+    const customizedThread = { ...threadShell(customized.id, 1), branch: "customized-branch" };
+    const inheritedThread = { ...threadShell(inherited.id, 2), branch: "inherited-branch" };
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      sidebarRowLayoutOverrides: {
+        [derivePhysicalProjectKey(customized)]: serializeSidebarRowLayout(
+          resolveSidebarRowLayout({ bottom: ["branch:wide"] }),
+        ),
+      },
+    });
+    vi.mocked(useProjects).mockReturnValue([customized, inherited]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([customizedThread, inheritedThread]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: scopeProjectRef(customized.environmentId, customized.id),
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const card = (thread: EnvironmentThreadShell) =>
+      screen.getByTestId("sidebar-row-card").filter({ hasText: thread.title });
+    const customizedCard = card(customizedThread);
+    const inheritedCard = card(inheritedThread);
+    await expect.element(customizedCard.getByText(customizedThread.branch)).toBeVisible();
+    await expect.element(inheritedCard.getByText(inherited.title)).toBeVisible();
+    await expect.element(inheritedCard.getByText(inheritedThread.branch)).not.toBeInTheDocument();
+
+    await act(() =>
+      persistClientSettingsPatch({ sidebarRowLayout: { hidden: ["projectName"] } }, async () => {}),
+    );
+    await expect.element(inheritedCard.getByText(inherited.title)).not.toBeInTheDocument();
+    await expect.element(inheritedCard.getByText(inheritedThread.title)).toBeVisible();
+    await expect.element(customizedCard.getByText(customized.title)).toBeVisible();
+    await expect.element(customizedCard.getByText(customizedThread.branch)).toBeVisible();
   });
 
   it("shows the running subagents badge on a Working thread with no pending background tasks", async () => {

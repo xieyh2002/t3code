@@ -27,7 +27,7 @@ import {
   PullRequestMergeMethod,
   type SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
-import { ToolCallVisibility } from "@t3tools/contracts/settings";
+import { SidebarRowLayoutRecord, ToolCallVisibility } from "@t3tools/contracts/settings";
 import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
 import type { MobileFontId, MobileMonoFontId } from "../lib/fontFamilies";
 import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
@@ -191,6 +191,9 @@ export interface Preferences {
   readonly threadSwipes?: ThreadSwipePreferences;
   /** Thread list card layout, stored like the web client's `sidebarRowLayout`. */
   readonly threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
+  readonly threadRowLayoutOverrides?: Readonly<
+    Record<string, Readonly<Record<string, ReadonlyArray<string>>>>
+  >;
   readonly workingShelfEnabled?: boolean;
   readonly boringSidebarEnabled?: boolean;
   /** Set once the Labs page's unstable-features warning is accepted. */
@@ -259,6 +262,7 @@ export class MobilePreferencesStore extends Context.Service<
 const isReadAloudSettings = Schema.is(ReadAloudSettings);
 const isToolCallVisibility = Schema.is(ToolCallVisibility);
 const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
+const isThreadRowLayout = Schema.is(SidebarRowLayoutRecord);
 
 function sanitizePreferences(parsed: Preferences): Preferences {
   const preferences: {
@@ -308,6 +312,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     openThreadsAtLastUserMessage?: boolean;
     threadSwipes?: ThreadSwipePreferences;
     threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
+    threadRowLayoutOverrides?: Preferences["threadRowLayoutOverrides"];
     workingShelfEnabled?: boolean;
     boringSidebarEnabled?: boolean;
     labsWarningAccepted?: boolean;
@@ -508,6 +513,14 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.threadRowLayout = Object.fromEntries(
       Object.entries(parsed.threadRowLayout).flatMap(([line, ids]) =>
         Array.isArray(ids) ? [[line, ids.filter((id) => typeof id === "string")]] : [],
+      ),
+    );
+  }
+  const overrides = parsed.threadRowLayoutOverrides;
+  if (typeof overrides === "object" && overrides !== null && !Array.isArray(overrides)) {
+    preferences.threadRowLayoutOverrides = Object.fromEntries(
+      Object.entries(overrides).filter(
+        ([key, layout]) => key.trim() !== "" && isThreadRowLayout(layout),
       ),
     );
   }

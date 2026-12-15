@@ -63,7 +63,21 @@ const clientSettings: ClientSettings = {
   threadDetailsUsageEnabled: false,
   threadDetailsItems: {},
   threadDetailsOrder: [],
-  sidebarRowLayout: {},
+  sidebarRowLayout: {
+    top: ["projectIcon", "projectName", "title", "time"],
+    middle: [],
+    bottom: ["branch:wide"],
+    hidden: ["environment:wide"],
+  },
+  sidebarRowLayoutOverrides: {
+    "github.com/t3tools/t3code": {
+      top: ["projectIcon", "projectName", "time"],
+      middle: ["title:wrap"],
+      bottom: ["environment:wide", "agents"],
+      hidden: ["branch:wide"],
+      keep: ["middle", "bottom"],
+    },
+  },
   sidebarWorkingShelfEnabled: false,
   loadBalancingEnabled: false,
   loadBalancingWeights: { "environment-1": 75, "environment-2": 0 },
@@ -156,6 +170,51 @@ describe("DesktopClientSettings", () => {
 
           failRead = false;
           assert.deepEqual(yield* retryableSettings.get, Option.some(savedSettings));
+        }),
+      ),
+  );
+
+  it.effect(
+    "drops malformed project sidebar row layout overrides without failing client settings",
+    () =>
+      withClientSettings(
+        Effect.gen(function* () {
+          const environment = yield* DesktopEnvironment.DesktopEnvironment;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const settings = yield* DesktopClientSettings.DesktopClientSettings;
+          yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
+          yield* fileSystem.writeFileString(
+            environment.clientSettingsPath,
+            JSON.stringify({
+              sidebarRowLayout: {
+                top: ["projectIcon", "time"],
+                middle: ["title"],
+              },
+              sidebarRowLayoutOverrides: {
+                "github.com/t3tools/t3code": {
+                  top: ["projectIcon", "title"],
+                  keep: ["middle"],
+                },
+                "github.com/t3tools/broken-null": null,
+                "github.com/t3tools/broken-values": { top: [5] },
+              },
+            }),
+          );
+
+          const persisted = yield* settings.get;
+          assert.isTrue(Option.isSome(persisted));
+          if (Option.isSome(persisted)) {
+            assert.deepEqual(persisted.value.sidebarRowLayout, {
+              top: ["projectIcon", "time"],
+              middle: ["title"],
+            });
+            assert.deepEqual(persisted.value.sidebarRowLayoutOverrides, {
+              "github.com/t3tools/t3code": {
+                top: ["projectIcon", "title"],
+                keep: ["middle"],
+              },
+            });
+          }
         }),
       ),
   );

@@ -188,7 +188,7 @@ import {
   resolveThreadRouteTarget,
 } from "../threadRoutes";
 import type { SidebarThreadSummary } from "../types";
-import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
+import { resolveSidebarRowLayoutsForProjects } from "./sidebar/sidebarRowLayout";
 import { cn } from "~/lib/utils";
 import {
   buildDraftActionMenuItems,
@@ -890,7 +890,11 @@ function useSidebarLookups() {
   const serverConfigs = useServerConfigs();
   const providerEntriesByEnvironment = useAtomValue(sidebarProviderEntriesAtom);
   const projectGroups = useSidebarProjectGroups();
-  const groupingSettings = useClientSettings(selectProjectGroupingSettings);
+  const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
+  const storedRowLayout = useClientSettings((settings) => settings.sidebarRowLayout);
+  const storedRowLayoutOverrides = useClientSettings(
+    (settings) => settings.sidebarRowLayoutOverrides,
+  );
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const environmentLabelById = new Map(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
@@ -910,7 +914,7 @@ function useSidebarLookups() {
   const projectIconFallbacksByKey = new Map(
     buildProjectGroups({
       projects,
-      settings: groupingSettings,
+      settings: projectGroupingSettings,
       preferredEnvironmentId: primaryEnvironmentId,
       groupScratchProjects: true,
     }).flatMap((group) => {
@@ -923,6 +927,13 @@ function useSidebarLookups() {
       });
     }),
   );
+  const { defaultLayout: rowLayout, layoutByScopedProjectKey: rowLayoutByProjectKey } =
+    resolveSidebarRowLayoutsForProjects({
+      projects,
+      groupingSettings: projectGroupingSettings,
+      storedLayout: storedRowLayout,
+      storedOverrides: storedRowLayoutOverrides,
+    });
   return {
     projects,
     serverConfigs,
@@ -932,6 +943,9 @@ function useSidebarLookups() {
     projectByKey,
     projectDisplayNameByKey,
     projectIconFallbacksByKey,
+    projectGroupingSettings,
+    rowLayout,
+    rowLayoutByProjectKey,
   };
 }
 
@@ -991,6 +1005,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectByKey,
     projectDisplayNameByKey,
     projectIconFallbacksByKey,
+    projectGroupingSettings,
+    rowLayout,
+    rowLayoutByProjectKey,
   } = useSidebarLookups();
   const delegatedUnderParent = useDelegatedUnderParent();
   const router = useRouter();
@@ -1000,7 +1017,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
   const threadPopoutWindowsEnabled = useClientSettings((s) => s.threadPopoutWindowsEnabled);
-  const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const {
     settleThread,
     unsettleThread,
@@ -1069,7 +1085,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     (settings) => settings.sidebarProjectSortOrder === "manual",
   );
   const folderRowsMultiline = useClientSettings((settings) => settings.boringSidebarMultilineRows);
-  const storedRowLayout = useClientSettings((settings) => settings.sidebarRowLayout);
   const newThreadContext = useHandleNewThread();
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
@@ -1261,7 +1276,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const stayOnRouteThread = (threadKey: string) =>
     setDepartingThreadKey((current) => (current === threadKey ? null : current));
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
-  const rowLayout = resolveSidebarRowLayout(storedRowLayout);
   const scopedProjectGroups = revealWidensScope ? [] : chosenProjectGroups;
   const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
   const scopedProjectKeys = revealWidensScope ? null : chosenScopeProjectKeys;
@@ -3853,7 +3867,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               : null
                           }
                           activeGroup={outline?.active}
-                          layout={rowLayout}
+                          layout={
+                            rowLayoutByProjectKey.get(
+                              `${thread.environmentId}:${thread.projectId}`,
+                            ) ?? rowLayout
+                          }
                           section={section}
                           navigationParent={
                             outline?.id ??
@@ -3954,6 +3972,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         projectDisplayNameByKey={projectDisplayNameByKey}
                         routeDraftId={routeDraftIdForRows}
                         layout={rowLayout}
+                        layoutByProjectKey={rowLayoutByProjectKey}
                         onNavigateToDraft={navigateToDraft}
                         onDraftContextMenu={handleDraftContextMenu}
                       />,

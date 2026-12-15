@@ -148,7 +148,9 @@ export function SettingsTab() {
       <SettingsStack.Screen
         name="ThreadRows"
         component={StandardThreadRowsScreen}
-        getId={() => "ThreadRows"}
+        getId={({ params }) =>
+          params?.projectKey === undefined ? "default" : `project:${params.projectKey}`
+        }
         options={{ title: m(msg("Thread rows")) }}
       />
       <SettingsStack.Screen

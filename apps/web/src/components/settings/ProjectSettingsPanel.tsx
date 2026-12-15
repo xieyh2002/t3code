@@ -58,6 +58,7 @@ import { ProjectActionsSettings } from "./ProjectActionsSettings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ProjectRepositoriesSettings } from "./ProjectRepositoriesSettings";
 import { ProjectWorktreeLayoutSettings } from "./ProjectWorktreeLayoutSettings";
+import { ProjectSidebarRowLayoutRow } from "./SidebarRowLayoutRow";
 import {
   defaultProjectIcon,
   hasDefaultProjectIcon,
@@ -648,6 +649,7 @@ function ProjectDetail({
               </div>
             }
           />
+          <ProjectSidebarRowLayoutRow projectGroup={group} />
           {canOrganize ? (
             <>
               <SettingsRow

@@ -20972,8 +20972,6 @@
     },
     " włączonych"
   ],
-  "f9f538bd9cc68303": "Wybierz, co i gdzie pokazują karty wątków na pasku bocznym.",
-  "333f3ccf5decfe2b": "Przywróć domyślny układ wierszy wątków na pasku bocznym",
   "5493cf82a84deb83": ["Usunięto: ", ["item"], "."],
   "003cad5b2c49ed2b": [
     "Przeniesiono ",
@@ -25604,5 +25602,23 @@
   "9915572f1f5d2fac": ["Do tej pory zostało ", ["timeLeft"], "%"],
   "1c882890d60a10ff": "Przywraca",
   "a00e74aaa421c524": "zostało",
-  "aaece382549a115a": [["name"], ": wykorzystano ", ["used"], "%"]
+  "aaece382549a115a": [["name"], ": wykorzystano ", ["used"], "%"],
+  "d33a19a2d454ac94": "Reset the default thread row layout",
+  "f6457bbffe30270e": "Use the default thread row layout for this project",
+  "2cf5aa894c3b2040": "This project uses a custom layout.",
+  "cb74baae333debe7": "This project uses the default layout.",
+  "a42411490d18b2ec": "Choose the default thread row layout or customize it for a project.",
+  "f9915276afbef021": "Some projects use custom layouts.",
+  "5acaf61225717fe3": "Use default",
+  "524377bf302992ba": "Default (all projects)",
+  "23844d82c150bc5e": "Unavailable project",
+  "e5e540a047f26634": ["Project scope: ", ["name"]],
+  "b1e45868f715722f": [["name"], " (customized)"],
+  "507749e319dd6866": "Archived",
+  "2006d3c13e1679ae": "Customized",
+  "b198fe4473a3b844": "Projects without a custom layout use this layout.",
+  "e0968d38664a0fe1": "Using default",
+  "16256ec230b1336d": "No matches found.",
+  "20b719053e34f573": "sidebar layout per project project override default all projects",
+  "52c31c7e501fa227": "Use default"
 }

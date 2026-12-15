@@ -60,7 +60,7 @@ import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-gro
 import { createThreadRowProviderInstanceResolver } from "@t3tools/client-runtime/state/thread-provider-instance";
 import {
   MOBILE_DEFAULT_STORED_LAYOUT,
-  resolveSidebarRowLayout,
+  resolveSidebarRowLayoutsForProjects,
   withoutSidebarRowItem,
 } from "@t3tools/client-runtime/thread-row-layout";
 import {
@@ -1116,13 +1116,25 @@ function ChatsContent() {
     () => createThreadRowProviderInstanceResolver(providersByEnvironmentId),
     [providersByEnvironmentId],
   );
-  const threadRowLayout = useMemo(
+  const { defaultLayout, layoutByScopedProjectKey } = useMemo(
     () =>
-      withoutSidebarRowItem(
-        resolveSidebarRowLayout(preferences.threadRowLayout, MOBILE_DEFAULT_STORED_LAYOUT),
-        "terminals",
-      ),
-    [preferences.threadRowLayout],
+      resolveSidebarRowLayoutsForProjects({
+        projects,
+        groupingSettings: {
+          sidebarProjectGroupingMode: projectGroupingMode,
+          sidebarProjectGroupingOverrides: {},
+        },
+        storedLayout: preferences.threadRowLayout,
+        storedOverrides: preferences.threadRowLayoutOverrides,
+        defaults: MOBILE_DEFAULT_STORED_LAYOUT,
+        transform: (layout) => withoutSidebarRowItem(layout, "terminals"),
+      }),
+    [
+      projects,
+      projectGroupingMode,
+      preferences.threadRowLayout,
+      preferences.threadRowLayoutOverrides,
+    ],
   );
   const syncingEnvironmentIds = useAtomValue(staleThreadRowEnvironmentIdsAtom);
   const contextFor = useCallback(
@@ -1160,7 +1172,7 @@ function ChatsContent() {
           : undefined,
         searchQuery: rowSearchQuery,
         threadSwipes: preferences.threadSwipes,
-        rowLayout: threadRowLayout,
+        rowLayout: layoutByScopedProjectKey.get(projectKey) ?? defaultLayout,
         selected: selectedThreadKey === `${environmentId}:${thread.id}`,
         selectionMode,
         multiSelected: selectedThreadKeys?.has(`${environmentId}:${thread.id}`) ?? false,
@@ -1186,7 +1198,8 @@ function ChatsContent() {
       layout.contentOnlyThreadKeys,
       searchMatches,
       rowSearchQuery,
-      threadRowLayout,
+      defaultLayout,
+      layoutByScopedProjectKey,
       preferences.threadSwipes,
       selectedThreadKey,
       selectionMode,

@@ -289,6 +289,7 @@ const Preferences = Schema.Struct({
   hiddenNavigationTabs: Schema.Array(NavigationTabSchema),
   threadSwipes: ThreadSwipePreferences,
   threadRowLayout: ThreadRowLayoutSchema,
+  threadRowLayoutOverrides: Schema.Record(Schema.String, ThreadRowLayoutSchema),
   connectionTracesEnabled: Schema.Boolean,
   threadListWorkingShelfExpanded: Schema.Boolean,
   threadListCollapsedProjectFolders: Schema.Array(Schema.String),
@@ -356,6 +357,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   hiddenNavigationTabs: [],
   threadSwipes: DEFAULT_THREAD_SWIPES,
   threadRowLayout: {},
+  threadRowLayoutOverrides: {},
   connectionTracesEnabled: true,
   threadListWorkingShelfExpanded: false,
   threadListCollapsedProjectFolders: [],
@@ -379,6 +381,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Preferences));
+const decodeProjectThreadRowLayout = Schema.decodeUnknownOption(ThreadRowLayoutSchema);
 
 const fieldOr = <A>(schema: Schema.Schema<A>, value: unknown, fallback: A): A =>
   Schema.is(schema)(value) ? value : fallback;
@@ -394,6 +397,17 @@ function decodeThreadRowLayout(value: unknown): Readonly<Record<string, Readonly
     Object.entries(value as Record<string, unknown>).flatMap(([line, ids]) =>
       Array.isArray(ids) ? [[line, ids.filter((id): id is string => typeof id === "string")]] : [],
     ),
+  );
+}
+
+function decodeThreadRowLayoutOverrides(value: unknown): Preferences["threadRowLayoutOverrides"] {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
+  return Object.fromEntries(
+    Object.entries(value).flatMap(([key, raw]) => {
+      if (key.trim() === "") return [];
+      const layout = decodeProjectThreadRowLayout(raw);
+      return Option.isSome(layout) ? [[key, layout.value]] : [];
+    }),
   );
 }
 
@@ -516,6 +530,7 @@ export function decodePreferences(raw: string | undefined): Preferences {
     hiddenNavigationTabs: decodeNavigationTabs(record.hiddenNavigationTabs),
     threadSwipes: fieldOr(ThreadSwipePreferences, record.threadSwipes, DEFAULT_THREAD_SWIPES),
     threadRowLayout: decodeThreadRowLayout(record.threadRowLayout),
+    threadRowLayoutOverrides: decodeThreadRowLayoutOverrides(record.threadRowLayoutOverrides),
     connectionTracesEnabled: fieldOr(
       Schema.Boolean,
       record.connectionTracesEnabled,

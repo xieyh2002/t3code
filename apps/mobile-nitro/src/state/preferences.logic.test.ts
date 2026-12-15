@@ -43,6 +43,25 @@ describe("decodePreferences", () => {
     });
   });
 
+  it("keeps valid project layouts when neighboring overrides are invalid", () => {
+    const projectLayouts = {
+      "repo:github.com/t3/code": { top: ["title:wrap"], hidden: ["time"] },
+      "env-1:/other": { bottom: ["branch:wide"] },
+    };
+    const preferences = decodePreferences(
+      JSON.stringify({
+        threadRowLayoutOverrides: {
+          ...projectLayouts,
+          "": { top: ["title:wrap"] },
+          "malformed-line": { top: ["title:wrap", 2] },
+          "malformed-project": null,
+          "array-project": [],
+        },
+      }),
+    );
+    expect(preferences.threadRowLayoutOverrides).toEqual(projectLayouts);
+  });
+
   it("round-trips what it writes", () => {
     const preferences = {
       language: "de",
@@ -115,6 +134,15 @@ describe("decodePreferences", () => {
         bottom: ["branch:compact", "spacer", "agents"],
         hidden: ["projectName", "environment:wide", "pullRequest", "issues", "subagents"],
         keep: [],
+      },
+      threadRowLayoutOverrides: {
+        "repo:github.com/t3/code": {
+          top: ["projectIcon", "title:wrap", "time"],
+          middle: [],
+          bottom: ["environment:wide", "spacer", "pullRequest", "agents"],
+          hidden: ["projectName", "branch:wide", "terminals", "subagents", "issues"],
+          keep: ["middle", "bottom"],
+        },
       },
       connectionTracesEnabled: false,
       threadListWorkingShelfExpanded: true,

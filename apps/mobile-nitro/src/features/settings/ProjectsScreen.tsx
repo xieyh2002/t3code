@@ -12,6 +12,7 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { hasStoredSidebarRowLayout } from "@t3tools/client-runtime/thread-row-layout";
 import { msg, plural, part } from "gt-i18n";
 import { useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
@@ -20,6 +21,7 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import type { AddProjectRoutes, SettingsRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
+import { preferencesAtom } from "../../state/preferences.ts";
 import { projectEnvironment, projectGroupsAtom } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
@@ -113,6 +115,9 @@ export function ProjectScreen() {
 function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProject> }) {
   const navigation = useNavigation<Navigation>();
   const m = useMessages();
+  const hasOverride = useAtomValue(preferencesAtom, (preferences) =>
+    hasStoredSidebarRowLayout(preferences.threadRowLayoutOverrides[props.group.key]),
+  );
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const threads = useAtomValue(environmentThreadShells.threadShellsAtom);
   const members = props.group.members.map((member) => member.project);
@@ -200,6 +205,13 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
           busy={pending}
           disabled={trimmed === "" || trimmed === displayName || !members.every(connected)}
           onPress={() => void update({ title: trimmed })}
+        />
+        <GroupedRow
+          icon="text.alignleft"
+          title={m(msg("Thread rows"))}
+          detail={hasOverride ? m(msg("Customized")) : m(msg("Using default"))}
+          chevron
+          onPress={() => navigation.push("ThreadRows", { projectKey: props.group.key })}
         />
       </GroupedSection>
       <GroupedSection

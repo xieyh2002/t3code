@@ -345,6 +345,8 @@ const SETTINGS_SCREENS = {
   }),
   SettingsThreadRows: createNativeStackScreen({
     screen: SettingsThreadRowsRouteScreen,
+    getId: ({ params }) =>
+      params?.projectKey === undefined ? "default" : `project:${params.projectKey}`,
     linking: "settings/thread-rows",
     options: settingsPage(),
   }),
