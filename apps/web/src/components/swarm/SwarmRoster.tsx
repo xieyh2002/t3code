@@ -371,11 +371,11 @@ function MemberRow({
         onClick={onToggle}
       >
         <MemberBeeIcon name={member.name} preset={member.preset} status={member.status} />
-        <span className="min-w-0 truncate">{`@${member.name}`}</span>
-        <span className="hidden min-w-0 truncate text-xs text-muted-foreground @min-[520px]:inline">
+        <span className="max-w-36 shrink-0 truncate font-medium">{`@${member.name}`}</span>
+        <span className="hidden min-w-0 flex-1 truncate text-xs text-muted-foreground @min-[520px]:inline">
           {assignment}
         </span>
-        <span className="hidden min-w-0 truncate text-xs text-muted-foreground @min-[520px]:inline">
+        <span className="hidden max-w-24 min-w-0 truncate text-xs text-muted-foreground @min-[640px]:inline">
           {shortModel}
         </span>
         <span className="hidden shrink-0 text-xs text-muted-foreground tabular-nums @min-[520px]:inline">
