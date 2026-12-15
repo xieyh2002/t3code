@@ -76,7 +76,7 @@ import { act, fakeTimers, render } from "../../../test/render";
 import { member, message, snapshot, threadRef } from "./crew.test-fixtures";
 import CrewPanel, { CrewTabBadge } from "./CrewPanel";
 
-import { crewFooter, CrewEntryBarSlot } from "./entry";
+import { CrewHeaderSlot } from "./entry";
 import { crewChatEntry } from "./loadCrewChatEntry";
 
 const otherRef = { ...threadRef, environmentId: EnvironmentId.make("other") };
@@ -1857,11 +1857,14 @@ it.effect("在同会话记住旧服务缺少的模型和合流方法，并在重
 
 function chatEntries(
   registry: AtomRegistry.AtomRegistry,
-  { server = true, footer = true, panel = false, messageCount = 8 } = {},
+  { server = true, panel = false, messageCount = 8 } = {},
 ) {
   return (
     <RegistryContext.Provider value={registry}>
       <div style={{ position: "relative", width: 320 }}>
+        <div data-testid="crew-header">
+          <CrewHeaderSlot refKey={server ? { ...threadRef } : null} />
+        </div>
         <div aria-label="Chat timeline fixture" style={{ height: 220, overflowY: "auto" }}>
           <div>
             {Array.from({ length: messageCount }, (_, i) => (
@@ -1870,15 +1873,9 @@ function chatEntries(
               </p>
             ))}
           </div>
-          {footer && crewFooter(server ? { ...threadRef } : null)}
           <div style={{ height: 72 }} />
         </div>
-        <div
-          data-testid="crew-composer-overlay"
-          data-chat-composer-overlay="true"
-          style={{ position: "absolute", inset: "auto 0 0" }}
-        >
-          <CrewEntryBarSlot refKey={server ? { ...threadRef } : null} />
+        <div data-chat-composer-overlay="true" style={{ position: "absolute", inset: "auto 0 0" }}>
           <textarea aria-label="Chat draft fixture" style={{ height: 44 }} />
         </div>
       </div>
@@ -1903,11 +1900,8 @@ it.effect("草稿和无群线程不加载入口，有群后追加普通消息不
         performance
           .getEntriesByType("resource")
           .filter(({ name }) => name.includes("/CrewChatEntry.tsx"));
-      const footer = crewFooter(threadRef);
-      if (!footer) throw new Error("缺少页脚入口");
       // Count the render functions inside the real memo boundaries, excluding their parent.
-      using footerRender = vi.spyOn(footer.type as { type: ComponentType }, "type");
-      using barRender = vi.spyOn(CrewEntryBarSlot as unknown as { type: ComponentType }, "type");
+      using barRender = vi.spyOn(CrewHeaderSlot as unknown as { type: ComponentType }, "type");
       await using screen = await render(chatEntries(h.registry, { server: false }));
       expect(loadCrewChatEntry).toHaveBeenCalledTimes(0);
       expect(loads()).toHaveLength(0);
@@ -1921,18 +1915,13 @@ it.effect("草稿和无群线程不加载入口，有群后追加普通消息不
       expect(loads()).toHaveLength(0);
       h.external();
       h.registry.refresh(list);
-      await expect
-        .element(screen.getByTestId("crew-composer-overlay").getByRole("button"))
-        .toBeVisible();
+      await expect.element(screen.getByTestId("crew-header").getByRole("button")).toBeVisible();
       expect(loadCrewChatEntry).toHaveBeenCalledTimes(1);
       expect(loads()).toHaveLength(1);
-      expect(footerRender).toHaveBeenCalled();
       expect(barRender).toHaveBeenCalled();
-      footerRender.mockClear();
       barRender.mockClear();
       for (const messageCount of [9, 10, 11, 12])
         await screen.rerender(chatEntries(h.registry, { messageCount }));
-      expect(footerRender).not.toHaveBeenCalled();
       expect(barRender).not.toHaveBeenCalled();
     });
   }),
@@ -1966,7 +1955,6 @@ it.effect.each([false, true])("普通线程仅做一次发现，旧服务短路�
       expect(h.subscriptions()).toBe(0);
       expect(h.registry.getNodes().has(crewLive(threadRef, snapshot.crew.id))).toBe(false);
       expect(observer).not.toHaveBeenCalled();
-      expect(document.querySelector("[data-crew-entry-bar]")).toBeNull();
       await expect
         .element(screen.getByRole("button", { name: /^Open Crew/ }))
         .not.toBeInTheDocument();
@@ -1974,51 +1962,39 @@ it.effect.each([false, true])("普通线程仅做一次发现，旧服务短路�
   }),
 );
 
-it.effect("冷启动发现聊天入口，共享实时流并随可见性、撤读权和断线隐藏", () =>
+it.effect("冷启动发现聊天入口，共享实时流并随撤读权和断线隐藏", () =>
   Effect.gen(function* () {
     const h = yield* harness({ holdFirstFrame: true });
     yield* Effect.promise(async () => {
       useRightPanelStore.getState().closeSurface(threadRef, "crew");
       await using screen = await render(chatEntries(h.registry));
       const bar = screen
-        .getByTestId("crew-composer-overlay")
+        .getByTestId("crew-header")
         .getByRole("button", { name: /Open Crew · Plan the release · Working 1/ });
-      const footer = screen
-        .getByLabelText("Chat timeline fixture")
-        .getByRole("button", { name: /^Open Crew/ });
       await vi.waitFor(() => expect(h.opened.length - h.closed.length).toBe(1));
       await expect.element(bar).not.toBeInTheDocument();
-      await expect.element(footer).not.toBeInTheDocument();
       h.releaseSnapshot();
       await expect.element(bar).toBeVisible();
-      expect(document.querySelector("[data-crew-entry-bar]")).not.toBeNull();
       expect(h.listRequests()).toBe(1);
       expect(h.peak()).toBe(1);
 
       const scroller = screen.getByLabelText("Chat timeline fixture").element();
       scroller.scrollTop = scroller.scrollHeight;
-      await vi.waitFor(() => expect(document.querySelector("[data-crew-entry-bar]")).toBeNull());
-      await expect.element(footer).toBeVisible();
-
-      await screen.rerender(chatEntries(h.registry, { footer: false }));
-      await vi.waitFor(() =>
-        expect(document.querySelector("[data-crew-entry-bar]")).not.toBeNull(),
-      );
-      await expect.element(footer).not.toBeInTheDocument();
+      expect(bar.element().textContent).toBe("Crew");
+      await expect.element(bar).toBeVisible();
       await screen.getByLabelText("Chat draft fixture").fill("chat draft");
       await bar.click();
       await expect.element(screen.getByLabelText("Chat draft fixture")).toHaveValue("chat draft");
       await screen.rerender(chatEntries(h.registry, { panel: true }));
       await expect.element(screen.getByText(snapshot.overview.goalMarkdown)).toBeVisible();
-      expect(document.querySelector("[data-crew-entry-bar]")).toBeNull();
       expect(h.peak()).toBe(1);
       expect(h.opened.length - h.closed.length).toBe(1);
 
-      useRightPanelStore.getState().closeSurface(threadRef, "crew");
+      await expect.element(bar).toHaveAttribute("aria-pressed", "true");
+      await bar.click();
+      await expect.element(bar).toHaveAttribute("aria-pressed", "false");
       h.setOnline(false);
-      await expect.element(footer).not.toBeInTheDocument();
       await expect.element(bar).not.toBeInTheDocument();
-      await screen.rerender(chatEntries(h.registry, { footer: false }));
       h.setOnline(true);
       await expect.element(bar).toBeVisible();
       h.access([]);
@@ -2101,31 +2077,6 @@ it.effect("概览跳转重置看板筛选并聚焦，成员展开与搜索保留
   }),
 );
 
-it.effect("旧视口回调在页脚卸载重建后不能改写新一代可见性", () =>
-  Effect.gen(function* () {
-    const h = yield* harness();
-    yield* Effect.promise(async () => {
-      useRightPanelStore.getState().closeSurface(threadRef, "crew");
-      using observer = vi.spyOn(window, "IntersectionObserver");
-      await using screen = await render(chatEntries(h.registry));
-      const bar = screen.getByTestId("crew-composer-overlay").getByRole("button");
-      await expect.element(bar).toBeVisible();
-      const old = observer.mock.calls.at(-1)?.[0];
-      const instance = observer.mock.results.at(-1)?.value;
-      if (!old || !instance) throw new Error("缺少页脚观察器");
-      await screen.rerender(chatEntries(h.registry, { server: false }));
-      await expect.element(bar).not.toBeInTheDocument();
-      await screen.rerender(chatEntries(h.registry, { messageCount: 1 }));
-      const footer = screen.getByLabelText("Chat timeline fixture").getByRole("button");
-      await expect.element(footer).toBeVisible();
-      expect(observer.mock.calls.at(-1)?.[0]).not.toBe(old);
-      await act(() => old([], instance));
-      await expect.element(bar).not.toBeInTheDocument();
-      await expect.element(footer).toBeVisible();
-    });
-  }),
-);
-
 it.effect.each([false, true])("新会话首帧前拒绝旧快照及跨连接修复（修复中 %s）", (repair) =>
   Effect.gen(function* () {
     const h = yield* harness({ holdRepair: true, holdReconnect: true });
@@ -2152,7 +2103,7 @@ it.effect.each([false, true])("新会话首帧前拒绝旧快照及跨连接修�
       );
       await using screen = await render(chatEntries(h.registry, { panel: true }));
       const badge = screen.getByLabelText("Working: 1");
-      const bar = screen.getByTestId("crew-composer-overlay").getByRole("button");
+      const bar = screen.getByTestId("crew-header").getByRole("button");
       const stop = screen.getByRole("button", { name: "Emergency stop" });
       await expect.element(bar).toBeVisible();
       await expect.element(stop).toBeEnabled();
@@ -2192,18 +2143,16 @@ it.effect.each([false, true])("新会话首帧前拒绝旧快照及跨连接修�
   }),
 );
 
-it.effect("跳号修复挂起时双入口和角标消失，面板禁写并立即停止回放，修复后沿原流恢复", () =>
+it.effect("跳号修复挂起时标题栏入口和角标消失，面板禁写并立即停止回放，修复后沿原流恢复", () =>
   Effect.gen(function* () {
     const h = yield* harness({ holdRepair: true, messages: [message(0), message(1)] });
     yield* Effect.promise(async () => {
       useRightPanelStore.getState().closeSurface(threadRef, "crew");
       await using screen = await render(chatEntries(h.registry, { panel: true }));
-      const bar = screen.getByTestId("crew-composer-overlay").getByRole("button");
-      const footer = screen.getByLabelText("Chat timeline fixture").getByRole("button");
+      const bar = screen.getByTestId("crew-header").getByRole("button");
       const badge = screen.getByLabelText("Working: 1");
       const stop = screen.getByRole("button", { name: "Emergency stop" });
       await expect.element(bar).toBeVisible();
-      await expect.element(footer).toBeInTheDocument();
       await expect.element(badge).toBeInTheDocument();
       await bar.click();
       await screen.getByRole("tab", { name: "Graph" }).click();
@@ -2229,7 +2178,6 @@ it.effect("跳号修复挂起时双入口和角标消失，面板禁写并立即
       }
       await expect.element(play).toBeDisabled();
       await expect.element(bar).not.toBeInTheDocument();
-      await expect.element(footer).not.toBeInTheDocument();
       await expect.element(badge).not.toBeInTheDocument();
       expect(screen.container.querySelector("header")?.textContent).not.toContain("Live");
       await expect.element(stop).toBeDisabled();
@@ -2242,7 +2190,6 @@ it.effect("跳号修复挂起时双入口和角标消失，面板禁写并立即
       await expect.element(play).toBeDisabled();
       h.releaseRepair();
       await expect.element(play).toBeEnabled();
-      await expect.element(footer).toBeInTheDocument();
       await expect.element(badge).toBeInTheDocument();
       await expect.element(stop).toBeEnabled();
       await screen.getByRole("tab", { name: "Board", exact: true }).click();

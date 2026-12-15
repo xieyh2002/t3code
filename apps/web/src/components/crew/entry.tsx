@@ -77,56 +77,31 @@ const ChatEntry = lazy(() =>
   }),
 );
 
-type Placement = "footer" | "bar";
-
-function CrewEntrySlot({
-  environmentId,
-  threadId,
-  placement,
-}: ScopedThreadRef & { placement: Placement }) {
+function CrewEntrySlot({ environmentId, threadId }: ScopedThreadRef) {
   const online = useCrewOnline(environmentId);
   const allowed = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const session = useAtomValue(crewSession(environmentId));
   const flags = useAtomValue(crewCapabilities(environmentId));
   return online && allowed && !session.removed && !flags.subscribeUnsupported ? (
-    <DiscoveredCrewEntry threadRef={{ environmentId, threadId }} placement={placement} />
+    <DiscoveredCrewEntry threadRef={{ environmentId, threadId }} />
   ) : null;
 }
 
-function DiscoveredCrewEntry({
-  threadRef,
-  placement,
-}: {
-  threadRef: ScopedThreadRef;
-  placement: Placement;
-}) {
+function DiscoveredCrewEntry({ threadRef }: { threadRef: ScopedThreadRef }) {
   const { current, query } = useCrewList(threadRef);
   if (!current || !query.isSuccess) return null;
   return (
     <RenderErrorBoundary resetKeys={[threadRef.environmentId, current.id]} fallback={null}>
       <Suspense fallback={null}>
-        <ChatEntry threadRef={threadRef} crewId={current.id} placement={placement} />
+        <ChatEntry threadRef={threadRef} crewId={current.id} />
       </Suspense>
     </RenderErrorBoundary>
   );
 }
 
-const CrewEntryFooterSlot = memo(
-  function CrewEntryFooterSlot({ threadRef }: { threadRef: ScopedThreadRef }) {
-    return <CrewEntrySlot {...threadRef} placement="footer" />;
-  },
-  (previous, next) =>
-    previous.threadRef.environmentId === next.threadRef.environmentId &&
-    previous.threadRef.threadId === next.threadRef.threadId,
-);
-
-export function crewFooter(threadRef: ScopedThreadRef | null) {
-  return threadRef === null ? null : <CrewEntryFooterSlot threadRef={threadRef} />;
-}
-
-export const CrewEntryBarSlot = memo(
-  function CrewEntryBarSlot({ refKey }: { refKey: ScopedThreadRef | null }) {
-    return refKey === null ? null : <CrewEntrySlot {...refKey} placement="bar" />;
+export const CrewHeaderSlot = memo(
+  function CrewHeaderSlot({ refKey }: { refKey: ScopedThreadRef | null }) {
+    return refKey === null ? null : <CrewEntrySlot {...refKey} />;
   },
   (previous, next) =>
     previous.refKey?.environmentId === next.refKey?.environmentId &&
