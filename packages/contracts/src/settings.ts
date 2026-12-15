@@ -104,6 +104,9 @@ export const SidebarProjectGroupingMode = Schema.Literals([
 ]);
 export type SidebarProjectGroupingMode = typeof SidebarProjectGroupingMode.Type;
 const DEFAULT_SIDEBAR_PROJECT_GROUPING_MODE: SidebarProjectGroupingMode = "repository";
+
+export const SidebarRowLayoutRecord = Schema.Record(Schema.String, Schema.Array(Schema.String));
+export type SidebarRowLayoutRecord = typeof SidebarRowLayoutRecord.Type;
 export const MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS = 1;
 export const MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS = 90;
 export const SidebarAutoSettleAfterDays = Schema.Number.check(
@@ -596,7 +599,8 @@ export const ClientSettingsSchema = Schema.Struct({
   ),
   // Sidebar thread row item ids per line ("top", "title", "bottom", "hidden"). Ids missing from
   // every line use the client's default line, so new items appear and unknown ids survive a downgrade.
-  sidebarRowLayout: Schema.Record(Schema.String, Schema.Array(Schema.String)).pipe(
+  sidebarRowLayout: SidebarRowLayoutRecord.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  sidebarRowLayoutOverrides: Schema.Record(TrimmedNonEmptyString, SidebarRowLayoutRecord).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
   sidebarWorkingShelfEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),

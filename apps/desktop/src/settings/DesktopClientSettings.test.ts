@@ -63,7 +63,21 @@ const clientSettings: ClientSettings = {
   threadDetailsUsageEnabled: false,
   threadDetailsItems: {},
   threadDetailsOrder: [],
-  sidebarRowLayout: {},
+  sidebarRowLayout: {
+    top: ["projectIcon", "projectName", "title", "time"],
+    middle: [],
+    bottom: ["branch:wide"],
+    hidden: ["environment:wide"],
+  },
+  sidebarRowLayoutOverrides: {
+    "github.com/t3tools/t3code": {
+      top: ["projectIcon", "projectName", "time"],
+      middle: ["title:wrap"],
+      bottom: ["environment:wide", "agents"],
+      hidden: ["branch:wide"],
+      keep: ["middle", "bottom"],
+    },
+  },
   sidebarWorkingShelfEnabled: false,
   loadBalancingEnabled: false,
   loadBalancingWeights: { "environment-1": 75, "environment-2": 0 },

@@ -1,5 +1,8 @@
 import { msg } from "gt-i18n";
 
+import type { EnvironmentProject } from "./state/models.ts";
+import { buildProjectGroups, type ProjectGroupingSettings } from "./state/projectGrouping.ts";
+
 const SIDEBAR_ROW_LINES = ["top", "middle", "bottom", "hidden"] as const;
 export type SidebarRowLine = (typeof SIDEBAR_ROW_LINES)[number];
 
@@ -69,7 +72,8 @@ type MutableLayout = Record<SidebarRowLine, SidebarRowToken[]> & {
 };
 
 export type StoredSidebarRowLayout = Readonly<Record<string, ReadonlyArray<string>>>;
-type DefaultStoredLayout = Readonly<Record<SidebarRowLine, ReadonlyArray<string>>> & {
+export type StoredSidebarRowLayoutOverrides = Readonly<Record<string, StoredSidebarRowLayout>>;
+export type DefaultStoredLayout = Readonly<Record<SidebarRowLine, ReadonlyArray<string>>> & {
   readonly keep?: ReadonlyArray<SidebarRowCollapsibleLine>;
 };
 
@@ -112,6 +116,10 @@ export const MOBILE_DEFAULT_STORED_LAYOUT: DefaultStoredLayout = {
   keep: ["middle", "bottom"],
 };
 
+export function hasStoredSidebarRowLayout(stored: StoredSidebarRowLayout | undefined): boolean {
+  return stored !== undefined && SIDEBAR_ROW_LINES.some((line) => (stored[line]?.length ?? 0) > 0);
+}
+
 export function resolveSidebarRowLayout(
   stored: StoredSidebarRowLayout,
   defaults: DefaultStoredLayout = DEFAULT_STORED_LAYOUT,
@@ -138,7 +146,7 @@ export function resolveSidebarRowLayout(
       key: token.id,
     });
   };
-  const hasStored = SIDEBAR_ROW_LINES.some((line) => (stored[line]?.length ?? 0) > 0);
+  const hasStored = hasStoredSidebarRowLayout(stored);
   // Stored under "keep" next to the lines.
   const keep = hasStored ? stored.keep : defaults.keep;
   // Height is all-or-nothing: an older layout that kept one line keeps both.
@@ -163,7 +171,9 @@ export function resolveSidebarRowLayout(
 
 export const DEFAULT_SIDEBAR_ROW_LAYOUT = resolveSidebarRowLayout({});
 
-function storedLines(layout: SidebarRowLayout): Record<SidebarRowLine | "keep", string[]> {
+function storedLines(layout: SidebarRowLayout): Record<SidebarRowLine, string[]> & {
+  readonly keep: ReadonlyArray<SidebarRowCollapsibleLine>;
+} {
   return {
     ...(Object.fromEntries(
       SIDEBAR_ROW_LINES.map((line) => [
@@ -194,6 +204,91 @@ export function storedSidebarRowLayout(
   defaults: DefaultStoredLayout = DEFAULT_STORED_LAYOUT,
 ): StoredSidebarRowLayout {
   return isDefaultSidebarRowLayout(layout, defaults) ? {} : storedLines(layout);
+}
+
+/** Project overrides always store a full snapshot so resetting to factory defaults shadows a custom global layout. */
+export function serializeSidebarRowLayout(layout: SidebarRowLayout): StoredSidebarRowLayout {
+  return storedLines(layout);
+}
+
+export function resolveProjectSidebarRowLayout(
+  globalStored: StoredSidebarRowLayout,
+  projectOverride: StoredSidebarRowLayout | undefined,
+  defaults?: DefaultStoredLayout,
+): SidebarRowLayout {
+  const globalLayout = resolveSidebarRowLayout(globalStored, defaults);
+  if (projectOverride === undefined || !hasStoredSidebarRowLayout(projectOverride)) {
+    return globalLayout;
+  }
+  const globalDefaults: DefaultStoredLayout = { ...storedLines(globalLayout) };
+  return resolveSidebarRowLayout(projectOverride, globalDefaults);
+}
+
+export function withProjectSidebarRowLayoutOverride(
+  overrides: StoredSidebarRowLayoutOverrides | undefined,
+  projectKey: string,
+  layout: SidebarRowLayout | null,
+): Record<string, StoredSidebarRowLayout> {
+  const next: Record<string, StoredSidebarRowLayout> = { ...overrides };
+  if (layout === null) {
+    delete next[projectKey];
+  } else {
+    next[projectKey] = serializeSidebarRowLayout(layout);
+  }
+  return next;
+}
+
+export function countSidebarRowLayoutOverrides(
+  overrides: StoredSidebarRowLayoutOverrides | undefined,
+): number {
+  if (overrides === undefined) return 0;
+  let count = 0;
+  for (const layout of Object.values(overrides)) {
+    if (hasStoredSidebarRowLayout(layout)) count++;
+  }
+  return count;
+}
+
+export function hasSidebarRowLayoutOverrides(
+  overrides: StoredSidebarRowLayoutOverrides | undefined,
+): boolean {
+  return countSidebarRowLayoutOverrides(overrides) > 0;
+}
+
+const EMPTY_LAYOUT_MAP: ReadonlyMap<string, SidebarRowLayout> = new Map();
+
+export function resolveSidebarRowLayoutsForProjects<TProject extends EnvironmentProject>(input: {
+  readonly projects: ReadonlyArray<TProject>;
+  readonly groupingSettings: ProjectGroupingSettings;
+  readonly storedLayout: StoredSidebarRowLayout;
+  readonly storedOverrides: StoredSidebarRowLayoutOverrides | undefined;
+  readonly defaults?: DefaultStoredLayout;
+  readonly transform?: (layout: SidebarRowLayout) => SidebarRowLayout;
+}): {
+  readonly defaultLayout: SidebarRowLayout;
+  readonly layoutByScopedProjectKey: ReadonlyMap<string, SidebarRowLayout>;
+} {
+  const globalLayout = resolveSidebarRowLayout(input.storedLayout, input.defaults);
+  const defaultLayout = input.transform ? input.transform(globalLayout) : globalLayout;
+  if (!hasSidebarRowLayoutOverrides(input.storedOverrides)) {
+    return { defaultLayout, layoutByScopedProjectKey: EMPTY_LAYOUT_MAP };
+  }
+  // Overrides key off logical project groups; scratch grouping is intentionally left off.
+  const groups = buildProjectGroups({
+    projects: input.projects,
+    settings: input.groupingSettings,
+  });
+  const layoutByScopedProjectKey = new Map<string, SidebarRowLayout>();
+  for (const group of groups) {
+    const override = input.storedOverrides?.[group.key];
+    if (!hasStoredSidebarRowLayout(override)) continue;
+    const resolved = resolveProjectSidebarRowLayout(input.storedLayout, override, input.defaults);
+    const layout = input.transform ? input.transform(resolved) : resolved;
+    for (const ref of group.memberProjectRefs) {
+      layoutByScopedProjectKey.set(`${ref.environmentId}:${ref.projectId}`, layout);
+    }
+  }
+  return { defaultLayout, layoutByScopedProjectKey };
 }
 
 export function findSidebarRowToken(layout: SidebarRowLayout, key: string) {

@@ -249,15 +249,15 @@ function previewThread(
   spec: PreviewSpec,
   index: number,
   context: {
-    readonly environmentId: EnvironmentId;
     readonly providerInstanceId: ProviderInstanceId;
     readonly projects: readonly [EnvironmentProject, EnvironmentProject];
     readonly resolve: M;
     readonly now: number;
   },
 ): PreviewThread {
-  const { environmentId, providerInstanceId, now } = context;
+  const { providerInstanceId, now } = context;
   const project = context.projects[spec.project];
+  const environmentId = project.environmentId;
   const id = ThreadId.make(`preview-thread-${index}`);
   const title = context.resolve(TITLES[spec.title]) ?? "";
   const at = (minutesAgo: number) => DateTime.makeUnsafe(iso(now, minutesAgo));
@@ -365,14 +365,18 @@ function previewThread(
 export function previewThreads(input: {
   readonly environmentId: EnvironmentId;
   readonly providerInstanceId: ProviderInstanceId;
+  readonly project?: EnvironmentProject | null;
   readonly resolve?: M;
   readonly now: number;
   readonly random: (() => number) | null;
 }): ReadonlyArray<PreviewThread> {
+  const project = input.project ?? null;
+  const projects: readonly [EnvironmentProject, EnvironmentProject] =
+    project === null ? previewProjects(input.environmentId) : [project, project];
   const context = {
     ...input,
     resolve: input.resolve ?? mFallback,
-    projects: previewProjects(input.environmentId),
+    projects,
   };
   const specs = input.random === null ? EXAMPLES : randomSpecs(input.random);
   return specs.map((spec, index) => previewThread(spec, index, context));
