@@ -68,7 +68,7 @@ const WsBotGetRpc = Rpc.make(BOT_WS_METHODS.get, {
 
 const WsBotEnsureSecretaryRpc = Rpc.make(BOT_WS_METHODS.ensureSecretary, {
   payload: Schema.Struct({
-    initialAvatar: Schema.optional(BotAvatarCreateInput),
+    initialAvatar: Schema.optional(BotAvatarWriteInput),
   }),
   success: Bot,
   error: BotRpcError,

@@ -169,7 +169,7 @@ export class BotService extends Context.Service<
     }) => Effect.Effect<ReadonlyArray<BotListEntry>, BotFailure>;
     readonly get: (input: BotGetInput) => Effect.Effect<BotGetResult, BotFailure>;
     readonly ensureSecretary: (input?: {
-      readonly initialAvatar?: BotAvatarCreateInput | undefined;
+      readonly initialAvatar?: BotAvatarWriteInput | undefined;
     }) => Effect.Effect<Bot, BotFailure>;
     readonly create: (input: BotCreateInput) => Effect.Effect<Bot, BotFailure>;
     readonly update: (input: BotUpdateInput) => Effect.Effect<Bot, BotFailure>;
@@ -544,6 +544,7 @@ const make = Effect.gen(function* () {
     input: BotCreateInput,
     createdBy: Bot["createdBy"],
     now: DateTime.Utc,
+    customAvatar?: BotAvatar.ParsedBotAvatar,
   ): Bot => ({
     id,
     slug: input.slug,
@@ -561,9 +562,15 @@ const make = Effect.gen(function* () {
     exclusiveMcpServers: [...(input.exclusiveMcpServers ?? [])],
     homeThreadId: null,
     avatar:
-      input.avatar?.kind === "preset"
-        ? { kind: "preset", mascot: input.avatar.mascot, accent: input.avatar.accent }
-        : { kind: "default" },
+      customAvatar !== undefined
+        ? {
+            kind: "custom" as const,
+            revision: customAvatar.revision,
+            mimeType: customAvatar.mimeType,
+          }
+        : input.avatar?.kind === "preset"
+          ? { kind: "preset", mascot: input.avatar.mascot, accent: input.avatar.accent }
+          : { kind: "default" },
     createdBy,
     createdAt: now,
     updatedAt: now,
@@ -572,6 +579,7 @@ const make = Effect.gen(function* () {
   const createBot = Effect.fn("BotService.createBot")(function* (
     input: BotCreateInput,
     createdBy: Bot["createdBy"],
+    customAvatar?: BotAvatar.ParsedBotAvatar,
   ) {
     if (input.name.trim().length === 0) return yield* invalid("Bot 名称不能为空。");
     if (input.role === "project" && input.projectId === undefined) {
@@ -604,8 +612,29 @@ const make = Effect.gen(function* () {
       return yield* new BotFailure({ code: "slug_taken", message: "该 slug 已被占用。" });
     }
     const now = yield* DateTime.now;
-    const bot = buildBot(BotId.make(yield* randomUuidV4), input, createdBy, now);
-    yield* store.insertBot(bot);
+    const botId = BotId.make(yield* randomUuidV4);
+    if (customAvatar !== undefined) {
+      yield* BotAvatar.writeBotAvatarFile({
+        stateDir: config.stateDir,
+        botId,
+        revision: customAvatar.revision,
+        mimeType: customAvatar.mimeType,
+        bytes: customAvatar.bytes,
+      });
+    }
+    const bot = buildBot(botId, input, createdBy, now, customAvatar);
+    yield* store.insertBot(bot).pipe(
+      Effect.tapError(() =>
+        customAvatar === undefined
+          ? Effect.void
+          : BotAvatar.removeBotAvatarFile({
+              stateDir: config.stateDir,
+              botId,
+              revision: customAvatar.revision,
+              mimeType: customAvatar.mimeType,
+            }),
+      ),
+    );
     registry.trackBot(bot);
     yield* publish({ type: "bot.updated", bot });
     return bot;
@@ -747,6 +776,15 @@ const make = Effect.gen(function* () {
         message: "请先在设置中选择默认模型，再创建秘书 Bot。",
       });
     }
+    let customAvatar: BotAvatar.ParsedBotAvatar | undefined;
+    let createAvatar: BotAvatarCreateInput | undefined;
+    if (input.initialAvatar?.kind === "custom") {
+      const parsed = BotAvatar.parseBotAvatarDataUrl(input.initialAvatar.dataUrl);
+      if (!parsed.ok) return yield* invalid(parsed.message);
+      customAvatar = parsed.avatar;
+    } else if (input.initialAvatar !== undefined) {
+      createAvatar = input.initialAvatar;
+    }
     return yield* createBot(
       {
         role: "secretary",
@@ -758,9 +796,10 @@ const make = Effect.gen(function* () {
         options: selection.options ?? [],
         runtimeMode: value.defaultRuntimeMode,
         interactionMode: "default",
-        ...(input.initialAvatar === undefined ? {} : { avatar: input.initialAvatar }),
+        ...(createAvatar === undefined ? {} : { avatar: createAvatar }),
       },
       "user",
+      customAvatar,
     );
   });
 

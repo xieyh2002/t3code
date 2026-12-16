@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import {
+  BOT_AVATAR_DEFAULT,
   type Bot,
   BotId,
   type BotSlug,
@@ -75,6 +76,7 @@ const specialist = (
   mcpServers: servers,
   exclusiveMcpServers: exclusive,
   homeThreadId: null,
+  avatar: BOT_AVATAR_DEFAULT,
   createdBy: "user",
   createdAt: NOW,
   updatedAt: NOW,

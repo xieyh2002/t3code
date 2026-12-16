@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import {
+  BOT_AVATAR_DEFAULT,
   type Bot,
   BotId,
   BotRunId,
@@ -56,6 +57,7 @@ const botOf = (id: string): Bot => ({
   mcpServers: [],
   exclusiveMcpServers: [],
   homeThreadId: null,
+  avatar: BOT_AVATAR_DEFAULT,
   createdBy: "user",
   createdAt: NOW,
   updatedAt: NOW,

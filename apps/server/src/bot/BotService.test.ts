@@ -1297,3 +1297,38 @@ it.effect("ensureSecretary 仅在新建时应用 initialAvatar，复用既有秘
     }),
   ),
 );
+
+it.effect("ensureSecretary 新建秘书带自定义头像，已存在秘书再次调用不会覆盖原头像", () =>
+  withHarness((h) =>
+    Effect.gen(function* () {
+      const first = yield* h.service.ensureSecretary({
+        initialAvatar: {
+          kind: "custom",
+          dataUrl: dataUrl("image/png", pngBytes(24, 24, 512)),
+        },
+      });
+      expect(first.role).toBe("secretary");
+      expect(first.avatar.kind).toBe("custom");
+      if (first.avatar.kind !== "custom") throw new Error("Expected custom avatar");
+      const originalAvatar = first.avatar;
+      const originalPath = avatarFilePath(h.stateDir, first.id, originalAvatar);
+      expect(yield* pathExists(originalPath)).toBe(true);
+
+      const second = yield* h.service.ensureSecretary({
+        initialAvatar: {
+          kind: "custom",
+          dataUrl: dataUrl("image/png", pngBytes(32, 32, 640)),
+        },
+      });
+      expect(second.id).toBe(first.id);
+      expect(second.avatar).toEqual(originalAvatar);
+      expect((yield* h.store.getBot(first.id))?.avatar).toEqual(originalAvatar);
+      expect(yield* pathExists(originalPath)).toBe(true);
+      const botsDir = NodePath.join(h.stateDir, "bots");
+      const botDirs = yield* Effect.promise(() => NodeFSP.readdir(botsDir));
+      expect(botDirs).toEqual([first.id]);
+      const files = yield* Effect.promise(() => NodeFSP.readdir(NodePath.join(botsDir, first.id)));
+      expect(files).toEqual([NodePath.basename(originalPath)]);
+    }),
+  ),
+);
