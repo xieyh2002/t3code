@@ -12,6 +12,7 @@ import {
   type ProviderInstanceId,
   type ProviderInteractionMode,
   type RuntimeMode,
+  type ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -31,6 +32,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as BotEvents from "./BotEvents.ts";
 import * as BotMemory from "./BotMemory.ts";
 import * as BotRegistry from "./BotRegistry.ts";
@@ -71,6 +73,11 @@ export interface BotHarness {
   readonly stateDir: string;
 }
 
+export interface BotHarnessOptions {
+  readonly defaultModelSelection?: ModelSelection | null | undefined;
+  readonly providers?: ReadonlyArray<ServerProvider> | undefined;
+}
+
 export const withHarness = <A, E>(
   body: (
     harness: BotHarness,
@@ -83,6 +90,7 @@ export const withHarness = <A, E>(
     | BotEvents.BotEvents
     | BotMemory.BotMemory
   >,
+  options?: BotHarnessOptions,
 ) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -150,87 +158,97 @@ export const withHarness = <A, E>(
 
       const settingsValue = {
         ...DEFAULT_SERVER_SETTINGS,
-        defaultModelSelection: MODEL,
+        defaultModelSelection:
+          options?.defaultModelSelection === undefined ? MODEL : options.defaultModelSelection,
         defaultRuntimeMode: "approval-required" as const,
       };
+
+      const baseDependencies = Layer.mergeAll(
+        launchLayer,
+        idLayer,
+        configLayer,
+        stub(ThreadManagement.ThreadManagementService, {
+          dispatch: Effect.fn("testkit.dispatch")(function* (command) {
+            if (command.type === "message.dispatch") {
+              yield* Ref.update(dispatched, (all) => [...all, command.text]);
+            }
+            return { storedEvents: [] } as never;
+          }),
+        }),
+        stub(ProjectionStore.ProjectionStoreV2, {
+          findThread: Effect.fn("testkit.findThread")(function* (threadId) {
+            const map = yield* Ref.get(threads);
+            if (!map.has(threadId)) return null;
+            const modes = (yield* Ref.get(threadModes)).get(threadId);
+            return {
+              id: threadId,
+              settledAt: null,
+              runtimeMode: modes?.runtimeMode ?? "approval-required",
+              interactionMode: modes?.interactionMode ?? "default",
+              ...(modes?.linkOrigin === undefined ? {} : { linkOrigin: modes.linkOrigin }),
+            } as unknown as OrchestrationV2AppThread;
+          }),
+          getThreadSnapshot: Effect.fn("testkit.getThreadSnapshot")(function* (threadId) {
+            const map = yield* Ref.get(threads);
+            if (!map.has(threadId)) {
+              return yield* new ProjectionStore.ProjectionStoreThreadNotFoundError({
+                threadId,
+              });
+            }
+            const agentTriggered = (yield* Ref.get(agentTriggeredThreads)).has(threadId);
+            const run = {
+              id: "run:test",
+              threadId,
+              ordinal: 1,
+              userMessageId: "message:test",
+              status: "completed",
+            };
+            const trigger = {
+              id: "message:test",
+              threadId,
+              runId: "run:test",
+              role: "user",
+              text: "来自代理",
+              createdBy: agentTriggered ? "agent" : "user",
+              creationSource: agentTriggered ? "mcp" : "server",
+            };
+            return {
+              schemaVersion: 1,
+              snapshotSequence: 0,
+              projection: {
+                runs: agentTriggered ? [run] : [],
+                messages: agentTriggered ? [trigger] : [],
+              },
+            } as unknown as {
+              readonly schemaVersion: number;
+              readonly snapshotSequence: number;
+              readonly projection: OrchestrationV2ThreadProjection;
+            };
+          }),
+        }),
+        stub(ServerSettings.ServerSettingsService, {
+          getSettings: Effect.succeed(settingsValue),
+        }),
+        stub(ProjectService.ProjectService, {
+          listShells: () =>
+            Effect.succeed([{ id: PROJECT } as unknown as OrchestrationProjectShell]),
+        }),
+        stub(ManagedProjectFolders.ManagedProjectFolders, {
+          ensureScratchProject: Effect.succeed({ projectId: SCRATCH }),
+        }),
+      );
 
       const serviceLayer = BotService.layer.pipe(
         Layer.provideMerge(infra),
         Layer.provide(
-          Layer.mergeAll(
-            launchLayer,
-            idLayer,
-            configLayer,
-            stub(ThreadManagement.ThreadManagementService, {
-              dispatch: Effect.fn("testkit.dispatch")(function* (command) {
-                if (command.type === "message.dispatch") {
-                  yield* Ref.update(dispatched, (all) => [...all, command.text]);
-                }
-                return { storedEvents: [] } as never;
-              }),
-            }),
-            stub(ProjectionStore.ProjectionStoreV2, {
-              findThread: Effect.fn("testkit.findThread")(function* (threadId) {
-                const map = yield* Ref.get(threads);
-                if (!map.has(threadId)) return null;
-                const modes = (yield* Ref.get(threadModes)).get(threadId);
-                return {
-                  id: threadId,
-                  settledAt: null,
-                  runtimeMode: modes?.runtimeMode ?? "approval-required",
-                  interactionMode: modes?.interactionMode ?? "default",
-                  ...(modes?.linkOrigin === undefined ? {} : { linkOrigin: modes.linkOrigin }),
-                } as unknown as OrchestrationV2AppThread;
-              }),
-              getThreadSnapshot: Effect.fn("testkit.getThreadSnapshot")(function* (threadId) {
-                const map = yield* Ref.get(threads);
-                if (!map.has(threadId)) {
-                  return yield* new ProjectionStore.ProjectionStoreThreadNotFoundError({
-                    threadId,
-                  });
-                }
-                const agentTriggered = (yield* Ref.get(agentTriggeredThreads)).has(threadId);
-                const run = {
-                  id: "run:test",
-                  threadId,
-                  ordinal: 1,
-                  userMessageId: "message:test",
-                  status: "completed",
-                };
-                const trigger = {
-                  id: "message:test",
-                  threadId,
-                  runId: "run:test",
-                  role: "user",
-                  text: "来自代理",
-                  createdBy: agentTriggered ? "agent" : "user",
-                  creationSource: agentTriggered ? "mcp" : "server",
-                };
-                return {
-                  schemaVersion: 1,
-                  snapshotSequence: 0,
-                  projection: {
-                    runs: agentTriggered ? [run] : [],
-                    messages: agentTriggered ? [trigger] : [],
-                  },
-                } as unknown as {
-                  readonly schemaVersion: number;
-                  readonly snapshotSequence: number;
-                  readonly projection: OrchestrationV2ThreadProjection;
-                };
-              }),
-            }),
-            stub(ServerSettings.ServerSettingsService, {
-              getSettings: Effect.succeed(settingsValue),
-            }),
-            stub(ProjectService.ProjectService, {
-              listShells: () =>
-                Effect.succeed([{ id: PROJECT } as unknown as OrchestrationProjectShell]),
-            }),
-            stub(ManagedProjectFolders.ManagedProjectFolders, {
-              ensureScratchProject: Effect.succeed({ projectId: SCRATCH }),
-            }),
-          ),
+          options?.providers === undefined
+            ? baseDependencies
+            : Layer.merge(
+                baseDependencies,
+                stub(ProviderRegistry.ProviderRegistry, {
+                  getProviders: Effect.succeed(options.providers),
+                }),
+              ),
         ),
       );
 

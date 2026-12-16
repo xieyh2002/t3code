@@ -1,10 +1,11 @@
 import { expect, it } from "@effect/vitest";
-import { type BotStreamEvent, ThreadId } from "@t3tools/contracts";
+import { type BotStreamEvent, ServerProvider, ThreadId } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as BotEvents from "./BotEvents.ts";
@@ -17,6 +18,8 @@ import {
   seedThread,
   withHarness,
 } from "./testkit.ts";
+
+const decodeServerProvider = Schema.decodeSync(ServerProvider);
 
 it.effect("openHomeThread 预绑定后再 launch，幂等返回同一线程", () =>
   withHarness((h) =>
@@ -488,6 +491,102 @@ it.effect("ensureSecretary 使用设置默认模型创建且幂等", () =>
       const second = yield* h.service.ensureSecretary();
       expect(second.id).toBe(first.id);
     }),
+  ),
+);
+
+it.effect("ensureSecretary 未设置默认模型时回退到首个非 devReplay 就绪提供方的默认模型", () =>
+  withHarness(
+    (h) =>
+      Effect.gen(function* () {
+        const secretary = yield* h.service.ensureSecretary();
+        expect(secretary.role).toBe("secretary");
+        expect(secretary.providerInstanceId).toBe("codex-main");
+        expect(secretary.model).toBe("gpt-6.3-astra");
+      }),
+    {
+      defaultModelSelection: null,
+      providers: [
+        decodeServerProvider({
+          instanceId: "devReplay",
+          driver: "devReplay",
+          enabled: true,
+          installed: true,
+          version: null,
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt: "2026-12-16T00:00:00.000Z",
+          models: [
+            {
+              slug: "showcase",
+              name: "Showcase",
+              isCustom: false,
+              isDefault: true,
+              capabilities: null,
+            },
+          ],
+        }),
+        decodeServerProvider({
+          instanceId: "codex-main",
+          driver: "codex",
+          enabled: true,
+          installed: true,
+          version: null,
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt: "2026-12-16T00:00:00.000Z",
+          models: [
+            {
+              slug: "gpt-6.2-sol",
+              name: "Sol",
+              isCustom: false,
+              isDefault: false,
+              capabilities: null,
+            },
+            {
+              slug: "gpt-6.3-astra",
+              name: "Astra",
+              isCustom: false,
+              isDefault: true,
+              capabilities: null,
+            },
+          ],
+        }),
+      ],
+    },
+  ),
+);
+
+it.effect("ensureSecretary 无默认模型且无就绪提供方模型时返回 not_available", () =>
+  withHarness(
+    (h) =>
+      Effect.gen(function* () {
+        const error = yield* Effect.flip(h.service.ensureSecretary());
+        expect(error.code).toBe("not_available");
+      }),
+    {
+      defaultModelSelection: null,
+      providers: [
+        decodeServerProvider({
+          instanceId: "codex-offline",
+          driver: "codex",
+          enabled: true,
+          installed: false,
+          version: null,
+          status: "disabled",
+          auth: { status: "unauthenticated" },
+          checkedAt: "2026-12-16T00:00:00.000Z",
+          models: [
+            {
+              slug: "gpt-6.3-astra",
+              name: "Astra",
+              isCustom: false,
+              isDefault: true,
+              capabilities: null,
+            },
+          ],
+        }),
+      ],
+    },
   ),
 );
 

@@ -25,6 +25,7 @@ import {
   type OrchestrationV2LinkOrigin,
   type ProjectId,
   type ProviderInteractionMode,
+  ProviderDriverKind,
   type ProviderOptionSelection,
   type RuntimeMode,
   ThreadId,
@@ -44,6 +45,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { interactionModeRank, runtimeModeRank } from "../mcp/delegatedTaskModes.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
@@ -56,6 +58,7 @@ import * as BotStore from "./BotStore.ts";
 const ASK_TIMEOUT = "120 seconds";
 const SNAPSHOT_RUN_LIMIT = 20;
 const TITLE_MAX_CHARS = 80;
+const DEV_REPLAY_DRIVER = ProviderDriverKind.make("devReplay");
 
 export interface BotCreateInput {
   readonly role: BotRole;
@@ -268,6 +271,7 @@ const make = Effect.gen(function* () {
   const ids = yield* IdAllocator.IdAllocatorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const settings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+  const providers = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
   const projects = yield* Effect.serviceOption(ProjectService.ProjectService);
   const folders = yield* Effect.serviceOption(ManagedProjectFolders.ManagedProjectFolders);
 
@@ -630,6 +634,23 @@ const make = Effect.gen(function* () {
     return bot;
   });
 
+  const fallbackProviderSelection = Effect.fn("BotService.fallbackProviderSelection")(function* () {
+    if (Option.isNone(providers)) return null;
+    const available = yield* providers.value.getProviders;
+    const ready = available.filter(
+      (provider) => provider.enabled && provider.status === "ready" && provider.models.length > 0,
+    );
+    const preferred = ready.find((provider) => provider.driver !== DEV_REPLAY_DRIVER) ?? ready[0];
+    if (preferred === undefined) return null;
+    const chosen = preferred.models.find((entry) => entry.isDefault) ?? preferred.models[0];
+    if (chosen === undefined) return null;
+    return {
+      instanceId: preferred.instanceId,
+      model: chosen.slug,
+      options: [] as ReadonlyArray<ProviderOptionSelection>,
+    };
+  });
+
   const ensureSecretary: BotService["Service"]["ensureSecretary"] = Effect.fn(
     "BotService.ensureSecretary",
   )(function* () {
@@ -652,7 +673,10 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
-    const selection = value.defaultModelSelection ?? value.fallbackModelSelection;
+    const selection =
+      value.defaultModelSelection ??
+      value.fallbackModelSelection ??
+      (yield* fallbackProviderSelection());
     if (selection === null) {
       return yield* new BotFailure({
         code: "not_available",
