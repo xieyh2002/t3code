@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { ProjectId, ThreadId, TrimmedNonEmptyString } from "../baseSchemas.ts";
@@ -54,6 +55,57 @@ export type BotDeleteApprovalStatus = typeof BotDeleteApprovalStatus.Type;
 export const BotMemoryFile = Schema.Literals(["soul", "core_memory", "learnings"]);
 export type BotMemoryFile = typeof BotMemoryFile.Type;
 
+export const BotAvatarMascot = Schema.Literals(["owl", "penguin", "beaver"]);
+export type BotAvatarMascot = typeof BotAvatarMascot.Type;
+
+export const BotAvatarAccent = Schema.Literals(["info", "success", "warning", "guest"]);
+export type BotAvatarAccent = typeof BotAvatarAccent.Type;
+
+export const BotAvatarRevision = Schema.String.pipe(
+  Schema.check(Schema.isPattern(/^[0-9a-f]{16}$/)),
+);
+export type BotAvatarRevision = typeof BotAvatarRevision.Type;
+
+export const BotAvatarMimeType = Schema.Literals(["image/png", "image/jpeg", "image/webp"]);
+export type BotAvatarMimeType = typeof BotAvatarMimeType.Type;
+
+export const BotAvatar = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("default") }),
+  Schema.Struct({
+    kind: Schema.Literal("preset"),
+    mascot: BotAvatarMascot,
+    accent: BotAvatarAccent,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("custom"),
+    revision: BotAvatarRevision,
+    mimeType: BotAvatarMimeType,
+  }),
+]);
+export type BotAvatar = typeof BotAvatar.Type;
+
+export const BOT_AVATAR_DEFAULT: BotAvatar = { kind: "default" };
+export const BOT_AVATAR_MAX_BYTES = 512 * 1024;
+
+const BotAvatarPreset = Schema.Struct({
+  kind: Schema.Literal("preset"),
+  mascot: BotAvatarMascot,
+  accent: BotAvatarAccent,
+});
+
+export const BotAvatarWriteInput = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("default") }),
+  BotAvatarPreset,
+  Schema.Struct({ kind: Schema.Literal("custom"), dataUrl: Schema.String }),
+]);
+export type BotAvatarWriteInput = typeof BotAvatarWriteInput.Type;
+
+export const BotAvatarCreateInput = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("default") }),
+  BotAvatarPreset,
+]);
+export type BotAvatarCreateInput = typeof BotAvatarCreateInput.Type;
+
 export const Bot = Schema.Struct({
   id: BotId,
   slug: BotSlug,
@@ -73,6 +125,7 @@ export const Bot = Schema.Struct({
   mcpServers: Schema.Array(TrimmedNonEmptyString),
   exclusiveMcpServers: Schema.Array(TrimmedNonEmptyString),
   homeThreadId: Schema.NullOr(ThreadId),
+  avatar: BotAvatar.pipe(Schema.withDecodingDefault(Effect.succeed(BOT_AVATAR_DEFAULT))),
   createdBy: Schema.Literals(["user", "secretary"]),
   createdAt: Schema.DateTimeUtc,
   updatedAt: Schema.DateTimeUtc,

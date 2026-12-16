@@ -36,8 +36,8 @@ export const make = Effect.gen(function* () {
   return BotRpcGroup.of({
     [BOT_WS_METHODS.list]: (input) => requireBot().pipe(Effect.flatMap((bot) => bot.list(input))),
     [BOT_WS_METHODS.get]: (input) => requireBot().pipe(Effect.flatMap((bot) => bot.get(input))),
-    [BOT_WS_METHODS.ensureSecretary]: () =>
-      requireBot().pipe(Effect.flatMap((bot) => bot.ensureSecretary())),
+    [BOT_WS_METHODS.ensureSecretary]: (input = {}) =>
+      requireBot().pipe(Effect.flatMap((bot) => bot.ensureSecretary(input))),
     [BOT_WS_METHODS.create]: (input) =>
       requireBot().pipe(Effect.flatMap((bot) => bot.create(input))),
     [BOT_WS_METHODS.update]: (input) =>

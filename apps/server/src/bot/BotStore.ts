@@ -1,6 +1,8 @@
 import {
+  BOT_AVATAR_DEFAULT,
   type Bot,
   BotApprovalId,
+  BotAvatar,
   type BotDeleteApproval,
   type BotDeleteApprovalStatus,
   BotFailure,
@@ -82,6 +84,7 @@ interface BotRow {
   readonly interactionMode: string;
   readonly mcpServersJson: string;
   readonly exclusiveMcpServersJson: string;
+  readonly avatarJson: string;
   readonly homeThreadId: string | null;
   readonly createdBy: string;
   readonly createdAt: string;
@@ -160,6 +163,16 @@ export const isValidRunCursor = (cursor: string): boolean => {
   return parsed !== null && Number.isFinite(Date.parse(parsed.createdAt));
 };
 
+const decodeBotAvatar = Schema.decodeUnknownSync(BotAvatar);
+
+const decodeAvatar = (text: string): Bot["avatar"] => {
+  try {
+    return decodeBotAvatar(JSON.parse(text));
+  } catch {
+    return BOT_AVATAR_DEFAULT;
+  }
+};
+
 const toBot = (row: BotRow): Bot => ({
   id: row.botId as Bot["id"],
   slug: row.slug as BotSlug,
@@ -176,6 +189,7 @@ const toBot = (row: BotRow): Bot => ({
   mcpServers: parseJson(row.mcpServersJson, []),
   exclusiveMcpServers: parseJson(row.exclusiveMcpServersJson, []),
   homeThreadId: row.homeThreadId === null ? null : ThreadId.make(row.homeThreadId),
+  avatar: decodeAvatar(row.avatarJson),
   createdBy: row.createdBy as Bot["createdBy"],
   createdAt: fromIso(row.createdAt),
   updatedAt: fromIso(row.updatedAt),
@@ -223,7 +237,7 @@ const BOT_COLUMNS = `
   bound_project_id AS boundProjectId, provider_instance_id AS providerInstanceId,
   model, options_json AS optionsJson, runtime_mode AS runtimeMode,
   interaction_mode AS interactionMode, mcp_servers_json AS mcpServersJson,
-  exclusive_mcp_servers_json AS exclusiveMcpServersJson,
+  exclusive_mcp_servers_json AS exclusiveMcpServersJson, avatar_json AS avatarJson,
   home_thread_id AS homeThreadId, created_by AS createdBy,
   created_at AS createdAt, updated_at AS updatedAt
 `;
@@ -266,6 +280,7 @@ const MIGRATION_STATEMENTS: ReadonlyArray<string> = [
     interaction_mode TEXT NOT NULL CHECK (interaction_mode IN ('default','plan')),
     mcp_servers_json TEXT NOT NULL DEFAULT '[]',
     exclusive_mcp_servers_json TEXT NOT NULL DEFAULT '[]',
+    avatar_json TEXT NOT NULL DEFAULT '{}',
     home_thread_id TEXT,
     created_by TEXT NOT NULL CHECK (created_by IN ('user','secretary')),
     created_at TEXT NOT NULL,
@@ -428,10 +443,18 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
   const migrate: BotStore["Service"]["migrate"] = Effect.gen(function* () {
+    const [versionRow] = yield* sql<{ readonly user_version: number }>`PRAGMA user_version`;
+    const version = versionRow?.user_version ?? 0;
     for (const statement of MIGRATION_STATEMENTS) {
       yield* sql.unsafe(statement);
     }
-    yield* sql.unsafe("PRAGMA user_version = 1");
+    if (version < 2) {
+      const columns = yield* sql<{ readonly name: string }>`PRAGMA table_info(bots)`;
+      if (!columns.some((column) => column.name === "avatar_json")) {
+        yield* sql.unsafe("ALTER TABLE bots ADD COLUMN avatar_json TEXT NOT NULL DEFAULT '{}'");
+      }
+    }
+    yield* sql.unsafe("PRAGMA user_version = 2");
     const [mode] = yield* sql<{ readonly journal_mode: string }>`PRAGMA journal_mode`;
     if (mode !== undefined && mode.journal_mode !== "wal" && mode.journal_mode !== "memory") {
       return yield* Effect.die(
@@ -456,6 +479,7 @@ const make = Effect.gen(function* () {
       interaction_mode: bot.interactionMode,
       mcp_servers_json: jsonText(bot.mcpServers),
       exclusive_mcp_servers_json: jsonText(bot.exclusiveMcpServers),
+      avatar_json: jsonText(bot.avatar),
       home_thread_id: bot.homeThreadId,
       created_by: bot.createdBy,
       created_at: iso(bot.createdAt),
@@ -486,6 +510,7 @@ const make = Effect.gen(function* () {
       sql`interaction_mode = ${bot.interactionMode}`,
       sql`mcp_servers_json = ${jsonText(bot.mcpServers)}`,
       sql`exclusive_mcp_servers_json = ${jsonText(bot.exclusiveMcpServers)}`,
+      sql`avatar_json = ${jsonText(bot.avatar)}`,
       sql`home_thread_id = ${bot.homeThreadId}`,
       sql`updated_at = ${iso(bot.updatedAt)}`,
     ])} WHERE bot_id = ${bot.id}`.pipe(

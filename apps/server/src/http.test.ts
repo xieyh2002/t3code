@@ -56,6 +56,22 @@ import { assetResponseHeaders, assetFileResponse, downloadContentDisposition } f
 import * as ServerHttp from "./http.ts";
 
 describe("MCP app asset responses", () => {
+  it.effect("sandboxes files explicitly marked with sandbox", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sandbox-asset-" });
+      const file = path.join(directory, "avatar.png");
+      yield* fs.writeFile(file, new Uint8Array([0x89, 0x50, 0x4e, 0x47]));
+      const response = HttpServerResponse.toWeb(
+        yield* assetFileResponse({ path: file, mimeType: "image/png", sandbox: true }),
+      );
+      expect(response.headers.get("content-type")).toBe("image/png");
+      expect(response.headers.get("cache-control")).toBe("private, max-age=3600");
+      expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(response.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
+    }).pipe(Effect.provide(layerFileResponse)),
+  );
   it.effect(
     "transforms existing snapshots only with explicit render intent and fresh metadata",
     () =>
