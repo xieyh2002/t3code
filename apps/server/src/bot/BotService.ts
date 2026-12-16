@@ -1,5 +1,7 @@
 import {
   type Bot,
+  type BotAvatarCreateInput,
+  type BotAvatarWriteInput,
   type BotCallerTrust,
   type BotDeleteApproval,
   type BotDeleteImpact,
@@ -50,10 +52,12 @@ import { interactionModeRank, runtimeModeRank } from "../mcp/delegatedTaskModes.
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as BotAvatar from "./BotAvatar.ts";
 import * as BotEvents from "./BotEvents.ts";
 import * as BotMemory from "./BotMemory.ts";
 import * as BotRegistry from "./BotRegistry.ts";
 import * as BotStore from "./BotStore.ts";
+import * as ServerConfig from "../config.ts";
 
 const ASK_TIMEOUT = "120 seconds";
 const SNAPSHOT_RUN_LIMIT = 20;
@@ -73,6 +77,7 @@ export interface BotCreateInput {
   readonly interactionMode?: ProviderInteractionMode | undefined;
   readonly mcpServers?: ReadonlyArray<string> | undefined;
   readonly exclusiveMcpServers?: ReadonlyArray<string> | undefined;
+  readonly avatar?: BotAvatarCreateInput | undefined;
 }
 
 export interface BotUpdateInput {
@@ -87,6 +92,7 @@ export interface BotUpdateInput {
   readonly interactionMode?: ProviderInteractionMode | undefined;
   readonly mcpServers?: ReadonlyArray<string> | undefined;
   readonly exclusiveMcpServers?: ReadonlyArray<string> | undefined;
+  readonly avatar?: BotAvatarWriteInput | undefined;
 }
 
 export interface BotAskInput {
@@ -162,7 +168,9 @@ export class BotService extends Context.Service<
       readonly includeDisabled?: boolean | undefined;
     }) => Effect.Effect<ReadonlyArray<BotListEntry>, BotFailure>;
     readonly get: (input: BotGetInput) => Effect.Effect<BotGetResult, BotFailure>;
-    readonly ensureSecretary: () => Effect.Effect<Bot, BotFailure>;
+    readonly ensureSecretary: (input?: {
+      readonly initialAvatar?: BotAvatarCreateInput | undefined;
+    }) => Effect.Effect<Bot, BotFailure>;
     readonly create: (input: BotCreateInput) => Effect.Effect<Bot, BotFailure>;
     readonly update: (input: BotUpdateInput) => Effect.Effect<Bot, BotFailure>;
     readonly delete: (
@@ -251,7 +259,7 @@ export class BotService extends Context.Service<
     readonly updateBySecretary: (input: {
       readonly callerThreadId: ThreadId;
       readonly botSlug: BotSlug;
-      readonly patch: Omit<BotUpdateInput, "botId">;
+      readonly patch: Omit<BotUpdateInput, "botId" | "avatar">;
     }) => Effect.Effect<Bot, BotFailure>;
     readonly deleteRequestBySecretary: (input: {
       readonly callerThreadId: ThreadId;
@@ -265,6 +273,7 @@ const make = Effect.gen(function* () {
   const store = yield* BotStore.BotStore;
   const registry = yield* BotRegistry.BotRegistry;
   const memory = yield* BotMemory.BotMemory;
+  const config = yield* ServerConfig.ServerConfig;
   const events = yield* BotEvents.BotEvents;
   const launches = yield* ThreadLaunch.ThreadLaunchService;
   const threads = yield* ThreadManagement.ThreadManagementService;
@@ -551,6 +560,10 @@ const make = Effect.gen(function* () {
     mcpServers: [...(input.mcpServers ?? [])],
     exclusiveMcpServers: [...(input.exclusiveMcpServers ?? [])],
     homeThreadId: null,
+    avatar:
+      input.avatar?.kind === "preset"
+        ? { kind: "preset", mascot: input.avatar.mascot, accent: input.avatar.accent }
+        : { kind: "default" },
     createdBy,
     createdAt: now,
     updatedAt: now,
@@ -610,6 +623,42 @@ const make = Effect.gen(function* () {
       mcpServers: input.mcpServers ?? current.mcpServers,
       exclusiveMcpServers: input.exclusiveMcpServers ?? current.exclusiveMcpServers,
     });
+    let avatar = current.avatar;
+    let uploadedAvatar: BotAvatar.ParsedBotAvatar | null = null;
+    if (input.avatar !== undefined) {
+      switch (input.avatar.kind) {
+        case "default":
+          avatar = { kind: "default" };
+          break;
+        case "preset":
+          avatar = {
+            kind: "preset",
+            mascot: input.avatar.mascot,
+            accent: input.avatar.accent,
+          };
+          break;
+        case "custom": {
+          const parsed = BotAvatar.parseBotAvatarDataUrl(input.avatar.dataUrl);
+          if (!parsed.ok) return yield* invalid(parsed.message);
+          uploadedAvatar = parsed.avatar;
+          avatar = {
+            kind: "custom",
+            revision: parsed.avatar.revision,
+            mimeType: parsed.avatar.mimeType,
+          };
+          break;
+        }
+      }
+    }
+    if (uploadedAvatar !== null) {
+      yield* BotAvatar.writeBotAvatarFile({
+        stateDir: config.stateDir,
+        botId: current.id,
+        revision: uploadedAvatar.revision,
+        mimeType: uploadedAvatar.mimeType,
+        bytes: uploadedAvatar.bytes,
+      });
+    }
     const bot: Bot = {
       ...current,
       ...(input.name === undefined ? {} : { name: input.name.trim() }),
@@ -626,11 +675,26 @@ const make = Effect.gen(function* () {
       ...(input.exclusiveMcpServers === undefined
         ? {}
         : { exclusiveMcpServers: [...input.exclusiveMcpServers] }),
+      ...(input.avatar === undefined ? {} : { avatar }),
       updatedAt: yield* DateTime.now,
     };
     yield* store.updateBot(bot);
     registry.updateBot(bot);
     yield* publish({ type: "bot.updated", bot });
+    if (
+      input.avatar !== undefined &&
+      current.avatar.kind === "custom" &&
+      (avatar.kind !== "custom" ||
+        avatar.revision !== current.avatar.revision ||
+        avatar.mimeType !== current.avatar.mimeType)
+    ) {
+      yield* BotAvatar.removeBotAvatarFile({
+        stateDir: config.stateDir,
+        botId: current.id,
+        revision: current.avatar.revision,
+        mimeType: current.avatar.mimeType,
+      });
+    }
     return bot;
   });
 
@@ -653,7 +717,7 @@ const make = Effect.gen(function* () {
 
   const ensureSecretary: BotService["Service"]["ensureSecretary"] = Effect.fn(
     "BotService.ensureSecretary",
-  )(function* () {
+  )(function* (input = {}) {
     const existing = yield* store.listBots({ role: "secretary", includeDisabled: true });
     const secretary = existing[0];
     if (secretary !== undefined) return secretary;
@@ -694,6 +758,7 @@ const make = Effect.gen(function* () {
         options: selection.options ?? [],
         runtimeMode: value.defaultRuntimeMode,
         interactionMode: "default",
+        ...(input.initialAvatar === undefined ? {} : { avatar: input.initialAvatar }),
       },
       "user",
     );
@@ -1337,7 +1402,7 @@ const make = Effect.gen(function* () {
       runtimeMode: input.patch.runtimeMode ?? target.runtimeMode,
       interactionMode: input.patch.interactionMode ?? target.interactionMode,
     });
-    return yield* update({ botId: target.id, ...input.patch });
+    return yield* update({ botId: target.id, ...input.patch, avatar: undefined });
   });
 
   const deleteRequestBySecretary: BotService["Service"]["deleteRequestBySecretary"] = Effect.fn(

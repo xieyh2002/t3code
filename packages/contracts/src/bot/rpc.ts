@@ -13,6 +13,8 @@ import { ProviderInteractionMode, RuntimeMode } from "../providerPolicy.ts";
 import {
   Bot,
   BotApprovalId,
+  BotAvatarCreateInput,
+  BotAvatarWriteInput,
   BotDeleteApproval,
   BotDeleteApprovalStatus,
   BotDeleteImpact,
@@ -65,7 +67,9 @@ const WsBotGetRpc = Rpc.make(BOT_WS_METHODS.get, {
 });
 
 const WsBotEnsureSecretaryRpc = Rpc.make(BOT_WS_METHODS.ensureSecretary, {
-  payload: Schema.Struct({}),
+  payload: Schema.Struct({
+    initialAvatar: Schema.optional(BotAvatarCreateInput),
+  }),
   success: Bot,
   error: BotRpcError,
 });
@@ -84,6 +88,7 @@ const WsBotCreateRpc = Rpc.make(BOT_WS_METHODS.create, {
     interactionMode: Schema.optional(ProviderInteractionMode),
     mcpServers: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
     exclusiveMcpServers: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+    avatar: Schema.optional(BotAvatarCreateInput),
   }),
   success: Bot,
   error: BotRpcError,
@@ -102,6 +107,7 @@ const WsBotUpdateRpc = Rpc.make(BOT_WS_METHODS.update, {
     interactionMode: Schema.optional(ProviderInteractionMode),
     mcpServers: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
     exclusiveMcpServers: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+    avatar: Schema.optional(BotAvatarWriteInput),
   }),
   success: Bot,
   error: BotRpcError,

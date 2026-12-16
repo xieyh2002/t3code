@@ -13,6 +13,9 @@ import {
   AssetWorkspacePathValidationError,
   AssetWorkspaceResolutionError,
   AssetWorkspaceRootNormalizationError,
+  BotAvatarMimeType,
+  BotAvatarRevision,
+  BotId,
   SOURCE_CONTROL_MEDIA_ASSET,
   ThreadId,
   NativeAppIconReference,
@@ -48,6 +51,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import { botAvatarFileName, botAvatarPath } from "../bot/BotAvatar.ts";
 import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
 import * as AssetSigner from "./AssetSigner.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
@@ -78,6 +82,7 @@ export const ASSET_ROUTE_PREFIX = "/api/assets";
 
 const ASSET_TOKEN_TTL_MS = 60 * 60 * 1000;
 const PROJECT_FAVICON_TOKEN_BUCKET_MS = 30 * 60 * 1000;
+const BOT_AVATAR_TOKEN_BUCKET_MS = 30 * 60 * 1000;
 const HTML_ATTACHMENT_TOKEN_BUCKET_MS = 30 * 60 * 1000;
 const PROJECT_FAVICON_VERSION_PREFIX = "v";
 const PROJECT_FAVICON_ICNS_MIN_SIZE = 96;
@@ -189,6 +194,14 @@ const AssetClaimsSchema = Schema.Union([
   }),
   Schema.Struct({
     version: Schema.Literal(1),
+    kind: Schema.Literal("bot-avatar"),
+    botId: BotId,
+    revision: BotAvatarRevision,
+    mimeType: BotAvatarMimeType,
+    expiresAt: Schema.Number,
+  }),
+  Schema.Struct({
+    version: Schema.Literal(1),
     kind: Schema.Literal("environment-theme-background"),
     themeId: EnvironmentThemeId,
     expiresAt: Schema.Number,
@@ -227,6 +240,7 @@ export type ResolvedAsset =
       readonly file?: OpenMediaFile;
       readonly renderIntent?: "mcp-app" | "file-preview";
       readonly mcpAppDocumentProof?: string;
+      readonly sandbox?: true;
     }
   | {
       readonly kind: "bytes";
@@ -955,6 +969,18 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       fileName = `${input.resource.themeId}-background`;
       break;
     }
+    case "bot-avatar": {
+      claims = {
+        version: 1,
+        kind: "bot-avatar",
+        botId: input.resource.botId,
+        revision: input.resource.revision,
+        mimeType: input.resource.mimeType,
+        expiresAt,
+      };
+      fileName = botAvatarFileName(input.resource.revision, input.resource.mimeType);
+      break;
+    }
     case "native-app-icon": {
       claims = {
         version: 1,
@@ -991,6 +1017,12 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
     expiresAt =
       (Math.floor(issuedAt / PROJECT_FAVICON_TOKEN_BUCKET_MS) + 2) *
       PROJECT_FAVICON_TOKEN_BUCKET_MS;
+    claims = { ...claims, expiresAt };
+  }
+  if (claims.kind === "bot-avatar") {
+    const issuedAt = yield* Clock.currentTimeMillis;
+    expiresAt =
+      (Math.floor(issuedAt / BOT_AVATAR_TOKEN_BUCKET_MS) + 2) * BOT_AVATAR_TOKEN_BUCKET_MS;
     claims = { ...claims, expiresAt };
   }
   if (claims.kind === "attachment" && claims.mimeType === "text/html") {
@@ -1139,6 +1171,42 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       Effect.orElseSucceed(() => null),
     );
     return file ? ({ kind: "file", path: background.path, file } satisfies ResolvedAsset) : null;
+  }
+
+  if (claims.kind === "bot-avatar") {
+    const decodedPath = decodeRelativePath(relativePath);
+    if (decodedPath !== botAvatarFileName(claims.revision, claims.mimeType)) return null;
+    const config = yield* ServerConfig.ServerConfig;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const stateDir = yield* fileSystem.realPath(config.stateDir).pipe(
+      Effect.tapError((cause) =>
+        Effect.logError("Failed to resolve state directory for bot avatar.", { cause }),
+      ),
+      Effect.orElseSucceed(() => null),
+    );
+    if (stateDir === null) return null;
+    const avatarPath = botAvatarPath({
+      stateDir,
+      botId: claims.botId,
+      revision: claims.revision,
+      mimeType: claims.mimeType,
+    });
+    if (avatarPath === null) return null;
+    const file = yield* openMediaFile(avatarPath).pipe(
+      Effect.tapError((cause) =>
+        Effect.logError("Failed to open bot avatar.", { path: avatarPath, cause }),
+      ),
+      Effect.orElseSucceed(() => null),
+    );
+    return file
+      ? ({
+          kind: "file",
+          path: avatarPath,
+          mimeType: claims.mimeType,
+          file,
+          sandbox: true,
+        } satisfies ResolvedAsset)
+      : null;
   }
 
   if (claims.kind === "native-app-icon") {

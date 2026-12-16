@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 import { expect, it } from "@effect/vitest";
 import {
   type Bot,
+  Bot as BotSchema,
   BotApprovalId,
   type BotDeleteApproval,
   BotId,
@@ -19,6 +20,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as BotStore from "./BotStore.ts";
@@ -46,6 +48,7 @@ const bot = (
   mcpServers: [],
   exclusiveMcpServers: [],
   homeThreadId: null,
+  avatar: { kind: "default" },
   createdBy: "user",
   createdAt: NOW,
   updatedAt: NOW,
@@ -98,7 +101,7 @@ const tempDb = Effect.acquireRelease(
   (filename) => Effect.promise(() => NodeFSP.rm(NodePath.dirname(filename), { recursive: true })),
 );
 
-it.effect("首次打开创建四张表、索引、user_version=1 与 WAL 模式", () =>
+it.effect("首次打开创建四张表、索引、user_version=2 与 WAL 模式", () =>
   Effect.gen(function* () {
     const filename = yield* tempDb;
     const structure = yield* withStore(
@@ -113,7 +116,8 @@ it.effect("首次打开创建四张表、索引、user_version=1 与 WAL 模式"
         `;
         const [version] = yield* sql<{ readonly user_version: number }>`PRAGMA user_version`;
         const [journal] = yield* sql<{ readonly journal_mode: string }>`PRAGMA journal_mode`;
-        return { tables, indexes, version, journal };
+        const columns = yield* sql<{ readonly name: string }>`PRAGMA table_info(bots)`;
+        return { tables, indexes, version, journal, columns };
       }),
     ).pipe(Effect.scoped);
 
@@ -132,7 +136,8 @@ it.effect("首次打开创建四张表、索引、user_version=1 与 WAL 模式"
         "bot_delete_approvals_pending",
       ]),
     );
-    expect(structure.version?.user_version).toBe(1);
+    expect(structure.version?.user_version).toBe(2);
+    expect(structure.columns.map((column) => column.name)).toContain("avatar_json");
     expect(structure.journal?.journal_mode).toBe("wal");
 
     const again = yield* withStore(
@@ -251,4 +256,108 @@ it.effect("listRuns 按 (created_at, run_id) 倒序游标分页，无重复无�
     expect(new Set(ids).size).toBe(6);
     expect(pages[2]?.nextBefore).toBeNull();
   }).pipe(Effect.scoped),
+);
+
+const createV1Database = (filename: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql.unsafe(`CREATE TABLE bots (
+      bot_id TEXT PRIMARY KEY,
+      slug TEXT NOT NULL,
+      name TEXT NOT NULL,
+      role TEXT NOT NULL CHECK (role IN ('secretary','project','specialist')),
+      description TEXT NOT NULL DEFAULT '',
+      enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)),
+      bound_project_id TEXT,
+      provider_instance_id TEXT NOT NULL,
+      model TEXT NOT NULL,
+      options_json TEXT NOT NULL DEFAULT '[]',
+      runtime_mode TEXT NOT NULL CHECK (runtime_mode IN
+        ('approval-required','auto-accept-edits','auto','full-access')),
+      interaction_mode TEXT NOT NULL CHECK (interaction_mode IN ('default','plan')),
+      mcp_servers_json TEXT NOT NULL DEFAULT '[]',
+      exclusive_mcp_servers_json TEXT NOT NULL DEFAULT '[]',
+      home_thread_id TEXT,
+      created_by TEXT NOT NULL CHECK (created_by IN ('user','secretary')),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      CHECK (role <> 'project' OR bound_project_id IS NOT NULL),
+      CHECK (role = 'project' OR bound_project_id IS NULL)
+    )`);
+    yield* sql.unsafe(
+      `INSERT INTO bots (
+        bot_id, slug, name, role, description, enabled, bound_project_id,
+        provider_instance_id, model, options_json, runtime_mode, interaction_mode,
+        mcp_servers_json, exclusive_mcp_servers_json, home_thread_id,
+        created_by, created_at, updated_at
+      ) VALUES (
+        'bot-legacy', 'legacy', '旧库 Bot', 'specialist', '', 1, NULL,
+        'claude', 'claude-sonnet-5-5', '[]', 'approval-required', 'default',
+        '[]', '[]', NULL, 'user', '2026-12-16T00:00:00.000Z', '2026-12-16T00:00:00.000Z'
+      )`,
+    );
+    yield* sql.unsafe("PRAGMA user_version = 1");
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename })), Effect.scoped);
+
+it.effect("v1 数据库平滑升级到 v2，缺 avatar 键与损坏 avatar_json 均回落默认态", () =>
+  Effect.gen(function* () {
+    const filename = yield* tempDb;
+    yield* createV1Database(filename);
+    const result = yield* withStore(
+      filename,
+      Effect.gen(function* () {
+        const store = yield* BotStore.BotStore;
+        const sql = yield* SqlClient.SqlClient;
+        const [version] = yield* sql<{ readonly user_version: number }>`PRAGMA user_version`;
+        const columns = yield* sql<{ readonly name: string }>`PRAGMA table_info(bots)`;
+        const migrated = yield* store.listBots({ includeDisabled: true });
+        yield* sql.unsafe("UPDATE bots SET avatar_json = ? WHERE bot_id = ?", [
+          "{broken",
+          "bot-legacy",
+        ]);
+        const brokenJson = yield* store.getBot(BotId.make("bot-legacy"));
+        yield* sql.unsafe("UPDATE bots SET avatar_json = ? WHERE bot_id = ?", [
+          JSON.stringify({ kind: "custom", revision: "zz", mimeType: "image/png" }),
+          "bot-legacy",
+        ]);
+        const invalidShape = yield* store.getBot(BotId.make("bot-legacy"));
+        yield* sql.unsafe("UPDATE bots SET avatar_json = ? WHERE bot_id = ?", [
+          JSON.stringify({ kind: "preset", mascot: "owl", accent: "warning" }),
+          "bot-legacy",
+        ]);
+        const preset = yield* store.getBot(BotId.make("bot-legacy"));
+        return {
+          version,
+          columns: columns.map((column) => column.name),
+          migrated,
+          brokenJson,
+          invalidShape,
+          preset,
+        };
+      }),
+    ).pipe(Effect.scoped);
+
+    expect(result.version?.user_version).toBe(2);
+    expect(result.columns).toContain("avatar_json");
+    expect(result.migrated).toHaveLength(1);
+    expect(result.migrated[0]?.name).toBe("旧库 Bot");
+    expect(result.migrated[0]?.avatar).toEqual({ kind: "default" });
+    expect(result.brokenJson?.avatar).toEqual({ kind: "default" });
+    expect(result.invalidShape?.avatar).toEqual({ kind: "default" });
+    expect(result.preset?.avatar).toEqual({ kind: "preset", mascot: "owl", accent: "warning" });
+  }).pipe(Effect.scoped),
+);
+
+const decodeBotSchema = Schema.decodeUnknownEffect(BotSchema);
+const encodeBotSchema = Schema.encodeEffect(BotSchema);
+
+it.effect("Bot 契约中缺 avatar 键解码为默认态，编码结果包含 avatar", () =>
+  Effect.gen(function* () {
+    const legacy = { ...bot("bot-schema", "schema", "specialist") } as Record<string, unknown>;
+    delete legacy.avatar;
+    const decoded = yield* decodeBotSchema(legacy);
+    expect(decoded.avatar).toEqual({ kind: "default" });
+    const encoded = yield* encodeBotSchema(decoded);
+    expect((encoded as Record<string, unknown>).avatar).toEqual({ kind: "default" });
+  }),
 );

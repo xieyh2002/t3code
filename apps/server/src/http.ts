@@ -276,6 +276,7 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     readonly renderIntent?: "mcp-app" | "file-preview";
     readonly mcpAppDocumentProof?: string;
     readonly forwardHtmlEscape?: boolean;
+    readonly sandbox?: true;
   },
   rangeHeader?: string,
   ifRangeHeader?: string,
@@ -287,6 +288,9 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
   },
 ) {
   const headers = assetResponseHeaders(asset.path, asset);
+  if (asset.sandbox) {
+    headers["Content-Security-Policy"] = "default-src 'none'; sandbox";
+  }
   const isFilePreview = asset.renderIntent === "file-preview";
   if (isFilePreview) {
     // The signed URL stays the same while the workspace file changes, so a reload must revalidate.

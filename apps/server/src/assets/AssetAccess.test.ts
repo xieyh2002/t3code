@@ -8,6 +8,8 @@ import {
   AssetCreateUrlInput,
   AssetCreateUrlResult,
   AssetPreviewTypeValidationError,
+  BotAvatarRevision,
+  BotId,
   SOURCE_CONTROL_MEDIA_ASSET,
   ThreadId,
   TurnItemId,
@@ -234,6 +236,58 @@ describe("AssetAccess", () => {
       yield* fs.remove(imagePath);
       expect(yield* resolveAsset(token, suffix.slice(separator + 1))).toBeNull();
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("issues and resolves signed bot avatars with sandboxed response headers", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const botId = BotId.make("bot-avatar-test");
+      const revision = BotAvatarRevision.make("0123456789abcdef");
+      const directory = path.join(config.stateDir, "bots", botId);
+      const filePath = path.join(directory, `avatar-${revision}.png`);
+      yield* fs.makeDirectory(directory, { recursive: true });
+      yield* fs.writeFile(filePath, screenshotPng);
+      const resource = {
+        _tag: "bot-avatar" as const,
+        botId,
+        revision,
+        mimeType: "image/png" as const,
+      };
+      const result = yield* issueAssetUrl({ resource });
+      expect(result.relativeUrl.endsWith(`/avatar-${revision}.png`)).toBe(true);
+      expect(result.expiresAt % (30 * 60 * 1000)).toBe(0);
+      const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
+      const separator = suffix.indexOf("/");
+      const token = suffix.slice(0, separator);
+      const name = decodeURIComponent(suffix.slice(separator + 1));
+      const canonical = yield* fs.realPath(filePath);
+      const asset = yield* resolveAsset(token, name);
+      expect(asset).toMatchObject({
+        kind: "file",
+        path: canonical,
+        mimeType: "image/png",
+        sandbox: true,
+      });
+      if (asset?.kind !== "file") throw new Error("Expected bot avatar file");
+      const response = HttpServerResponse.toWeb(yield* assetFileResponse(asset));
+      expect(response.headers.get("content-type")).toBe("image/png");
+      expect(response.headers.get("cache-control")).toBe("private, max-age=3600");
+      expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(response.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
+      expect(yield* Effect.promise(() => response.arrayBuffer())).toBeInstanceOf(ArrayBuffer);
+
+      expect(yield* resolveAsset(token, "avatar-ffffffffffffffff.png")).toBeNull();
+      expect(yield* resolveAsset(token, `../${name}`)).toBeNull();
+      expect(yield* resolveAsset(`${token}tampered`, name)).toBeNull();
+      const again = yield* issueAssetUrl({ resource });
+      expect(again.expiresAt).toBe(result.expiresAt);
+      expect(again.relativeUrl).toBe(result.relativeUrl);
+
+      yield* fs.remove(filePath);
+      expect(yield* resolveAsset(token, name)).toBeNull();
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("issues exact URLs for media and browser documents outside the workspace", () =>

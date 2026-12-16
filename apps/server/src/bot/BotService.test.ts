@@ -1,5 +1,16 @@
+// oxlint-disable effecttsgo/node-builtin-import -- 测试检查头像文件落盘、权限与清理。
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+
 import { expect, it } from "@effect/vitest";
-import { type BotStreamEvent, ServerProvider, ThreadId } from "@t3tools/contracts";
+import {
+  BOT_AVATAR_MAX_BYTES,
+  type BotAvatarWriteInput,
+  BotSlug,
+  type BotStreamEvent,
+  ServerProvider,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -20,6 +31,64 @@ import {
 } from "./testkit.ts";
 
 const decodeServerProvider = Schema.decodeSync(ServerProvider);
+
+const pngBytes = (width: number, height: number, size = 24): Uint8Array => {
+  const bytes = new Uint8Array(size);
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(16, width);
+  view.setUint32(20, height);
+  return bytes;
+};
+
+const jpegBytes = (width: number, height: number): Uint8Array => {
+  const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x02, 0x08, 0, 0, 0, 0]);
+  const view = new DataView(bytes.buffer);
+  view.setUint16(7, height);
+  view.setUint16(9, width);
+  return bytes;
+};
+
+const webpBytes = (width: number, height: number): Uint8Array => {
+  const bytes = new Uint8Array(25);
+  const write = (offset: number, text: string) => {
+    for (let index = 0; index < text.length; index += 1) {
+      bytes[offset + index] = text.charCodeAt(index);
+    }
+  };
+  write(0, "RIFF");
+  write(8, "WEBP");
+  write(12, "VP8L");
+  const packed = ((width - 1) | ((height - 1) << 14)) >>> 0;
+  new DataView(bytes.buffer).setUint32(21, packed, true);
+  return bytes;
+};
+
+const dataUrl = (mimeType: string, bytes: Uint8Array): string =>
+  `data:${mimeType};base64,${Buffer.from(bytes).toString("base64")}`;
+
+const avatarExtension = (mimeType: string): string =>
+  mimeType === "image/png" ? "png" : mimeType === "image/jpeg" ? "jpg" : "webp";
+
+const avatarFilePath = (
+  stateDir: string,
+  botId: string,
+  avatar: { readonly revision: string; readonly mimeType: string },
+): string =>
+  NodePath.join(
+    stateDir,
+    "bots",
+    botId,
+    `avatar-${avatar.revision}.${avatarExtension(avatar.mimeType)}`,
+  );
+
+const pathExists = (filePath: string): Effect.Effect<boolean> =>
+  Effect.promise(() =>
+    NodeFSP.access(filePath).then(
+      () => true,
+      () => false,
+    ),
+  );
 
 it.effect("openHomeThread 预绑定后再 launch，幂等返回同一线程", () =>
   withHarness((h) =>
@@ -1018,6 +1087,213 @@ it.effect("P1-5：并发 publish 下订阅首帧后按 revision 严格递增重�
           yield* Fiber.interrupt(fiber);
         }),
       );
+    }),
+  ),
+);
+
+it.effect("create 支持预设头像，缺省时落回默认态", () =>
+  withHarness((h) =>
+    Effect.gen(function* () {
+      const presetBot = yield* h.service.create({
+        role: "specialist",
+        slug: BotSlug.make("avatar-preset"),
+        name: "预设头像",
+        providerInstanceId: PROVIDER,
+        model: "claude-sonnet-5-5",
+        avatar: { kind: "preset", mascot: "owl", accent: "warning" },
+      });
+      expect(presetBot.avatar).toEqual({ kind: "preset", mascot: "owl", accent: "warning" });
+      expect((yield* h.store.getBot(presetBot.id))?.avatar).toEqual({
+        kind: "preset",
+        mascot: "owl",
+        accent: "warning",
+      });
+      const defaultBot = yield* createSpecialist(h.service, "avatar-default");
+      expect(defaultBot.avatar).toEqual({ kind: "default" });
+    }),
+  ),
+);
+
+it.effect("update 支持 PNG/JPEG/WebP 上传并清理旧文件，广播不含 base64", () =>
+  withHarness((h) =>
+    Effect.gen(function* () {
+      const bot = yield* createSpecialist(h.service, "avatar-upload");
+      const uploads = [
+        { mimeType: "image/png", bytes: pngBytes(64, 48, 2048) },
+        { mimeType: "image/jpeg", bytes: jpegBytes(100, 80) },
+        { mimeType: "image/webp", bytes: webpBytes(48, 64) },
+      ] as const;
+      let previousPath: string | null = null;
+      for (const upload of uploads) {
+        const updated = yield* h.service.update({
+          botId: bot.id,
+          avatar: { kind: "custom", dataUrl: dataUrl(upload.mimeType, upload.bytes) },
+        });
+        expect(updated.avatar.kind).toBe("custom");
+        if (updated.avatar.kind !== "custom") continue;
+        expect(updated.avatar.mimeType).toBe(upload.mimeType);
+        expect(updated.avatar.revision).toMatch(/^[0-9a-f]{16}$/);
+        const currentPath = avatarFilePath(h.stateDir, bot.id, updated.avatar);
+        expect(yield* pathExists(currentPath)).toBe(true);
+        const info = yield* Effect.promise(() => NodeFSP.stat(currentPath));
+        expect(info.mode & 0o777).toBe(0o600);
+        if (previousPath !== null) {
+          expect(yield* pathExists(previousPath)).toBe(false);
+        }
+        previousPath = currentPath;
+      }
+
+      const spoofed = yield* h.service.update({
+        botId: bot.id,
+        avatar: {
+          kind: "custom",
+          dataUrl: dataUrl("text/plain", pngBytes(20, 20)),
+        },
+      });
+      expect(spoofed.avatar).toMatchObject({ kind: "custom", mimeType: "image/png" });
+      if (spoofed.avatar.kind !== "custom") throw new Error("Expected custom avatar");
+      if (previousPath !== null) expect(yield* pathExists(previousPath)).toBe(false);
+      const spoofedPath = avatarFilePath(h.stateDir, bot.id, spoofed.avatar);
+
+      const preset = yield* h.service.update({
+        botId: bot.id,
+        avatar: { kind: "preset", mascot: "penguin", accent: "guest" },
+      });
+      expect(preset.avatar).toEqual({ kind: "preset", mascot: "penguin", accent: "guest" });
+      expect(yield* pathExists(spoofedPath)).toBe(false);
+
+      const uploadedAgain = yield* h.service.update({
+        botId: bot.id,
+        avatar: {
+          kind: "custom",
+          dataUrl: dataUrl("image/png", pngBytes(30, 30)),
+        },
+      });
+      if (uploadedAgain.avatar.kind !== "custom") throw new Error("Expected custom avatar");
+      const againPath = avatarFilePath(h.stateDir, bot.id, uploadedAgain.avatar);
+      expect(yield* pathExists(againPath)).toBe(true);
+      const reset = yield* h.service.update({
+        botId: bot.id,
+        avatar: { kind: "default" },
+      });
+      expect(reset.avatar).toEqual({ kind: "default" });
+      expect(yield* pathExists(againPath)).toBe(false);
+
+      const events = yield* Ref.get(h.captured);
+      const updatedEvents = events.filter(
+        (event) => event.type === "bot.updated" && event.bot.id === bot.id,
+      );
+      expect(updatedEvents.length).toBeGreaterThanOrEqual(uploads.length);
+      const firstBase64 = Buffer.from(uploads[0].bytes).toString("base64");
+      for (const event of updatedEvents) {
+        const serialized = JSON.stringify(event);
+        expect(serialized).not.toContain("data:");
+        expect(serialized).not.toContain(firstBase64);
+        if (event.type === "bot.updated") {
+          expect(JSON.stringify(event.bot.avatar)).not.toContain("dataUrl");
+        }
+      }
+    }),
+  ),
+);
+
+it.effect("update 拒绝 SVG、GIF、超大字节、超 2048 尺寸与畸形头像", () =>
+  withHarness((h) =>
+    Effect.gen(function* () {
+      const bot = yield* createSpecialist(h.service, "avatar-invalid");
+      const svg = new TextEncoder().encode("<svg xmlns='http://www.w3.org/2000/svg'></svg>");
+      const gif = new TextEncoder().encode("GIF89a\u0001\u0000\u0001\u0000");
+      const invalidInputs: ReadonlyArray<BotAvatarWriteInput> = [
+        { kind: "custom", dataUrl: dataUrl("image/svg+xml", svg) },
+        { kind: "custom", dataUrl: dataUrl("image/png", svg) },
+        { kind: "custom", dataUrl: dataUrl("image/gif", gif) },
+        {
+          kind: "custom",
+          dataUrl: dataUrl("image/png", pngBytes(16, 16, BOT_AVATAR_MAX_BYTES + 1)),
+        },
+        { kind: "custom", dataUrl: dataUrl("image/png", pngBytes(2049, 16)) },
+        { kind: "custom", dataUrl: dataUrl("image/png", pngBytes(16, 2049)) },
+        { kind: "custom", dataUrl: "data:image/png;base64," },
+        { kind: "custom", dataUrl: "not-a-data-url" },
+      ];
+      for (const avatar of invalidInputs) {
+        const result = yield* h.service.update({ botId: bot.id, avatar }).pipe(Effect.result);
+        expect(result._tag).toBe("Failure");
+        if (result._tag === "Failure") {
+          expect(result.failure.code).toBe("invalid_request");
+          expect(result.failure.message.length).toBeGreaterThan(0);
+        }
+      }
+      expect((yield* h.store.getBot(bot.id))?.avatar).toEqual({ kind: "default" });
+      const directory = NodePath.join(h.stateDir, "bots", bot.id);
+      const entries = yield* Effect.promise(() => NodeFSP.readdir(directory).catch(() => []));
+      expect(entries).toEqual([]);
+    }),
+  ),
+);
+
+it.effect("删除 Bot 与删除审批通过时一并清理头像目录", () =>
+  withHarness((h) =>
+    Effect.gen(function* () {
+      const secretary = yield* createSecretary(h.service);
+      const secretaryHome = yield* h.service.openHomeThread(secretary.id);
+      const direct = yield* createSpecialist(h.service, "avatar-delete");
+      const directUpdated = yield* h.service.update({
+        botId: direct.id,
+        avatar: { kind: "custom", dataUrl: dataUrl("image/png", pngBytes(24, 24)) },
+      });
+      if (directUpdated.avatar.kind !== "custom") throw new Error("Expected custom avatar");
+      const directPath = avatarFilePath(h.stateDir, direct.id, directUpdated.avatar);
+      expect(yield* pathExists(directPath)).toBe(true);
+      yield* h.service.delete(direct.id);
+      expect(yield* pathExists(directPath)).toBe(false);
+      expect(yield* pathExists(NodePath.join(h.stateDir, "bots", direct.id))).toBe(false);
+
+      const target = yield* createSpecialist(h.service, "avatar-approval-delete");
+      const approved = yield* h.service.update({
+        botId: target.id,
+        avatar: { kind: "custom", dataUrl: dataUrl("image/webp", webpBytes(40, 40)) },
+      });
+      if (approved.avatar.kind !== "custom") throw new Error("Expected custom avatar");
+      const approvedPath = avatarFilePath(h.stateDir, target.id, approved.avatar);
+      expect(yield* pathExists(approvedPath)).toBe(true);
+      const approval = yield* h.service.deleteRequestBySecretary({
+        callerThreadId: secretaryHome.threadId,
+        targetSlug: target.slug,
+        reason: "清理头像",
+      });
+      const resolved = yield* h.service.resolveDeleteApproval({
+        approvalId: approval.id,
+        decision: "approve",
+      });
+      expect(resolved.directoryCleaned).toBe(true);
+      expect(yield* pathExists(approvedPath)).toBe(false);
+      expect(yield* pathExists(NodePath.join(h.stateDir, "bots", target.id))).toBe(false);
+    }),
+  ),
+);
+
+it.effect("ensureSecretary 仅在新建时应用 initialAvatar，复用既有秘书时保持原头像", () =>
+  withHarness((h) =>
+    Effect.gen(function* () {
+      const first = yield* h.service.ensureSecretary({
+        initialAvatar: { kind: "preset", mascot: "beaver", accent: "success" },
+      });
+      expect(first.role).toBe("secretary");
+      expect(first.avatar).toEqual({ kind: "preset", mascot: "beaver", accent: "success" });
+      const second = yield* h.service.ensureSecretary({
+        initialAvatar: { kind: "preset", mascot: "owl", accent: "info" },
+      });
+      expect(second.id).toBe(first.id);
+      expect(second.avatar).toEqual({ kind: "preset", mascot: "beaver", accent: "success" });
+      expect((yield* h.store.getBot(first.id))?.avatar).toEqual({
+        kind: "preset",
+        mascot: "beaver",
+        accent: "success",
+      });
+      const third = yield* h.service.ensureSecretary();
+      expect(third.id).toBe(first.id);
+      expect(third.avatar).toEqual({ kind: "preset", mascot: "beaver", accent: "success" });
     }),
   ),
 );
