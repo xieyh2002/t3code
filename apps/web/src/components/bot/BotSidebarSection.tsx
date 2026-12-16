@@ -26,10 +26,13 @@ import { BotSidebarCard } from "./BotSidebarCard";
 import {
   botDirectory,
   projectBotSidebar,
+  readBotSidebarFolds,
   useBotSidebarFeeds,
   type useBotSidebarPartition,
   useInitializeBot,
   useBotSidebarHistory,
+  withBotSidebarCardExpanded,
+  writeBotSidebarFolds,
 } from "./state";
 
 const Create = lazy(() =>
@@ -62,14 +65,22 @@ export function BotSidebarSection({
   const searchId = useId();
   const searchButton = useRef<HTMLButtonElement>(null);
   const focusCard = useRef<string | null>(null);
-  const [collapsed, setCollapsed] = useState(false);
+  const [folds, setFolds] = useState(readBotSidebarFolds);
+  const latestFolds = useRef(folds);
+  const [revealingCreatedBot, setRevealingCreatedBot] = useState(false);
   const [searchVisible, setSearchVisible] = useState(false);
   const [query, setQuery] = useState("");
   const [creating, setCreating] = useState<{
     environmentId: EnvironmentId;
     identity: string;
   } | null>(null);
-  const [revealed, setRevealed] = useState<string | null>(null);
+  const collapsed = folds.collapsed && !searchVisible && !revealingCreatedBot;
+  const expandedByCard = new Map(
+    folds.cards.map(([environmentId, botId, expanded]) => [
+      JSON.stringify([environmentId, botId]),
+      expanded,
+    ]),
+  );
   const term = query.trim().toLocaleLowerCase();
   const labels = new Map(metadata.map(({ environmentId, label }) => [environmentId, label]));
   const visible = environments.filter(({ status }) => status !== "hidden" && status !== "unknown");
@@ -131,14 +142,23 @@ export function BotSidebarSection({
       )}`
     : gt`Manage Bots`;
 
+  function saveFolds(next: typeof folds) {
+    latestFolds.current = next;
+    setFolds(next);
+    writeBotSidebarFolds(next);
+  }
+
+  function setCardExpanded(environmentId: EnvironmentId, botId: BotId, expanded: boolean) {
+    saveFolds(withBotSidebarCardExpanded(latestFolds.current, environmentId, botId, expanded));
+  }
+
   function pick(id: EnvironmentId, bot: Bot) {
-    const key = JSON.stringify([id, bot.id]);
     setCreating(null);
-    setCollapsed(false);
     setQuery("");
     setSearchVisible(false);
-    setRevealed(key);
-    focusCard.current = key;
+    setRevealingCreatedBot(true);
+    setCardExpanded(id, bot.id, true);
+    focusCard.current = JSON.stringify([id, bot.id]);
   }
 
   function clearSearch() {
@@ -162,7 +182,12 @@ export function BotSidebarSection({
             "flex min-h-9 min-w-0 items-center gap-1.5 rounded-md px-1 text-sm font-medium text-sidebar-muted-foreground hover:text-sidebar-foreground pointer-coarse:min-h-11",
             focusRing,
           )}
-          onClick={() => setCollapsed(!collapsed)}
+          onClick={() => {
+            setQuery("");
+            setSearchVisible(false);
+            setRevealingCreatedBot(false);
+            saveFolds({ ...latestFolds.current, collapsed: !collapsed });
+          }}
         >
           {collapsed ? (
             <ChevronRightIcon className="size-3.5 shrink-0" />
@@ -205,11 +230,8 @@ export function BotSidebarSection({
             aria-expanded={!collapsed && searchVisible}
             aria-controls={searchId}
             onClick={() => {
-              if (!collapsed && searchVisible) clearSearch();
-              else {
-                setCollapsed(false);
-                setSearchVisible(true);
-              }
+              if (searchVisible) clearSearch();
+              else setSearchVisible(true);
             }}
           >
             <SearchIcon />
@@ -356,7 +378,7 @@ export function BotSidebarSection({
                 empty={cards.length === 0}
                 canCreate={canCreate}
                 onCreate={() => openCreate(id)}
-                onInitialize={(bot) => setRevealed(JSON.stringify([id, bot.id]))}
+                onInitialize={(bot) => setCardExpanded(id, bot.id, true)}
               />
               {term && status === "ready" && matches.size === 0 && (
                 <div className="grid justify-items-start gap-1 px-2 py-1 text-sm">
@@ -387,7 +409,8 @@ export function BotSidebarSection({
                           : undefined
                       }
                       history={history.controls(id, bot.id)}
-                      revealed={revealed === key}
+                      preferredExpanded={expandedByCard.get(key)}
+                      onExpandedChange={(expanded) => setCardExpanded(id, bot.id, expanded)}
                       providers={providers.get(id) ?? noProviders}
                       onFocus={(node) => {
                         if (node && focusCard.current === key) {

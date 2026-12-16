@@ -1,5 +1,6 @@
 import {
   BotApprovalId,
+  BotId,
   BotRunId,
   EnvironmentId,
   ProviderInstanceId,
@@ -8,7 +9,7 @@ import {
 } from "@t3tools/contracts";
 import { AtomRegistry } from "effect/reactivity";
 import { sameAvatar } from "./avatarState";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import {
   approval,
   binding,
@@ -21,6 +22,7 @@ import {
   threadShell,
 } from "./bot.test-fixtures";
 import {
+  BOT_SIDEBAR_FOLDS_KEY,
   botEntryTarget,
   configChanges,
   createBotWorkbench,
@@ -39,11 +41,82 @@ import {
   mountedMcp,
   partitionBotThreads,
   projectBotSidebar,
+  readBotSidebarFolds,
   reconcileBotConfig,
   reduceBotEvent,
   removeDeletedBot,
   verifiedBinding,
+  withBotSidebarCardExpanded,
+  writeBotSidebarFolds,
 } from "./state";
+
+describe("Bots 侧栏折叠偏好", () => {
+  it("保存分区状态和按环境隔离的卡片状态，保留最近设置的 200 张卡片", () => {
+    const stored = new Map<string, string>();
+    vi.stubGlobal("window", {
+      localStorage: {
+        getItem: (key: string) => stored.get(key) ?? null,
+        setItem: (key: string, value: string) => stored.set(key, value),
+      },
+    });
+    using _window = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+    const peer = EnvironmentId.make("remote");
+    let folds = { ...readBotSidebarFolds(), collapsed: true };
+    folds = withBotSidebarCardExpanded(folds, env, specialist.id, true);
+    folds = withBotSidebarCardExpanded(folds, peer, specialist.id, false);
+    writeBotSidebarFolds(folds);
+    expect(readBotSidebarFolds()).toEqual({
+      collapsed: true,
+      cards: [
+        [env, specialist.id, true],
+        [peer, specialist.id, false],
+      ],
+    });
+
+    for (let index = 0; index < 198; index++) {
+      folds = withBotSidebarCardExpanded(folds, env, BotId.make(`bot-${index}`), true);
+    }
+    folds = withBotSidebarCardExpanded(folds, env, specialist.id, false);
+    folds = withBotSidebarCardExpanded(folds, env, secretary.id, true);
+    writeBotSidebarFolds(folds);
+    const { cards } = readBotSidebarFolds();
+    expect(cards).toHaveLength(200);
+    expect(cards.slice(-2)).toEqual([
+      [env, specialist.id, false],
+      [env, secretary.id, true],
+    ]);
+    expect(cards.some(([id]) => id === peer)).toBe(false);
+    expect(JSON.parse(stored.get(BOT_SIDEBAR_FOLDS_KEY)!)).toEqual(folds);
+  });
+
+  it.each([
+    null,
+    "",
+    "{",
+    "null",
+    "true",
+    JSON.stringify({ collapsed: true }),
+    JSON.stringify({ collapsed: "true", cards: [] }),
+    JSON.stringify({ collapsed: true, cards: [[env, specialist.id, "false"]] }),
+    JSON.stringify({ collapsed: true, cards: [[env, "", false]] }),
+  ])("存储内容 %s 无法使用时回落默认值", (raw) => {
+    vi.stubGlobal("window", { localStorage: { getItem: () => raw } });
+    using _window = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+    expect(readBotSidebarFolds()).toEqual({ collapsed: false, cards: [] });
+  });
+
+  it("浏览器禁止存储访问时安全读取和写入", () => {
+    vi.stubGlobal("window", {
+      get localStorage() {
+        throw new DOMException("Access denied", "SecurityError");
+      },
+    });
+    using _window = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+    const folds = readBotSidebarFolds();
+    expect(folds).toEqual({ collapsed: false, cards: [] });
+    expect(() => writeBotSidebarFolds({ ...folds, collapsed: true })).not.toThrow();
+  });
+});
 
 describe("Bot 环境事件", () => {
   it("忽略首帧前、重复和乱序事件，允许单调跳号", () => {

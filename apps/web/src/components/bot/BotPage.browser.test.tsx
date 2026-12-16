@@ -95,7 +95,7 @@ import { BotAvatar } from "./BotAvatar";
 import { prepareAvatarImage } from "./avatarImage";
 import { BotSidebarSection } from "./BotSidebarSection";
 import { BotWorkspaceHeader } from "./BotWorkspaceHeader";
-import { botBusy, botLive, useBotSidebarPartition } from "./state";
+import { BOT_SIDEBAR_FOLDS_KEY, botBusy, botLive, useBotSidebarPartition } from "./state";
 import {
   BotOverviewIcon,
   ProjectBotIcon,
@@ -828,6 +828,8 @@ const fixture = Effect.fnUntraced(function* ({
     registry.mount(environmentPresentations.connectionPhaseAtom(peer));
     registry.mount(environmentSummaries.connectedEnvironmentIdsAtom);
   }
+  const previousFolds = localStorage.getItem(BOT_SIDEBAR_FOLDS_KEY);
+  localStorage.removeItem(BOT_SIDEBAR_FOLDS_KEY);
   return {
     registry,
     resolveRequests,
@@ -904,7 +906,11 @@ const fixture = Effect.fnUntraced(function* ({
         binding: value,
         revision: ++revision,
       }),
-    [Symbol.dispose]: () => registry.dispose(),
+    [Symbol.dispose]: () => {
+      registry.dispose();
+      if (previousFolds === null) localStorage.removeItem(BOT_SIDEBAR_FOLDS_KEY);
+      else localStorage.setItem(BOT_SIDEBAR_FOLDS_KEY, previousFolds);
+    },
   };
 });
 
@@ -1519,6 +1525,73 @@ it.live("任务深链、搜索和收放使用 Bot 分区，撤绑后恢复普通
   }),
 );
 
+it.live("重挂载及重连保留分区和卡片偏好，即使启动时直接打开 Bot 任务", () =>
+  Effect.gen(function* () {
+    using initial = yield* fixture({ tasks: true, pending: false });
+    using cold = yield* fixture({ tasks: true, pending: false, delayedSnapshot: true });
+    yield* Effect.promise(async () => {
+      const route = `/${env}/delegated-4`;
+      {
+        const { ui } = routed(initial.registry, route, "sidebar");
+        await using screen = await render(ui, { router: false });
+        const sidebar = screen.getByRole("region", { name: "Bots" });
+        await sidebar.getByRole("button", { name: `Collapse ${specialist.name}` }).click();
+        await sidebar.getByRole("button", { name: `Expand ${secretary.name}` }).click();
+        await sidebar.getByRole("button", { name: /^Bots/ }).click();
+        await expect
+          .element(sidebar.getByRole("button", { name: /^Bots/ }))
+          .toHaveAttribute("aria-expanded", "false");
+      }
+
+      const { ui } = routed(cold.registry, route, "sidebar");
+      await using screen = await render(ui, { router: false });
+      const sidebar = screen.getByRole("region", { name: "Bots" });
+      const heading = sidebar.getByRole("button", { name: /^Bots/ });
+      const specialistCard = sidebar.getByRole("button", { name: `Expand ${specialist.name}` });
+      const secretaryTree = sidebar.getByRole("list", { name: `Chats for ${secretary.name}` });
+      await expect.element(heading).toHaveAttribute("aria-expanded", "false");
+      cold.firstFrame();
+      await expect.element(sidebar.getByText(specialist.name, { exact: true })).toBeInTheDocument();
+      await expect.element(heading).toHaveAttribute("aria-expanded", "false");
+      await expect.element(specialistCard).not.toBeInTheDocument();
+
+      await act(() => cold.setOnline(false));
+      await expect.element(sidebar.getByText("Bots are offline")).toBeInTheDocument();
+      await act(() => cold.setOnline(true));
+      await expect.element(sidebar.getByText("Bots are offline")).not.toBeInTheDocument();
+      await expect.element(heading).toHaveAttribute("aria-expanded", "false");
+
+      await heading.click();
+      await expect.element(specialistCard).toHaveAttribute("aria-expanded", "false");
+      await expect.element(secretaryTree).toBeVisible();
+    });
+  }),
+);
+
+it.live("损坏的侧栏存储回落为默认折叠状态，仍可重新保存", () =>
+  Effect.gen(function* () {
+    using h = yield* fixture({ tasks: true, pending: false });
+    yield* Effect.promise(async () => {
+      localStorage.setItem(BOT_SIDEBAR_FOLDS_KEY, "{");
+      const { ui } = routed(h.registry, `/${env}/delegated-4`, true);
+      await using screen = await render(ui, { router: false });
+      const sidebar = screen.getByRole("region", { name: "Bots" });
+      const heading = sidebar.getByRole("button", { name: /^Bots/ });
+      await expect.element(heading).toHaveAttribute("aria-expanded", "true");
+      await expect
+        .element(sidebar.getByRole("button", { name: `Collapse ${specialist.name}` }))
+        .toHaveAttribute("aria-expanded", "true");
+      await expect
+        .element(sidebar.getByRole("button", { name: `Expand ${secretary.name}` }))
+        .toHaveAttribute("aria-expanded", "false");
+      await heading.click();
+      expect(localStorage.getItem(BOT_SIDEBAR_FOLDS_KEY)).toBe(
+        JSON.stringify({ collapsed: true, cards: [] }),
+      );
+    });
+  }),
+);
+
 it.live("内联抽屉保留冲突原稿，Esc 和打开全页均接受未保存离开保护", () =>
   Effect.gen(function* () {
     using h = yield* fixture({ pending: false, refuseMemory: true });
@@ -1788,16 +1861,25 @@ it.live("补页失败可重试，首帧 20 条之外的任务按历史状态、�
       expect(h.runRequests.at(-1)?.before).toBe("server-cursor");
       await tree.getByRole("button", { name: "Show less" }).click();
       await sidebar.getByRole("button", { name: `Collapse ${specialist.name}` }).click();
+      const heading = sidebar.getByRole("button", { name: /^Bots/ });
+      await heading.click();
+      const preferences = localStorage.getItem(BOT_SIDEBAR_FOLDS_KEY);
       await sidebar.getByRole("button", { name: "Search Bots" }).click();
       const search = sidebar.getByRole("searchbox");
       await search.fill("Forensic notebook review");
       await expect.element(historical).toBeVisible();
       await sidebar.getByRole("button", { name: `Collapse ${specialist.name}` }).click();
       await expect.element(historical).not.toBeInTheDocument();
+      await sidebar.getByRole("button", { name: `Expand ${specialist.name}` }).click();
+      await expect.element(historical).toBeVisible();
+      expect(localStorage.getItem(BOT_SIDEBAR_FOLDS_KEY)).toBe(preferences);
       await search.fill("Forensic notebook");
       await expect.element(historical).toBeVisible();
       await search.fill("");
       await expect.element(historical).not.toBeInTheDocument();
+      await sidebar.getByRole("button", { name: "Search Bots" }).click();
+      await expect.element(heading).toHaveAttribute("aria-expanded", "false");
+      expect(localStorage.getItem(BOT_SIDEBAR_FOLDS_KEY)).toBe(preferences);
     });
   }),
 );
