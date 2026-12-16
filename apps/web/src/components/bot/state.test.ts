@@ -7,6 +7,7 @@ import {
   type BotMemoryDocument,
 } from "@t3tools/contracts";
 import { AtomRegistry } from "effect/reactivity";
+import { sameAvatar } from "./avatarState";
 import { describe, expect, it } from "vite-plus/test";
 import {
   approval,
@@ -21,6 +22,9 @@ import {
 } from "./bot.test-fixtures";
 import {
   botEntryTarget,
+  configChanges,
+  createBotWorkbench,
+  editBotConfig,
   botFeed,
   botLive,
   botRuntimeMode,
@@ -361,4 +365,36 @@ it("历史运行仅关联对应 Bot 和线程，迟到活动页不覆盖已核�
     { title: "Confirmed terminal status", state: "failed", working: false },
   ]);
   expect(card?.home?.run).toBeUndefined();
+});
+
+it("头像草稿识别 Blob 身份，只有返回已保存来源时才清除改动", () => {
+  const registry = AtomRegistry.make();
+  const workbench = createBotWorkbench();
+  const clean = registry.get(workbench);
+  const preset = { kind: "preset", mascot: "owl", accent: "info" } as const;
+  const saved = { ...specialist, avatar: preset };
+  const image = {
+    kind: "local",
+    blob: new Blob(["test"]),
+    mimeType: "image/png",
+    revision: "1111111111111111",
+    dataUrl: "data:image/png;base64,dGVzdA==",
+  } as const;
+  const second = { ...image, blob: new Blob(["test"]) };
+  expect(sameAvatar(image, second)).toBe(false);
+  const selected = editBotConfig(clean, saved, { avatar: image, name: "Renamed" });
+  const reselected = editBotConfig(selected, saved, { avatar: second });
+  expect(reselected.config.avatar).toBe(second);
+  expect(configChanges(saved, reselected.config)).toEqual({
+    botId: saved.id,
+    name: "Renamed",
+    avatar: { kind: "custom", dataUrl: image.dataUrl },
+  });
+  const restored = editBotConfig(reselected, saved, { avatar: { kind: "default" } });
+  expect(configChanges(saved, restored.config).avatar).toEqual({ kind: "default" });
+  expect(editBotConfig(restored, saved, { avatar: { ...preset } }).config).toEqual({
+    name: "Renamed",
+  });
+  expect(editBotConfig(clean, specialist, { avatar: { kind: "default" } }).config).toEqual({});
+  registry.dispose();
 });

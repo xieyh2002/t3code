@@ -1,14 +1,27 @@
-import type { Bot } from "@t3tools/contracts";
+import type { Bot, BotAvatarAccent, BotAvatarMascot, EnvironmentId } from "@t3tools/contracts";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEnvironmentScope, useEnvironmentSessionId } from "~/state/session";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts";
+import { T } from "gt-react";
+import { Button } from "../ui/button";
+import { botAvatarOrDefault, useBotAvatarAsset, type BotAvatarChoice } from "./avatarState";
 import { cn } from "~/lib/utils";
 
-const accents = ["text-info", "text-success", "text-warning", "text-guest"] as const;
+export const avatarAccents = ["info", "success", "warning", "guest"] as const;
+export const avatarMascots = ["owl", "penguin", "beaver"] as const;
+const accentClasses = {
+  info: "text-info",
+  success: "text-success",
+  warning: "text-warning",
+  guest: "text-guest",
+} satisfies Record<BotAvatarAccent, string>;
 
 function avatarAccent(slug: string) {
   let hash = 2166136261;
   for (let index = 0; index < slug.length; index++) {
     hash = Math.imul(hash ^ slug.charCodeAt(index), 16777619) >>> 0;
   }
-  return accents[hash % accents.length];
+  return avatarAccents[hash % avatarAccents.length]!;
 }
 
 export function BotActivityMark({ kind }: { kind: "needs_you" | "working" }) {
@@ -150,51 +163,234 @@ const avatarSurfaces = {
   popover: "bg-popover",
 } as const;
 
+const avatarSizes = {
+  sidebar: "size-8 @min-[240px]/bot-sidebar:size-9 @min-[300px]/bot-sidebar:size-11",
+  header: "size-6 @min-[680px]/bot-header:size-8",
+  title: "size-6",
+  preview: "size-14",
+  compact: "size-8",
+} as const;
+
+export function defaultAvatarPreset(bot: Pick<Bot, "role" | "slug">) {
+  const mascot = bot.role === "secretary" ? "penguin" : bot.role === "project" ? "beaver" : "owl";
+  return { kind: "preset", accent: avatarAccent(bot.slug), mascot } as const;
+}
+
+export function AvatarIllustration({
+  mascot,
+  accent,
+}: {
+  mascot: BotAvatarMascot;
+  accent: BotAvatarAccent;
+}) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 48 48"
+      fill="currentColor"
+      className={cn("block size-full", accentClasses[accent])}
+    >
+      <rect width="48" height="48" opacity={0.28} />
+      <circle cx="37" cy="10" r="16" opacity={0.26} />
+      {mascot === "penguin" ? <Penguin /> : mascot === "beaver" ? <Beaver /> : <Owl />}
+    </svg>
+  );
+}
+
 export function BotAvatar({
   bot,
+  avatar = botAvatarOrDefault(bot),
+  environmentId,
   state,
   size = "sidebar",
   surface,
+  editable,
 }: {
-  bot: Bot;
+  bot: Pick<Bot, "role" | "slug" | "enabled"> & Partial<Pick<Bot, "id" | "avatar">>;
+  avatar?: BotAvatarChoice;
+  environmentId?: EnvironmentId | undefined;
   state?: "needs_you" | "working" | undefined;
-  size?: "sidebar" | "header";
+  size?: keyof typeof avatarSizes;
   surface?: keyof typeof avatarSurfaces;
+  editable?: boolean;
 }) {
   const surfaceClass = avatarSurfaces[surface ?? (size === "sidebar" ? "sidebar" : "background")];
-  return (
-    <span
-      aria-hidden="true"
-      className={cn(
-        "relative block shrink-0",
-        size === "sidebar"
-          ? "size-8 @min-[240px]/bot-sidebar:size-9 @min-[300px]/bot-sidebar:size-11"
-          : "size-6 @min-[680px]/bot-header:size-8",
-      )}
-    >
-      <span
-        className={cn("block overflow-hidden rounded-lg", !bot.enabled && "opacity-60 grayscale")}
-      >
-        <svg
-          viewBox="0 0 48 48"
-          fill="currentColor"
-          className={cn("block size-full", avatarAccent(bot.slug))}
-        >
-          <rect width="48" height="48" opacity={0.28} />
-          <circle cx="37" cy="10" r="16" opacity={0.26} />
-          {bot.role === "secretary" ? <Penguin /> : bot.role === "project" ? <Beaver /> : <Owl />}
-        </svg>
-      </span>
-      {state && (
+  const fallback = (
+    <AvatarIllustration
+      {...(avatar.kind === "preset" &&
+      avatarMascots.includes(avatar.mascot) &&
+      avatarAccents.includes(avatar.accent)
+        ? avatar
+        : defaultAvatarPreset(bot))}
+    />
+  );
+  function frame(image: ReactNode) {
+    return (
+      <span className={cn("relative block shrink-0", avatarSizes[size])}>
         <span
           className={cn(
-            "absolute -right-0.5 -bottom-0.5 grid size-4 place-items-center rounded-full",
-            surfaceClass,
+            "block size-full overflow-hidden rounded-lg",
+            !bot.enabled && "opacity-60 grayscale",
           )}
         >
-          <BotActivityMark kind={state} />
+          {image}
         </span>
-      )}
+        {state && (
+          <span
+            aria-hidden="true"
+            className={cn(
+              "absolute -right-0.5 -bottom-0.5 grid size-4 place-items-center rounded-full",
+              surfaceClass,
+            )}
+          >
+            <BotActivityMark kind={state} />
+          </span>
+        )}
+      </span>
+    );
+  }
+  if (avatar.kind === "custom" && environmentId !== undefined && bot.id !== undefined) {
+    return (
+      <AuthorizedAvatar
+        {...{ avatar, environmentId, botId: bot.id, fallback, frame }}
+        editable={editable === true}
+      />
+    );
+  }
+  return frame(
+    avatar.kind === "local" ? <LocalAvatar blob={avatar.blob} fallback={fallback} /> : fallback,
+  );
+}
+
+function LocalAvatar({ blob, fallback }: { blob: Blob; fallback: ReactNode }) {
+  const host = useRef<HTMLSpanElement>(null);
+  const [source, setSource] = useState<{ blob: Blob; url: string } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The popup's window owns the temporary image URL.
+  useEffect(() => {
+    const owner = host.current?.ownerDocument.defaultView;
+    if (!owner) return;
+    const url = owner.URL.createObjectURL(blob);
+    const image = host.current?.ownerDocument.createElement("img");
+    if (!image) return () => owner.URL.revokeObjectURL(url);
+    let active = true;
+    image.src = url;
+    void image.decode().then(
+      () => {
+        if (active) setSource({ blob, url });
+      },
+      () => undefined,
+    );
+    return () => {
+      active = false;
+      image.removeAttribute("src");
+      owner.URL.revokeObjectURL(url);
+    };
+  }, [blob]);
+  return (
+    <span ref={host} className="block size-full">
+      {source?.blob === blob ? <AvatarPhoto url={source.url} /> : fallback}
     </span>
+  );
+}
+
+type RemoteAvatarProps = {
+  environmentId: EnvironmentId;
+  botId: Bot["id"];
+  avatar: Extract<Bot["avatar"], { kind: "custom" }>;
+  fallback: ReactNode;
+  editable: boolean;
+  frame: (image: ReactNode) => ReactNode;
+};
+
+function AuthorizedAvatar(props: RemoteAvatarProps) {
+  const identity = useEnvironmentSessionId(props.environmentId);
+  const readable = useEnvironmentScope(props.environmentId, AuthOrchestrationReadScope);
+  if (identity === null || !readable) return props.frame(props.fallback);
+  return (
+    <RemoteAvatar
+      key={JSON.stringify([props.environmentId, identity, props.botId])}
+      {...props}
+      identity={identity}
+    />
+  );
+}
+
+function RemoteAvatar({
+  environmentId,
+  identity,
+  botId,
+  avatar,
+  fallback,
+  editable,
+  frame,
+}: RemoteAvatarProps & { identity: string }) {
+  const { state, refresh } = useBotAvatarAsset(environmentId, identity, {
+    _tag: "bot-avatar",
+    botId,
+    revision: avatar.revision,
+    mimeType: avatar.mimeType,
+  });
+  const host = useRef<HTMLSpanElement>(null);
+  const [shown, setShown] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ url: string; retry: number } | null>(null);
+  const [retry, setRetry] = useState(0);
+  const url = state._tag === "Success" ? state.url : null;
+  const failed = state._tag === "Failure" || (failure?.url === url && failure.retry === retry);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Decode the signed image before replacing the visible frame.
+  useLayoutEffect(() => {
+    const image = host.current?.ownerDocument.createElement("img");
+    if (!image || url === null) return;
+    let active = true;
+    image.src = url;
+    void image.decode().then(
+      () => {
+        if (active) setShown(url);
+      },
+      () => {
+        if (active) setFailure({ url, retry });
+      },
+    );
+    return () => {
+      active = false;
+      image.removeAttribute("src");
+    };
+  }, [url, retry]);
+
+  if (failed && shown !== null) setShown(null);
+
+  return (
+    <>
+      {frame(
+        <span ref={host} className="block size-full">
+          {shown && !failed ? <AvatarPhoto url={shown} /> : fallback}
+        </span>,
+      )}
+      {editable && failed && (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <p role="alert">
+            <T>Could not load the avatar. Showing the default avatar.</T>
+          </p>
+          <Button
+            type="button"
+            size="sm-touch"
+            variant="ghost"
+            onClick={() => {
+              setFailure(null);
+              setRetry((previous) => previous + 1);
+              refresh();
+            }}
+          >
+            <T>Retry</T>
+          </Button>
+        </div>
+      )}
+    </>
+  );
+}
+
+function AvatarPhoto({ url }: { url: string }) {
+  return (
+    <img alt="" decoding="async" src={url} className="block size-full bg-muted object-cover" />
   );
 }

@@ -55,7 +55,7 @@ export function BotDraftGuard({
     const persist = async () => {
       if (dirtyConfig) {
         const result = await saveConfig.save();
-        if (result !== true && result?._tag !== "Success") {
+        if (result !== true && (!result || result._tag !== "Success")) {
           setSaveFailed(true);
           return;
         }
@@ -138,7 +138,9 @@ export function BotDraftGuard({
             disabled={
               saving ||
               incompatibleMode ||
-              (dirtyConfig && !saveConfig.allowed) ||
+              (dirtyConfig &&
+                (!saveConfig.allowed ||
+                  (!!drafts.state.config.avatar && !saveConfig.avatar.enabled))) ||
               (dirtyFiles.length > 0 && !saveMemory.allowed)
             }
             onClick={() => void saveBeforeLeaving(onLeave)}

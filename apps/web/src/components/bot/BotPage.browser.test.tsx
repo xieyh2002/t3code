@@ -1,4 +1,6 @@
 import "~/index.css";
+import { sha256 } from "@noble/hashes/sha2";
+import { bytesToHex } from "@noble/hashes/utils";
 import { RegistryContext } from "@effect/atom-react";
 import {
   createMemoryHistory,
@@ -20,6 +22,8 @@ import {
 } from "@t3tools/client-runtime/connection";
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
 import {
+  AssetWorkspaceAssetNotFoundError,
+  BOT_AVATAR_DEFAULT,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthSessionId,
@@ -30,6 +34,10 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
+  type AssetCreateUrlInput,
+  type Bot,
+  type BotAvatarMimeType,
+  type BotAvatarWriteInput,
   type AuthSessionState,
   type BOT_WS_RPCS,
   BotFailure,
@@ -82,7 +90,9 @@ import {
   specialist,
   threadShell,
 } from "./bot.test-fixtures";
-import { BotSidebarUtilityItem, BotThreadBannerSlot, useBotPaletteAction } from "./entry";
+import { BotThreadBannerSlot, useBotPaletteAction } from "./entry";
+import { BotAvatar } from "./BotAvatar";
+import { prepareAvatarImage } from "./avatarImage";
 import { BotSidebarSection } from "./BotSidebarSection";
 import { BotWorkspaceHeader } from "./BotWorkspaceHeader";
 import { botBusy, botLive, useBotSidebarPartition } from "./state";
@@ -174,6 +184,16 @@ const fixture = Effect.fnUntraced(function* ({
   scoped = false,
   severalApprovals = false,
   failFirstOpen = false,
+  failAvatarUpload = false,
+  oldAvatarServer = false,
+  avatarAssets = false,
+  existingSecretary = false,
+  mintAvatar = undefined as
+    | ((
+        environmentId: EnvironmentId,
+        resource: AssetCreateUrlInput["resource"],
+      ) => string | Promise<string>)
+    | undefined,
 } = {}) {
   const deadline = Promise.withResolvers<() => void>();
   const replacementDeadline = Promise.withResolvers<() => void>();
@@ -284,6 +304,44 @@ const fixture = Effect.fnUntraced(function* ({
     : [];
   const opened: string[] = [];
   let ensured = 0;
+  let failUpload = failAvatarUpload;
+  const ensureRequests: Parameters<BotClient["bot.ensureSecretary"]>[0][] = [];
+  const assetRequests: {
+    environmentId: EnvironmentId;
+    resource: AssetCreateUrlInput["resource"];
+  }[] = [];
+  const images = new Map<string, string>();
+
+  function createUrl(environmentId: EnvironmentId, { resource }: AssetCreateUrlInput) {
+    return Effect.gen(function* () {
+      assetRequests.push({ environmentId, resource });
+      if (oldAvatarServer) return yield* new AssetWorkspaceAssetNotFoundError({ resource });
+      const relativeUrl = mintAvatar
+        ? yield* Effect.promise(() => Promise.resolve(mintAvatar(environmentId, resource)))
+        : resource._tag === "bot-avatar"
+          ? (images.get(resource.revision) ?? "/fixture-avatar")
+          : "/fixture-avatar";
+      return { relativeUrl, expiresAt: 2_000_000_000_000 };
+    });
+  }
+
+  function storeAvatar(input: BotAvatarWriteInput): Bot["avatar"] {
+    if (input.kind !== "custom") return input;
+    const [header, body] = input.dataUrl.split(",");
+    const revision = bytesToHex(
+      sha256(Uint8Array.from(atob(body!), (character) => character.charCodeAt(0))).subarray(0, 8),
+    );
+    const mimeType = header!.slice(5, -7) as BotAvatarMimeType;
+    images.set(revision, input.dataUrl);
+    return { kind: "custom", revision, mimeType };
+  }
+
+  function publishBot(bot: Bot) {
+    rows = rows.some((row) => row.bot.id === bot.id)
+      ? rows.map((row) => (row.bot.id === bot.id ? { ...row, bot } : row))
+      : [...rows, { bot, activeRunCount: 0, pendingApprovalCount: 0 }];
+    Queue.offerUnsafe(events, { type: "bot.updated", bot, revision: ++revision });
+  }
   let approvalReads = 0;
 
   let reads = 0;
@@ -335,7 +393,9 @@ const fixture = Effect.fnUntraced(function* ({
                 kind: "thread" as const,
                 threadId: input.threadId,
                 binding: exists ? binding : null,
-                bot: exists ? specialist : null,
+                bot: exists
+                  ? (rows.find(({ bot }) => bot.id === specialist.id)?.bot ?? specialist)
+                  : null,
                 permissions: null,
               };
             }
@@ -436,12 +496,16 @@ const fixture = Effect.fnUntraced(function* ({
           }),
         ),
       ),
-    "bot.ensureSecretary": () =>
+    "bot.ensureSecretary": (input) =>
       Effect.sync(() => {
         ensured += 1;
-        rows = snapshot.snapshot.bots.filter(({ bot }) => bot.id === secretary.id);
-        Queue.offerUnsafe(events, { type: "bot.updated", bot: secretary, revision: ++revision });
-        return secretary;
+        ensureRequests.push(input);
+        const bot =
+          input.initialAvatar && !existingSecretary
+            ? { ...secretary, avatar: storeAvatar(input.initialAvatar) }
+            : secretary;
+        publishBot(bot);
+        return bot;
       }),
     "bot.openHomeThread": ({ botId }) =>
       Effect.gen(function* () {
@@ -465,12 +529,35 @@ const fixture = Effect.fnUntraced(function* ({
     "bot.create": (input) =>
       Effect.sync(() => {
         createRequests.push(input);
-        return specialist;
+        const bot = {
+          ...specialist,
+          id: BotId.make("created-" + input.slug),
+          slug: input.slug,
+          name: input.name,
+          role: input.role,
+          avatar: input.avatar ?? BOT_AVATAR_DEFAULT,
+        };
+        publishBot(bot);
+        return bot;
       }),
     "bot.update": (input) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         updateRequests.push(input);
-        return specialist;
+        if (input.avatar?.kind === "custom" && failUpload) {
+          failUpload = false;
+          return yield* new BotFailure({ code: "not_available", message: "Fixture upload failed" });
+        }
+        const { botId, avatar, name, description, enabled } = input;
+        const current = rows.find(({ bot }) => bot.id === botId)?.bot ?? specialist;
+        const bot = {
+          ...current,
+          name: name ?? current.name,
+          description: description ?? current.description,
+          enabled: enabled ?? current.enabled,
+          avatar: avatar ? storeAvatar(avatar) : current.avatar,
+        };
+        publishBot(bot);
+        return bot;
       }),
     "bot.resolveDeleteApproval": (input) =>
       Effect.sync(() => {
@@ -535,6 +622,7 @@ const fixture = Effect.fnUntraced(function* ({
   const transport = {
     client: {
       ...client,
+      "assets.createUrl": (input: AssetCreateUrlInput) => createUrl(env, input),
       "server.mcpGatewayServers": () => Effect.succeed({ enabled: true, servers: [] }),
     },
     initialConfig: Effect.never,
@@ -544,7 +632,18 @@ const fixture = Effect.fnUntraced(function* ({
     target,
     state,
     session: yield* SubscriptionRef.make(Option.some(transport)),
-    prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
+    prepared: yield* SubscriptionRef.make(
+      avatarAssets || mintAvatar
+        ? Option.some<PreparedConnection>({
+            environmentId: env,
+            label: "Bot workbench test",
+            httpBaseUrl: "http://bot.example.test",
+            socketUrl: "ws://bot.example.test",
+            httpAuthorization: null,
+            target,
+          })
+        : Option.none<PreparedConnection>(),
+    ),
     connect: Effect.void,
     disconnect: Effect.void,
     retryNow: Effect.void,
@@ -559,6 +658,7 @@ const fixture = Effect.fnUntraced(function* ({
     ...transport,
     client: {
       ...transport.client,
+      "assets.createUrl": (input: AssetCreateUrlInput) => createUrl(peer, input),
       "bot.subscribe": () =>
         Stream.concat(
           Stream.succeed({
@@ -578,6 +678,18 @@ const fixture = Effect.fnUntraced(function* ({
   const peerSupervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
     ...supervisor,
     target: peerTarget,
+    prepared: yield* SubscriptionRef.make(
+      avatarAssets || mintAvatar
+        ? Option.some<PreparedConnection>({
+            environmentId: peer,
+            label: "Peer environment",
+            httpBaseUrl: "http://peer.example.test",
+            socketUrl: "ws://peer.example.test",
+            httpAuthorization: null,
+            target: peerTarget,
+          })
+        : Option.none<PreparedConnection>(),
+    ),
     session: yield* SubscriptionRef.make(Option.some(peerTransport)),
   });
   const selectSupervisor = (id: EnvironmentId) => (id === peer ? peerSupervisor : supervisor);
@@ -724,6 +836,9 @@ const fixture = Effect.fnUntraced(function* ({
     runRequests,
     createRequests,
     updateRequests,
+    ensureRequests,
+    assetRequests,
+    peer,
     firstFrame: firstFrame.resolve,
     previousFrame: previousFrame.resolve,
     firstDeadline: deadline.promise,
@@ -896,13 +1011,7 @@ function routed(
               ? PlacedThread
               : () => (
                   <>
-                    <BotSidebarUtilityItem
-                      Item={({ label, onClick, icon }) => (
-                        <button type="button" onClick={onClick} aria-label={label}>
-                          {icon}
-                        </button>
-                      )}
-                    />
+                    <FullSidebar />
                     <PaletteEntry />
                   </>
                 ),
@@ -931,9 +1040,16 @@ it.live("侧栏和命令面板使用相同审批深链，审批只发裁决并�
       // 使用真实 Bot 文件路由及内存历史。
       await using screen = await render(ui, { router: false });
       await expect
-        .element(screen.getByRole("button", { name: "Bots, 1 deletion request pending" }))
+        .element(screen.getByRole("button", { name: "Manage Bots, 1 deletion request pending" }))
         .toBeVisible();
-      await screen.getByRole("button", { name: "Bots, 1 deletion request pending" }).click();
+      const manage = screen.getByRole("button", {
+        name: "Manage Bots, 1 deletion request pending",
+      });
+      expect(manage.element().parentElement?.querySelector(".bg-destructive")).not.toBeNull();
+      await expect
+        .element(screen.getByRole("button", { name: "Bots, 1 deletion request pending" }))
+        .not.toBeInTheDocument();
+      await screen.getByRole("button", { name: "Manage Bots, 1 deletion request pending" }).click();
       await expect
         .element(screen.getByRole("region", { name: "Pending Bot deletions" }))
         .toBeVisible();
@@ -1922,3 +2038,370 @@ it.live("简体中文 Bot 顶栏用记忆打开人格和文件页签", () =>
     });
   }),
 );
+
+async function avatarFile() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 480;
+  canvas.height = 320;
+  const context = canvas.getContext("2d")!;
+  context.fillStyle = "#00ff00";
+  context.fillRect(0, 0, 70, 320);
+  context.fillRect(410, 0, 70, 320);
+  context.fillStyle = "#ff0000";
+  context.fillRect(80, 0, 160, 320);
+  const png = await new Promise<Blob>((resolve) => canvas.toBlob((blob) => resolve(blob!)));
+  return new File([png], "avatar.png", { type: "image/png" });
+}
+
+it("图片处理从中心裁切为 256 像素并保留透明区，拒绝伪装、损坏和超限图片", async () => {
+  const file = await avatarFile();
+  const prepared = await prepareAvatarImage(file, document);
+  expect(prepared).toHaveProperty("image");
+  if (!("image" in prepared)) throw new Error("Fixture image could not be processed");
+  const bitmap = await createImageBitmap(prepared.image.blob);
+  expect([bitmap.width, bitmap.height]).toEqual([256, 256]);
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 256;
+  const context = canvas.getContext("2d")!;
+  context.drawImage(bitmap, 0, 0);
+  bitmap.close();
+  expect(context.getImageData(5, 128, 1, 1).data[0]).toBeGreaterThan(240);
+  expect(context.getImageData(250, 128, 1, 1).data[3]).toBe(0);
+  expect(prepared.image.dataUrl.startsWith("data:" + prepared.image.blob.type + ";base64,")).toBe(
+    true,
+  );
+  const invalid = [
+    [new File(["<svg/>"], "avatar.png", { type: "image/png" }), "format"],
+    [new File(["GIF89a"], "avatar.gif", { type: "image/gif" }), "format"],
+    [new File([], "empty.png", { type: "image/png" }), "format"],
+    [new File([file], "fake.jpg", { type: "image/jpeg" }), "format"],
+    [new File([file.slice(0, 16)], "broken.png", { type: "image/png" }), "read"],
+    [new File([new Uint8Array(512 * 1024 + 1)], "large.png", { type: "image/png" }), "size"],
+  ] as const;
+  for (const [image, error] of invalid) {
+    await expect(prepareAvatarImage(image, document)).resolves.toEqual({ error });
+  }
+});
+
+it.live("只改头像可保存，混改随离开提交，恢复默认与撤销各自保留正确的字段", () =>
+  Effect.gen(function* () {
+    using h = yield* fixture({ pending: false });
+    yield* Effect.promise(async () => {
+      const { router, ui } = routed(h.registry, `/bots?env=${env}&bot=${specialist.id}`);
+      // 使用真实 Bot 文件路由及内存历史。
+      await using screen = await render(ui, { router: false });
+      const change = screen.getByRole("button", { name: "Change avatar" });
+      const save = screen.getByRole("button", { name: "Save configuration" });
+      const reopen = () => change.click();
+      const choose = (label: string) => screen.getByRole("radio", { name: label }).click();
+      await reopen();
+      await choose("Penguin");
+      await choose("Amber");
+      await userEvent.keyboard("{ArrowRight}");
+      await expect.element(screen.getByRole("radio", { name: "Magenta" })).toBeChecked();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(change).toHaveFocus();
+      await save.click();
+      await expect.element(screen.getByText("Configuration saved.")).toBeVisible();
+      expect(h.updateRequests[0]).toEqual({
+        botId: specialist.id,
+        avatar: { kind: "preset", mascot: "penguin", accent: "guest" },
+      });
+      await reopen();
+      await choose("Blue");
+      await screen.getByRole("button", { name: "Revert changes" }).click();
+      await expect.element(save).toBeDisabled();
+      await reopen();
+      await expect.element(screen.getByRole("radio", { name: "Magenta" })).toBeChecked();
+
+      await screen.getByRole("button", { name: "Restore default" }).click();
+      await screen.getByRole("textbox", { name: "Name", exact: true }).fill("Renamed notebook");
+      await screen.getByRole("tab", { name: "Memory and personality" }).click();
+      await act(() => {
+        void router.navigate({ to: "/bots", search: { env, bot: secretary.id } });
+      });
+      await page.getByRole("alertdialog").getByRole("button", { name: "Save and leave" }).click();
+      await expect.element(screen.getByRole("heading", { name: secretary.name })).toBeVisible();
+      expect(h.updateRequests[1]).toEqual({
+        botId: specialist.id,
+        name: "Renamed notebook",
+        avatar: BOT_AVATAR_DEFAULT,
+      });
+    });
+  }),
+);
+
+it.live("抽屉保留头像草稿，非法文件不覆盖已选图片，保存后共用已签名头像", () =>
+  Effect.gen(function* () {
+    using h = yield* fixture({ pending: false, tasks: true, avatarAssets: true });
+    yield* Effect.promise(async () => {
+      const { ui } = routed(h.registry, `/${env}/${binding.threadId}`, true);
+      // 使用真实聊天标题与抽屉。
+      await using screen = await render(ui, { router: false });
+      await screen.getByRole("button", { name: "Configuration", exact: true }).click();
+      const sheet = page.getByRole("dialog", { name: specialist.name });
+      const change = sheet.getByRole("button", { name: "Change avatar" });
+      await change.click();
+      const picker = sheet.getByLabelText("Upload image", { exact: true });
+      const upload = sheet.getByRole("button", { name: "Upload image" });
+      await expect.element(upload).toBeEnabled();
+      const picture = await avatarFile();
+      await userEvent.upload(picker, picture);
+      await expect.element(sheet.getByText("Custom image selected")).toBeVisible();
+      await userEvent.upload(picker, new File(["<svg/>"], "fake.png", { type: "image/png" }));
+      await expect.element(sheet.getByText("Choose a PNG, JPG, or WebP image.")).toBeVisible();
+      await expect.element(sheet.getByText("Custom image selected")).toBeVisible();
+      await userEvent.upload(picker, picture);
+      await expect
+        .element(sheet.getByText("Choose a PNG, JPG, or WebP image."))
+        .not.toBeInTheDocument();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(change).toHaveFocus();
+      await userEvent.keyboard("{Escape}");
+      await page.getByRole("alertdialog").getByRole("button", { name: "Continue editing" }).click();
+      await sheet.getByRole("button", { name: "Save configuration" }).click();
+      await expect.element(sheet.getByText("Configuration saved.")).toBeVisible();
+      await vi.waitFor(() => {
+        expect(sheet.element().querySelectorAll('img[src^="data:image/"]')).toHaveLength(2);
+        expect(screen.container.querySelector('header img[src^="data:image/"]')).not.toBeNull();
+      });
+      expect(h.updateRequests[0]).toMatchObject({
+        botId: specialist.id,
+        avatar: {
+          kind: "custom",
+          dataUrl: expect.stringMatching(/^data:image\/(?:png|webp);base64,/),
+        },
+      });
+      expect(
+        h.assetRequests.filter(
+          ({ resource }) => resource._tag === "bot-avatar" && resource.botId === specialist.id,
+        ),
+      ).toHaveLength(1);
+    });
+  }),
+);
+
+it.live("新建预设直接提交，上传失败后锁定已创建的 Bot 并只重试上传", () =>
+  Effect.gen(function* () {
+    using h = yield* fixture({ pending: false, failAvatarUpload: true });
+    yield* Effect.promise(async () => {
+      const { ui } = routed(h.registry, `/bots?env=${env}&bot=${specialist.id}`);
+      // 使用真实 Bot 文件路由及内存历史。
+      await using screen = await render(ui, { router: false });
+      async function start(name: string, slug: string) {
+        await screen.getByRole("button", { name: "New Bot", exact: true }).first().click();
+        const dialog = page.getByRole("dialog", { name: "New Bot" });
+        await dialog.getByRole("textbox", { name: "Name", exact: true }).fill(name);
+        await dialog.getByRole("textbox", { name: /^Slug/ }).fill(slug);
+        await pickModel(dialog.getByRole("button", { name: "Model and options" }), "Showcase");
+        await dialog.getByRole("button", { name: "Set avatar (optional)" }).click();
+        return dialog;
+      }
+      const preset = await start("Preset notebook", "preset-notebook");
+      await preset.getByRole("radio", { name: "Penguin" }).click();
+      await preset.getByRole("radio", { name: "Amber" }).click();
+      await preset.getByRole("button", { name: "Create Bot" }).click();
+      await expect.element(preset).not.toBeInTheDocument();
+      expect(h.createRequests[0]?.avatar).toEqual({
+        kind: "preset",
+        mascot: "penguin",
+        accent: "warning",
+      });
+      expect(h.updateRequests).toHaveLength(0);
+
+      const custom = await start("Custom notebook", "custom-notebook");
+      await expect.element(custom.getByRole("button", { name: "Upload image" })).toBeEnabled();
+      await userEvent.upload(
+        custom.getByLabelText("Upload image", { exact: true }),
+        await avatarFile(),
+      );
+      await expect.element(custom.getByText("Custom image selected")).toBeVisible();
+      expect(h.updateRequests).toHaveLength(0);
+      await custom.getByRole("button", { name: "Create Bot" }).click();
+      await expect
+        .element(custom.getByText("The Bot was created, but the avatar upload failed."))
+        .toBeVisible();
+      expect(h.createRequests).toHaveLength(2);
+      expect(h.createRequests[1]).not.toHaveProperty("avatar");
+      custom.element().querySelector("form")?.requestSubmit();
+      await custom.getByRole("button", { name: "Retry upload" }).click();
+      await expect.element(custom).not.toBeInTheDocument();
+      expect(h.createRequests).toHaveLength(2);
+      expect(h.updateRequests).toHaveLength(2);
+      expect(h.updateRequests[0]).toEqual(h.updateRequests[1]);
+    });
+  }),
+);
+
+it.live("初始化返回已有秘书时保留原头像并提示用户前往配置", () =>
+  Effect.gen(function* () {
+    using h = yield* fixture({ pending: false, empty: true, existingSecretary: true });
+    yield* Effect.promise(async () => {
+      const { ui } = routed(h.registry, `/bots?env=${env}`);
+      // 使用真实 Bot 文件路由及内存历史。
+      await using screen = await render(ui, { router: false });
+      await screen.getByRole("button", { name: "New Bot", exact: true }).first().click();
+      const dialog = page.getByRole("dialog", { name: "New Bot" });
+      await dialog.getByRole("combobox", { name: "Bot role" }).click();
+      await page.getByRole("option", { name: "Secretary Bot" }).click();
+      await dialog.getByRole("button", { name: "Set avatar (optional)" }).click();
+      await dialog.getByRole("radio", { name: "Owl" }).click();
+      await dialog.getByRole("radio", { name: "Green" }).click();
+      await dialog.getByRole("button", { name: "Initialize secretary" }).click();
+      await expect
+        .element(
+          page.getByText("The secretary already exists. Change its avatar in configuration."),
+        )
+        .toBeVisible();
+      expect(h.ensureRequests).toEqual([
+        { initialAvatar: { kind: "preset", mascot: "owl", accent: "success" } },
+      ]);
+      expect(h.updateRequests).toHaveLength(0);
+      await expect.element(screen.getByRole("heading", { name: secretary.name })).toBeVisible();
+    });
+  }),
+);
+
+it.live("旧服务禁用头像编辑，其他配置仍可保存", () =>
+  Effect.gen(function* () {
+    using h = yield* fixture({ pending: false, oldAvatarServer: true });
+    yield* Effect.promise(async () => {
+      const { ui } = routed(h.registry, `/bots?env=${env}&bot=${specialist.id}`);
+      // 使用真实 Bot 文件路由及内存历史。
+      await using screen = await render(ui, { router: false });
+      await expect
+        .element(screen.getByText("This server does not support Bot avatars."))
+        .toBeVisible();
+      await expect.element(screen.getByRole("button", { name: "Change avatar" })).toBeDisabled();
+      await screen.getByRole("textbox", { name: "Name", exact: true }).fill("Renamed only");
+      await screen.getByRole("button", { name: "Save configuration" }).click();
+      await expect.element(screen.getByText("Configuration saved.")).toBeVisible();
+      expect(h.updateRequests).toEqual([{ botId: specialist.id, name: "Renamed only" }]);
+    });
+  }),
+);
+
+it.live("签名头像按身份、环境和版本缓存，慢图保留已解码帧，失败可重试", () =>
+  Effect.gen(function* () {
+    const initial = "1111111111111111";
+    const next = "2222222222222222";
+    const old = Promise.withResolvers<string>();
+    const decoded = Promise.withResolvers<void>();
+    const late = Promise.withResolvers<string>();
+    let refused = true;
+    let nextRequests = 0;
+    using h = yield* fixture({
+      pending: false,
+      secondEnvironment: true,
+      mintAvatar: (id: EnvironmentId, resource: AssetCreateUrlInput["resource"]) => {
+        if (resource._tag !== "bot-avatar") return "/unexpected";
+        if (id === env && resource.revision === next) {
+          nextRequests += 1;
+          if (nextRequests === 1) return old.promise;
+          if (nextRequests === 3) return late.promise;
+        }
+        return `/avatars/${resource.revision}`;
+      },
+    });
+    yield* Effect.promise(async () => {
+      const view = (environmentId: EnvironmentId, revision: string | null, names = "Notebook") => (
+        <RegistryContext.Provider value={h.registry}>
+          <div data-testid="avatar-fixture">
+            <BotAvatar
+              bot={{ ...specialist, name: names } as Bot}
+              avatar={
+                revision ? { kind: "custom", revision, mimeType: "image/png" } : BOT_AVATAR_DEFAULT
+              }
+              environmentId={environmentId}
+              size="preview"
+              editable
+            />
+          </div>
+        </RegistryContext.Provider>
+      );
+      using _decode = vi.spyOn(HTMLImageElement.prototype, "decode").mockImplementation(function (
+        this: HTMLImageElement,
+      ) {
+        if (this.src === `http://bot.example.test/avatars/${next}`) {
+          return refused ? Promise.reject(new Error("Fixture image unavailable")) : decoded.promise;
+        }
+        return Promise.resolve();
+      });
+      await using screen = await render(view(env, initial));
+      const picture = screen.getByTestId("avatar-fixture");
+      const image = () => picture.element().querySelector("img");
+      await vi.waitFor(() =>
+        expect(image()?.src).toBe(`http://bot.example.test/avatars/${initial}`),
+      );
+      await screen.rerender(view(env, initial, "Renamed"));
+      expect(h.assetRequests).toHaveLength(1);
+
+      await screen.rerender(view(env, next));
+      await vi.waitFor(() => expect(h.assetRequests).toHaveLength(2));
+      expect(image()?.src).toBe(`http://bot.example.test/avatars/${initial}`);
+      old.resolve(`/avatars/${next}`);
+      await expect
+        .element(screen.getByText("Could not load the avatar. Showing the default avatar."))
+        .toBeVisible();
+      expect(image()).toBeNull();
+      refused = false;
+      await screen.getByRole("button", { name: "Retry", exact: true }).click();
+      expect(image()).toBeNull();
+      decoded.resolve();
+      await vi.waitFor(() => expect(image()?.src).toBe(`http://bot.example.test/avatars/${next}`));
+
+      await act(() => h.setIdentity("other-session", true));
+      await vi.waitFor(() => expect(h.assetRequests).toHaveLength(4));
+      expect(image()).toBeNull();
+      await screen.rerender(view(h.peer, next));
+      await vi.waitFor(() => expect(image()?.src).toBe(`http://peer.example.test/avatars/${next}`));
+      await screen.rerender(view(h.peer, null));
+      await act(() => late.resolve("/avatars/late"));
+      expect(image()).toBeNull();
+    });
+  }),
+);
+
+it("头像在侧栏与标题的容器断点切换尺寸，编辑预览保持固定大小", async () => {
+  await using screen = await render(
+    <>
+      <div data-testid="sidebar-avatar" className="@container/bot-sidebar">
+        <BotAvatar bot={specialist} state="needs_you" surface="selected" />
+      </div>
+      <div data-testid="header-avatar" className="@container/bot-header">
+        <BotAvatar bot={secretary} size="header" />
+      </div>
+      <div data-testid="editor-avatar">
+        <BotAvatar bot={{ ...specialist, role: "project", enabled: false }} size="preview" />
+        <BotAvatar bot={specialist} size="compact" />
+        <BotAvatar bot={specialist} size="title" />
+      </div>
+    </>,
+  );
+  function assertWidths(node: HTMLElement, widths: readonly (readonly [number, number])[]) {
+    for (const [container, size] of widths) {
+      node.style.width = `${container}px`;
+      expect(node.firstElementChild?.getBoundingClientRect().width).toBe(size);
+    }
+  }
+  const sidebar = screen.getByTestId("sidebar-avatar").element() as HTMLElement;
+  assertWidths(sidebar, [
+    [239, 32],
+    [240, 36],
+    [299, 36],
+    [300, 44],
+  ]);
+  const header = screen.getByTestId("header-avatar").element() as HTMLElement;
+  assertWidths(header, [
+    [679, 24],
+    [680, 32],
+  ]);
+  const editor = screen.getByTestId("editor-avatar").element();
+  expect([...editor.children].map((node) => node.getBoundingClientRect().width)).toEqual([
+    56, 32, 24,
+  ]);
+  expect(
+    sidebar.querySelector(".bg-sidebar-row-selected svg circle.text-warning-foreground"),
+  ).not.toBeNull();
+  expect(editor.firstElementChild?.querySelector(".opacity-60.grayscale")).not.toBeNull();
+});

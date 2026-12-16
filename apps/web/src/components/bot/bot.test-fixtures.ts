@@ -1,4 +1,5 @@
 import {
+  BOT_AVATAR_DEFAULT,
   BotApprovalId,
   BotId,
   BotRunId,
@@ -24,6 +25,7 @@ export const secretary: Bot = {
   slug: "office-secretary",
   role: "secretary",
   enabled: true,
+  avatar: BOT_AVATAR_DEFAULT,
   description: "",
   boundProjectId: null,
   providerInstanceId: ProviderInstanceId.make("devReplay"),

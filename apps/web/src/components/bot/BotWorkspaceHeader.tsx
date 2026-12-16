@@ -143,7 +143,7 @@ function Workspace({
                 </Button>
               </div>
             )}
-            <BotAvatar bot={bot} size="header" />
+            <BotAvatar bot={bot} environmentId={refKey.environmentId} size="header" />
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <h2 className="min-w-0 truncate text-sm font-semibold @min-[360px]/bot-header:min-w-12">
                 {bot.name}

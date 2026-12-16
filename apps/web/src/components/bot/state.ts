@@ -21,6 +21,7 @@ import {
   type BOT_WS_RPCS,
   type Bot,
   type BotApprovalId,
+  type BotAvatarWriteInput,
   type BotDeleteApproval,
   type BotDeleteImpact,
   type BotId,
@@ -65,6 +66,16 @@ import { formatEnvironmentQueryError } from "~/state/query";
 import { environmentSession, sessionHasScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { resolveCompatibleRuntimeMode } from "../chat/runtimeModeConfig";
+import {
+  avatarReceipt,
+  avatarWrite,
+  botAvatarCapability,
+  botAvatarOrDefault,
+  sameAvatar,
+  useBotAvatarCapability,
+  type BotAvatarChoice,
+} from "./avatarState";
+import type { BotAvatarImage } from "./avatarImage";
 
 export const memoryFiles = ["soul", "core_memory", "learnings"] as const;
 export const memoryLimits = { soul: 8192, core_memory: 32768, learnings: 32768 };
@@ -712,8 +723,11 @@ export function useInitializeBot(id: EnvironmentId) {
   const ensure = useAtomCommand(botCommands.ensure, { reportFailure: false });
   return {
     ...guard,
-    async initialize() {
-      const result = await guard.run("create", () => ensure({ environmentId: id, input: {} }));
+    async initialize(initialAvatar?: BotAvatarWriteInput) {
+      const result = await guard.run("create", () => {
+        if (initialAvatar && !acceptsAvatar(registry, id)) return Promise.resolve(undefined);
+        return ensure({ environmentId: id, input: initialAvatar ? { initialAvatar } : {} });
+      });
       if (result) recordBotReceipt(registry, id, result._tag === "Success" ? result.value : null);
       return result;
     },
@@ -783,7 +797,10 @@ export function useCreateBot(id: EnvironmentId) {
         ).supported
       )
         return;
-      const result = await guard.run("create", () => create({ environmentId: id, input }));
+      const result = await guard.run("create", () => {
+        if (input.avatar && !acceptsAvatar(registry, id)) return Promise.resolve(undefined);
+        return create({ environmentId: id, input });
+      });
       if (result) recordBotReceipt(registry, id, result._tag === "Success" ? result.value : null);
       return result;
     },
@@ -842,6 +859,57 @@ export function useBotCommand<C extends BotCommand>(command: C, id: EnvironmentI
     busy,
     run<A>(key: string, write: (canWrite: () => boolean) => Promise<A>) {
       return runBotCommandLocked(registry, id, session, permission, key, write);
+    },
+  };
+}
+
+export function useBotAvatarAccess(id: EnvironmentId, allowed: boolean, check = true) {
+  const gt = useGT();
+  const session = useBotSession(id);
+  const capability = useBotAvatarCapability(
+    id,
+    check && session.readable && allowed ? session.identity : null,
+  );
+  return {
+    enabled: allowed && capability === "supported",
+    unavailable: !session.online
+      ? null
+      : !allowed
+        ? gt`You cannot change the avatar in this session.`
+        : capability === "unsupported"
+          ? gt`This server does not support Bot avatars.`
+          : capability === "checking"
+            ? gt`Checking avatar support…`
+            : null,
+  };
+}
+
+function acceptsAvatar(registry: AtomRegistry.AtomRegistry, id: EnvironmentId) {
+  const { identity } = registry.get(botSession(id));
+  return identity !== null && registry.get(botAvatarCapability(id, identity))._tag === "Success";
+}
+
+export function useUploadCreatedBotAvatar(id: EnvironmentId) {
+  const registry = useContext(RegistryContext);
+  const guard = useBotCommand(botCommands.update, id);
+  const execute = useAtomCommand(botCommands.update, { reportFailure: false });
+  return {
+    allowed: guard.allowed,
+    async upload(botId: BotId, image: BotAvatarImage) {
+      const result = await guard.run(botId, () => {
+        if (!acceptsAvatar(registry, id)) return Promise.resolve(undefined);
+        return execute({
+          environmentId: id,
+          input: { botId, avatar: { kind: "custom", dataUrl: image.dataUrl } },
+        });
+      });
+      if (
+        result?._tag !== "Success" ||
+        !sameAvatar(botAvatarOrDefault(result.value), avatarReceipt(image))
+      )
+        return;
+      refreshBotConfig(registry, id, result.value);
+      return result.value;
     },
   };
 }
@@ -922,8 +990,10 @@ export const memoryBytes = (text: string) => new TextEncoder().encode(text).byte
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 export const memoryCharacters = (text: string) => Array.from(graphemes.segment(text)).length;
 
+type BotConfig = BotForm & { avatar: BotAvatarChoice };
+
 interface WorkbenchState {
-  config: Partial<BotForm>;
+  config: Partial<BotConfig>;
   memory: Partial<Record<BotMemoryFile, MemoryDraft>>;
   filter: string;
   collapse: boolean;
@@ -950,11 +1020,16 @@ export function useBotWorkbench(workbench: BotWorkbench) {
   return [useAtomValue(workbench), useAtomSet(workbench)] as const;
 }
 
-export function configChanges(bot: Bot, patch: Partial<BotForm>) {
+export function configChanges(bot: Bot, patch: Partial<BotConfig>) {
   const draft = { ...botForm(bot), ...patch };
   const { name, description, enabled, model, runtimeMode, mcpServers, exclusiveMcpServers } = draft;
+  const avatar =
+    patch.avatar && !sameAvatar(patch.avatar, botAvatarOrDefault(bot))
+      ? avatarWrite(patch.avatar)
+      : undefined;
   return {
     botId: bot.id,
+    ...(avatar ? { avatar } : {}),
     ...(name.trim() !== bot.name ? { name: name.trim() } : {}),
     ...(description !== bot.description ? { description } : {}),
     ...(enabled !== bot.enabled ? { enabled } : {}),
@@ -979,15 +1054,29 @@ export function configChanges(bot: Bot, patch: Partial<BotForm>) {
 export function editBotConfig(
   state: WorkbenchState,
   bot: Bot,
-  edits: Partial<BotForm>,
+  edits: Partial<BotConfig>,
 ): WorkbenchState {
   const base = botForm(bot);
-  const config = Object.fromEntries(
-    Object.entries({ ...state.config, ...edits }).filter(
+  const { avatar, ...fields } = { ...state.config, ...edits };
+  const config: Partial<BotConfig> = Object.fromEntries(
+    Object.entries(fields).filter(
       ([key, value]) => JSON.stringify(base[key as keyof BotForm]) !== JSON.stringify(value),
     ),
   );
+  if (avatar && !sameAvatar(botAvatarOrDefault(bot), avatar)) config.avatar = avatar;
   return { ...state, config };
+}
+
+function refreshBotConfig(registry: AtomRegistry.AtomRegistry, id: EnvironmentId, bot: Bot) {
+  registry.refresh(botDirectory(id));
+  registry.refresh(botDetail(id, bot.id));
+  refreshProjection(registry, id, (feed) => {
+    const shown = feed.bots.get(bot.id);
+    return (
+      shown?.updatedAt.toString() === bot.updatedAt.toString() &&
+      sameAvatar(botAvatarOrDefault(shown), botAvatarOrDefault(bot))
+    );
+  });
 }
 
 export function useSaveBotConfig(id: EnvironmentId, bot: Bot, workbench: BotWorkbench) {
@@ -995,11 +1084,13 @@ export function useSaveBotConfig(id: EnvironmentId, bot: Bot, workbench: BotWork
   const guard = useBotCommand(botCommands.update, id);
   const execute = useAtomCommand(botCommands.update, { reportFailure: false });
   const patch = useAtomValue(workbench, (state) => state.config);
+  const avatar = useBotAvatarAccess(id, guard.allowed);
   const base = botForm(bot);
   const runtimeMode = useBotRuntimeMode(id, { ...base, ...patch });
   return {
     ...guard,
     runtimeModeSupported: runtimeMode.supported,
+    avatar,
     async save() {
       const patch = registry.get(workbench).config;
       if (patch.name !== undefined && !patch.name.trim()) return undefined;
@@ -1014,19 +1105,25 @@ export function useSaveBotConfig(id: EnvironmentId, bot: Bot, workbench: BotWork
         return undefined;
       const input = configChanges(bot, patch);
       if (Object.keys(input).length === 1) return true as const;
-      const result = await guard.run(bot.id, () => execute({ environmentId: id, input }));
+      const result = await guard.run(bot.id, () => {
+        if (input.avatar && !acceptsAvatar(registry, id)) return Promise.resolve(undefined);
+        return execute({ environmentId: id, input });
+      });
       if (result?._tag === "Success") {
-        registry.update(workbench, (current) =>
-          current.config === patch ? { ...current, config: {} } : current,
-        );
-        registry.refresh(botDirectory(id));
-        registry.refresh(botDetail(id, bot.id));
-        refreshProjection(
-          registry,
-          id,
-          (feed) =>
-            feed.bots.get(bot.id)?.updatedAt.toString() === result.value.updatedAt.toString(),
-        );
+        const confirmed =
+          !input.avatar ||
+          !patch.avatar ||
+          sameAvatar(botAvatarOrDefault(result.value), avatarReceipt(patch.avatar));
+        registry.update(workbench, (current) => {
+          const config = { ...current.config };
+          for (const key of Object.keys(patch) as (keyof BotConfig)[]) {
+            if (key === "avatar" && !confirmed) continue;
+            if (current.config[key] === patch[key]) delete config[key];
+          }
+          return editBotConfig({ ...current, config }, result.value, {});
+        });
+        refreshBotConfig(registry, id, result.value);
+        if (!confirmed) return false as const;
       }
       return result;
     },
