@@ -1,7 +1,14 @@
-import type { Bot, BotListEntry, BotRole, EnvironmentId, ProjectId } from "@t3tools/contracts";
+import {
+  BOT_AVATAR_DEFAULT,
+  type Bot,
+  type BotListEntry,
+  type BotRole,
+  type EnvironmentId,
+  type ProjectId,
+} from "@t3tools/contracts";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useEnvironmentQuery } from "~/state/query";
 import { serverEnvironment } from "~/state/server";
 import {
@@ -23,6 +30,15 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { toastManager } from "../ui/toast";
+import { BotAvatarEditor } from "./BotAvatarEditor";
+import {
+  avatarReceipt,
+  avatarWrite,
+  botAvatarOrDefault,
+  sameAvatar,
+  type BotAvatarChoice,
+} from "./avatarState";
 import { BotFields } from "./BotFields";
 import { BotMcpList } from "./BotMcpList";
 import { roleCopy } from "./copy";
@@ -33,6 +49,8 @@ import {
   templateIds,
   templateRole,
   useBotRuntimeMode,
+  useBotAvatarAccess,
+  useUploadCreatedBotAvatar,
   useCreateBot,
   useInitializeBot,
   type BotForm,
@@ -97,6 +115,12 @@ export function BotCreateDialog({
   const [discard, setDiscard] = useState(false);
   const [roleChanged, setRoleChanged] = useState(false);
   const [error, setError] = useState<{ message: string; slug: boolean } | null>(null);
+  const [avatar, setAvatar] = useState<BotAvatarChoice>(BOT_AVATAR_DEFAULT);
+  const [avatarOpened, setAvatarOpened] = useState(false);
+  const [processingAvatar, setProcessingAvatar] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [created, setCreated] = useState<Bot | null>(null);
+  const submission = useRef(false);
   const create = useCreateBot(environmentId);
   const ensure = useInitializeBot(environmentId);
   const runtimeMode = useBotRuntimeMode(environmentId, form);
@@ -104,7 +128,11 @@ export function BotCreateDialog({
     serverEnvironment.mcpGatewayServers({ environmentId, input: {} }),
     m,
   );
-  const busy = create.busy || ensure.busy.has("create");
+  const upload = useUploadCreatedBotAvatar(environmentId);
+  const roleAllowed = role === "secretary" ? ensure.allowed : create.allowed;
+  const avatarAccess = useBotAvatarAccess(environmentId, roleAllowed, avatarOpened);
+  const busy = submitting || create.busy || ensure.busy.has("create");
+  const locked = busy || created !== null;
   const hasSecretary = entries.some(({ bot }) => bot.role === "secretary");
   const assigned = new Map(
     entries.flatMap(({ bot }) => (bot.boundProjectId ? [[bot.boundProjectId, bot] as const] : [])),
@@ -112,6 +140,9 @@ export function BotCreateDialog({
   const project = projects.find(({ id }) => id === form.projectId);
   const canCreate =
     !directoryPending &&
+    !locked &&
+    !processingAvatar &&
+    (avatar.kind === "default" || avatarAccess.enabled) &&
     (role === "secretary"
       ? !hasSecretary && ensure.allowed
       : create.allowed &&
@@ -158,19 +189,49 @@ export function BotCreateDialog({
     setError(null);
   }
   function close() {
-    if (busy) return;
-    if (edited.size || template !== "blank" || roleChanged) setDiscard(true);
+    if (submission.current || busy) return;
+    if (created) {
+      onCreated(created);
+      return;
+    }
+    if (
+      edited.size ||
+      template !== "blank" ||
+      roleChanged ||
+      avatar.kind !== "default" ||
+      processingAvatar
+    )
+      setDiscard(true);
     else onClose();
+  }
+  async function finishUpload(bot: Bot) {
+    if (avatar.kind !== "local") return;
+    const saved = await upload.upload(bot.id, avatar).catch(() => undefined);
+    if (saved) onCreated(saved);
+  }
+  async function run(action: () => Promise<void>) {
+    if (submission.current) return;
+    submission.current = true;
+    setSubmitting(true);
+    await action().finally(() => {
+      submission.current = false;
+      setSubmitting(false);
+    });
   }
   async function submit() {
     if (!canCreate) return;
+    await run(createAndApplyAvatar);
+  }
+  async function createAndApplyAvatar() {
+    setError(null);
     const model = form.model;
     const result =
       role === "secretary"
-        ? await ensure.initialize()
+        ? await ensure.initialize(avatar.kind === "default" ? undefined : avatarWrite(avatar))
         : model
           ? await create.create({
               role,
+              ...(avatar.kind === "preset" ? { avatar } : {}),
               name: form.name.trim(),
               slug: form.slug,
               description: form.description,
@@ -185,6 +246,20 @@ export function BotCreateDialog({
           : undefined;
     if (!result) return;
     if (result._tag === "Success") {
+      if (role !== "secretary" && avatar.kind === "local") {
+        setCreated(result.value);
+        await finishUpload(result.value);
+        return;
+      }
+      if (
+        role === "secretary" &&
+        avatar.kind !== "default" &&
+        !sameAvatar(botAvatarOrDefault(result.value), avatarReceipt(avatar))
+      ) {
+        toastManager.add({
+          title: gt`The secretary already exists. Change its avatar in configuration.`,
+        });
+      }
       onCreated(result.value);
     } else {
       const code = botErrorCode(result.cause);
@@ -226,6 +301,7 @@ export function BotCreateDialog({
             <div className="grid min-h-0 gap-4 overflow-y-auto px-6 pb-4">
               <Select
                 value={role}
+                disabled={locked}
                 onValueChange={(next) => {
                   if (next) pickRole(next);
                 }}
@@ -243,6 +319,18 @@ export function BotCreateDialog({
                   <SelectItem value="specialist">{m(roleCopy.specialist)}</SelectItem>
                 </SelectPopup>
               </Select>
+              <BotAvatarEditor
+                bot={{ role, slug: role === "secretary" ? "secretary" : form.slug, enabled: true }}
+                environmentId={environmentId}
+                value={avatar}
+                disabled={locked || !avatarAccess.enabled}
+                openDisabled={locked || !roleAllowed || (avatarOpened && !avatarAccess.enabled)}
+                unavailable={avatarOpened ? avatarAccess.unavailable : null}
+                onOpen={() => setAvatarOpened(true)}
+                onChange={setAvatar}
+                onProcessing={setProcessingAvatar}
+                creating
+              />
               {projects.length === 0 && (
                 <p className="text-xs text-muted-foreground">
                   <T>
@@ -255,6 +343,7 @@ export function BotCreateDialog({
                 <>
                   <Select
                     value={template}
+                    disabled={locked}
                     onValueChange={(next) => {
                       if (next) pickTemplate(next);
                     }}
@@ -281,6 +370,7 @@ export function BotCreateDialog({
                     <div className="grid gap-2">
                       <Select
                         value={form.projectId}
+                        disabled={locked}
                         onValueChange={(value) => edit({ projectId: value })}
                       >
                         <SelectTrigger aria-label={gt`Project`}>
@@ -314,7 +404,13 @@ export function BotCreateDialog({
                         return bot
                           ? [
                               <div key={id}>
-                                <Button size="sm" variant="outline" onClick={() => onExisting(bot)}>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={locked}
+                                  onClick={() => onExisting(bot)}
+                                >
                                   {gt`View existing Bot: ${{ name: bot.name }}`}
                                 </Button>
                               </div>,
@@ -329,7 +425,7 @@ export function BotCreateDialog({
                     value={form}
                     onChange={edit}
                     creating
-                    disabled={busy || !create.allowed}
+                    disabled={locked || !create.allowed}
                     cwd={project?.workspaceRoot ?? null}
                     slugError={error?.slug === true}
                   />
@@ -338,7 +434,7 @@ export function BotCreateDialog({
                       <Button
                         size="sm"
                         variant="outline"
-                        disabled={busy || !create.allowed}
+                        disabled={locked || !create.allowed}
                         onClick={() =>
                           edit({ mcpServers: [...new Set([...form.mcpServers, ...candidates])] })
                         }
@@ -353,7 +449,7 @@ export function BotCreateDialog({
                     entries={entries}
                     original={[]}
                     value={form}
-                    disabled={busy || !create.allowed}
+                    disabled={locked || !create.allowed}
                     onChange={edit}
                   />
                 </>
@@ -372,6 +468,11 @@ export function BotCreateDialog({
                   )}
                 </div>
               )}
+              {created && !busy && (
+                <p role="alert" className="text-sm text-destructive">
+                  <T>The Bot was created, but the avatar upload failed.</T>
+                </p>
+              )}
               {error && (
                 <p role="alert" className="text-sm text-destructive">
                   {error.message}
@@ -379,18 +480,35 @@ export function BotCreateDialog({
               )}
             </div>
             <DialogFooter>
-              <Button variant="outline" onClick={close} disabled={busy}>
-                <T>Cancel</T>
-              </Button>
-              <Button type="submit" disabled={!canCreate || busy}>
-                {busy ? (
-                  <T>Creating…</T>
-                ) : role === "secretary" ? (
-                  <T>Initialize secretary</T>
-                ) : (
-                  <T>Create Bot</T>
-                )}
-              </Button>
+              {created ? (
+                <>
+                  <Button type="button" variant="outline" disabled={busy} onClick={close}>
+                    <T>Set it later</T>
+                  </Button>
+                  <Button
+                    type="button"
+                    disabled={busy || !upload.allowed || !avatarAccess.enabled}
+                    onClick={() => void run(() => finishUpload(created))}
+                  >
+                    {busy ? <T>Uploading avatar…</T> : <T>Retry upload</T>}
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Button type="button" variant="outline" onClick={close} disabled={busy}>
+                    <T>Cancel</T>
+                  </Button>
+                  <Button type="submit" disabled={!canCreate}>
+                    {busy ? (
+                      <T>Creating…</T>
+                    ) : role === "secretary" ? (
+                      <T>Initialize secretary</T>
+                    ) : (
+                      <T>Create Bot</T>
+                    )}
+                  </Button>
+                </>
+              )}
             </DialogFooter>
           </form>
         </DialogPopup>

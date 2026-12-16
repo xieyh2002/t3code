@@ -151,7 +151,7 @@ export function BotSidebarSection({
   return (
     <section
       aria-label={m(botTitle)}
-      className="@container/bot-sidebar flex min-h-0 max-h-[38vh] shrink-0 flex-col border-b border-sidebar-border [@media(min-height:600px)]:max-h-[48vh] [@media(min-height:850px)]:max-h-[62vh]"
+      className="@container/bot-sidebar flex min-h-0 max-h-[38vh] shrink-0 flex-col [@media(min-height:600px)]:max-h-[48vh] [@media(min-height:850px)]:max-h-[62vh]"
     >
       <div className="flex min-h-9 shrink-0 items-center justify-between gap-1 px-2 pointer-coarse:flex-wrap">
         <button

@@ -36,7 +36,8 @@ import { Sheet, SheetPopup, SheetTitle } from "../ui/sheet";
 import { SidebarInset } from "../ui/sidebar";
 import { BotDeleteApprovalBanner } from "./BotDeleteApprovalBanner";
 import { BotDeleteDialog } from "./BotDeleteDialog";
-import { BotOverviewIcon, roleColors, roleIcons } from "./BotIcons";
+import { BotAvatar } from "./BotAvatar";
+import { BotOverviewIcon } from "./BotIcons";
 import { BotNavigator } from "./BotNavigator";
 import { BotWorkbenchTabs } from "./BotWorkbenchTabs";
 import { BotDraftGuard } from "./BotDraftGuard";
@@ -624,7 +625,6 @@ function BotDetailView({
 }) {
   const m = useMessages();
   const { bot } = detail;
-  const Icon = roleIcons[bot.role];
   const drafts = useBotDrafts(workbench);
   const blocker = useBlocker({
     withResolver: true,
@@ -644,7 +644,7 @@ function BotDetailView({
     <>
       <div className="grid min-w-0 shrink-0 gap-2 border-b px-3 pt-3 @min-[760px]/bots:px-4">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <Icon className={cn("size-6 shrink-0", roleColors[bot.role])} />
+          <BotAvatar bot={bot} environmentId={environmentId} size="title" />
           <h2 tabIndex={-1} ref={titleRef} className="min-w-0 break-words text-base font-medium">
             {bot.name}
           </h2>

@@ -4,6 +4,8 @@ import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 import { formatEnvironmentQueryError } from "~/state/query";
 import { Button } from "../ui/button";
+import { BotAvatarEditor } from "./BotAvatarEditor";
+import { botAvatarOrDefault } from "./avatarState";
 import { BotFields } from "./BotFields";
 import { BotMcpList } from "./BotMcpList";
 import { BotOpenChat } from "./BotOpenChat";
@@ -41,6 +43,8 @@ export default function BotConfigTab({
   const [state, set] = useBotWorkbench(workbench);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [processingAvatar, setProcessingAvatar] = useState(false);
+  const [avatarReset, setAvatarReset] = useState(0);
   const save = useSaveBotConfig(environmentId, bot, workbench);
   const remove = useBotCommand(botCommands.delete, environmentId);
   const value = { ...botForm(bot), ...state.config };
@@ -48,7 +52,13 @@ export default function BotConfigTab({
   const changes = Object.keys(configChanges(bot, state.config)).length > 1;
   const busy = save.busy.has(bot.id);
   const canSave =
-    save.allowed && !busy && changes && !!value.name.trim() && save.runtimeModeSupported;
+    save.allowed &&
+    !busy &&
+    !processingAvatar &&
+    changes &&
+    !!value.name.trim() &&
+    save.runtimeModeSupported &&
+    (!state.config.avatar || save.avatar.enabled);
   return (
     <div className="grid max-w-[760px] gap-4 p-3 @min-[760px]/bots:p-4">
       <div>
@@ -67,11 +77,27 @@ export default function BotConfigTab({
           setSaved(false);
           setError(null);
           const result = await save.save();
-          if (result === true || result?._tag === "Success") setSaved(true);
+          if (result === true || (result && result._tag === "Success")) setSaved(true);
+          else if (result === false)
+            setError(gt`Other settings were saved, but the avatar could not be saved. Try again.`);
           else if (result?._tag === "Failure")
             setError(formatEnvironmentQueryError(result.cause, m));
         }}
       >
+        <BotAvatarEditor
+          key={avatarReset}
+          bot={bot}
+          environmentId={environmentId}
+          value={state.config.avatar ?? botAvatarOrDefault(bot)}
+          disabled={!save.avatar.enabled || busy}
+          unavailable={save.avatar.unavailable}
+          onProcessing={setProcessingAvatar}
+          onChange={(avatar) => {
+            setError(null);
+            setSaved(false);
+            set((current) => editBotConfig(current, bot, { avatar }));
+          }}
+        />
         <BotFields
           environmentId={environmentId}
           role={bot.role}
@@ -106,8 +132,10 @@ export default function BotConfigTab({
           </Button>
           <Button
             variant="outline"
-            disabled={busy || !Object.keys(state.config).length}
+            disabled={busy || (!processingAvatar && !Object.keys(state.config).length)}
             onClick={() => {
+              setAvatarReset((current) => current + 1);
+              setProcessingAvatar(false);
               set((current) => ({ ...current, config: {} }));
               setError(null);
               setSaved(false);

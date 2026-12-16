@@ -219,6 +219,7 @@ export function BotSidebarCard({
         >
           <BotAvatar
             bot={bot}
+            environmentId={environmentId}
             surface={expanded || active ? "selected" : "sidebar"}
             state={needsYouCount ? "needs_you" : workingCount ? "working" : undefined}
           />
