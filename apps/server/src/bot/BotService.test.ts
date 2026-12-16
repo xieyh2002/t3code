@@ -1,8 +1,13 @@
 import { expect, it } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts";
+import { type BotStreamEvent, ThreadId } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+
+import * as BotEvents from "./BotEvents.ts";
 
 import {
   createProjectBot,
@@ -482,6 +487,64 @@ it.effect("ensureSecretary 使用设置默认模型创建且幂等", () =>
       expect(first.providerInstanceId).toBe(PROVIDER);
       const second = yield* h.service.ensureSecretary();
       expect(second.id).toBe(first.id);
+    }),
+  ),
+);
+
+it.effect("bot.subscribe 实时接收增量推送并在退订后清理队列", () =>
+  withHarness((h) =>
+    Effect.gen(function* () {
+      const botEvents = yield* BotEvents.BotEvents;
+      const received = yield* Queue.unbounded<BotStreamEvent>();
+      const snapshotReady = yield* Deferred.make<void>();
+      const bindingReady = yield* Deferred.make<void>();
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const fiber = yield* h.service.subscribe().pipe(
+            Stream.runForEach((event) =>
+              Effect.gen(function* () {
+                yield* Queue.offer(received, event);
+                if (event.type === "snapshot") {
+                  yield* Deferred.succeed(snapshotReady, undefined).pipe(Effect.ignore);
+                }
+                if (event.type === "binding.updated" && event.binding !== null) {
+                  yield* Deferred.succeed(bindingReady, undefined).pipe(Effect.ignore);
+                }
+              }),
+            ),
+            Effect.forkScoped,
+          );
+          yield* Deferred.await(snapshotReady);
+          expect(yield* botEvents.subscriberCount).toBe(1);
+
+          const secretary = yield* h.service.ensureSecretary();
+          const home = yield* h.service.openHomeThread(secretary.id);
+          yield* Deferred.await(bindingReady);
+
+          const events = Array.from(yield* Queue.takeAll(received));
+          const snapshot = events.find((event) => event.type === "snapshot");
+          const botUpdated = events.find(
+            (event) => event.type === "bot.updated" && event.bot.id === secretary.id,
+          );
+          const bindingUpdated = events.find(
+            (event) =>
+              event.type === "binding.updated" &&
+              event.threadId === home.threadId &&
+              event.binding?.botId === secretary.id,
+          );
+
+          expect(snapshot).toBeDefined();
+          expect(botUpdated).toBeDefined();
+          expect(bindingUpdated).toBeDefined();
+          expect(botUpdated!.revision).toBeGreaterThan(snapshot!.revision);
+          expect(bindingUpdated!.revision).toBeGreaterThan(botUpdated!.revision);
+
+          yield* Fiber.interrupt(fiber);
+        }),
+      );
+
+      expect(yield* botEvents.subscriberCount).toBe(0);
     }),
   ),
 );

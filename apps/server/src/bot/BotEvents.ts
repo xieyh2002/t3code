@@ -78,12 +78,16 @@ export const layer = Layer.effect(
       ),
     );
 
-    const subscribe: BotEvents["Service"]["subscribe"] = Effect.fn("BotEvents.subscribe")(() =>
-      Effect.acquireRelease(Queue.unbounded<BotStreamEvent>(), (queue) =>
-        Effect.sync(() => {
-          queues.delete(queue);
-        }),
-      ).pipe(Effect.map((queue) => Stream.fromQueue(queue))),
+    const subscribe: BotEvents["Service"]["subscribe"] = Effect.fn("BotEvents.subscribe")(
+      function* () {
+        const queue = yield* Effect.acquireRelease(Queue.unbounded<BotStreamEvent>(), (queue) =>
+          Effect.sync(() => {
+            queues.delete(queue);
+          }),
+        );
+        queues.add(queue);
+        return Stream.fromQueue(queue);
+      },
     );
 
     return BotEvents.of({
