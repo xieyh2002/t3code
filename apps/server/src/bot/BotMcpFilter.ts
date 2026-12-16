@@ -45,22 +45,29 @@ const make = Effect.gen(function* () {
       const enabled = yield* store.listBots({});
       const specialists = enabled.filter((bot) => bot.role === "specialist");
       const hidden = new Set(specialists.flatMap((bot) => bot.exclusiveMcpServers));
-      if (hidden.size === 0) return input.tools;
 
-      const forceOn = (name: string): boolean => input.toolOverrides?.mcpServers?.[name] === true;
       const binding = registry.bindingByThread(input.threadId);
       const boundBot = binding === null ? null : (registry.botById(binding.botId) ?? null);
       const own = new Set(boundBot?.mcpServers ?? []);
+      // 普通会话且全局没有独占 MCP：工具面天然一致，零分配直接返回。
+      if (binding === null && hidden.size === 0) return input.tools;
+
+      const forceOn = (name: string): boolean => input.toolOverrides?.mcpServers?.[name] === true;
+      // 用户在线程里显式关掉的服务器，任何补齐都不能把它重新强加回来。
+      const explicitOff = (name: string): boolean =>
+        input.toolOverrides?.mcpServers?.[name] === false;
 
       let changed = false;
       const kept: Array<ResolvedMcpServer> = [];
       for (const server of input.tools.servers) {
-        const visible = !hidden.has(server.name) || forceOn(server.name);
-        if (binding !== null && own.has(server.name)) {
-          kept.push(server);
-          continue;
+        const isOwn = binding !== null && own.has(server.name);
+        if (explicitOff(server.name)) {
+          if (!forceOn(server.name)) {
+            changed = true;
+            continue;
+          }
         }
-        if (visible) {
+        if (isOwn || !hidden.has(server.name) || forceOn(server.name)) {
           kept.push(server);
         } else {
           changed = true;
@@ -72,7 +79,7 @@ const make = Effect.gen(function* () {
           .mcpServers;
         const present = new Set(kept.map((server) => server.name));
         for (const name of own) {
-          if (present.has(name)) continue;
+          if (present.has(name) || explicitOff(name)) continue;
           const server = configured[name];
           if (server?.transport === undefined) continue;
           kept.push({ name, transport: server.transport });

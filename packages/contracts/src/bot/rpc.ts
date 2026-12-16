@@ -6,7 +6,7 @@ import {
   AuthOrchestrationReadScope,
   EnvironmentAuthorizationError,
 } from "../auth.ts";
-import { ProjectId, ThreadId } from "../baseSchemas.ts";
+import { ProjectId, ThreadId, TrimmedNonEmptyString } from "../baseSchemas.ts";
 import { ProviderOptionSelection } from "../model.ts";
 import { ProviderInstanceId } from "../providerInstance.ts";
 import { ProviderInteractionMode, RuntimeMode } from "../providerPolicy.ts";
@@ -74,16 +74,16 @@ const WsBotCreateRpc = Rpc.make(BOT_WS_METHODS.create, {
   payload: Schema.Struct({
     role: BotRole,
     slug: BotSlug,
-    name: Schema.String,
+    name: TrimmedNonEmptyString,
     description: Schema.optional(Schema.String),
     projectId: Schema.optional(ProjectId),
     providerInstanceId: ProviderInstanceId,
-    model: Schema.String,
+    model: TrimmedNonEmptyString,
     options: Schema.optional(Schema.Array(ProviderOptionSelection)),
     runtimeMode: Schema.optional(RuntimeMode),
     interactionMode: Schema.optional(ProviderInteractionMode),
-    mcpServers: Schema.optional(Schema.Array(Schema.String)),
-    exclusiveMcpServers: Schema.optional(Schema.Array(Schema.String)),
+    mcpServers: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+    exclusiveMcpServers: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   }),
   success: Bot,
   error: BotRpcError,
@@ -92,16 +92,16 @@ const WsBotCreateRpc = Rpc.make(BOT_WS_METHODS.create, {
 const WsBotUpdateRpc = Rpc.make(BOT_WS_METHODS.update, {
   payload: Schema.Struct({
     botId: BotId,
-    name: Schema.optional(Schema.String),
+    name: Schema.optional(TrimmedNonEmptyString),
     description: Schema.optional(Schema.String),
     enabled: Schema.optional(Schema.Boolean),
     providerInstanceId: Schema.optional(ProviderInstanceId),
-    model: Schema.optional(Schema.String),
+    model: Schema.optional(TrimmedNonEmptyString),
     options: Schema.optional(Schema.Array(ProviderOptionSelection)),
     runtimeMode: Schema.optional(RuntimeMode),
     interactionMode: Schema.optional(ProviderInteractionMode),
-    mcpServers: Schema.optional(Schema.Array(Schema.String)),
-    exclusiveMcpServers: Schema.optional(Schema.Array(Schema.String)),
+    mcpServers: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+    exclusiveMcpServers: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   }),
   success: Bot,
   error: BotRpcError,
@@ -148,7 +148,7 @@ const WsBotListRunsRpc = Rpc.make(BOT_WS_METHODS.listRuns, {
     botId: Schema.optional(BotId),
     threadId: Schema.optional(ThreadId),
     status: Schema.optional(BotRunStatus),
-    limit: Schema.optional(Schema.Number),
+    limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
     /** `(created_at, run_id)` 倒序游标，取自上一页的 `nextBefore`。 */
     before: Schema.optional(Schema.String),
   }),

@@ -15,6 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 export type BotEventPayload =
@@ -55,14 +56,20 @@ export const layer = Layer.effect(
     const revision = yield* Ref.make(0);
     const listeners = new Set<(event: BotStreamEvent) => Effect.Effect<void>>();
     const queues = new Set<Queue.Queue<BotStreamEvent>>();
+    // 订阅端按 revision 顺序重放：递增与入队必须在同一把锁内，否则并发发布者会让队列序偏离 revision 序。
+    const publishLock = Semaphore.makeUnsafe(1);
 
     const publish: BotEvents["Service"]["publish"] = Effect.fn("BotEvents.publish")(
       function* (payload) {
-        const next = yield* Ref.updateAndGet(revision, (value) => value + 1);
-        const event = { ...payload, revision: next } as BotStreamEvent;
-        for (const listener of listeners) yield* listener(event);
-        for (const queue of queues) yield* Queue.offer(queue, event);
-        return event;
+        return yield* publishLock.withPermits(1)(
+          Effect.gen(function* () {
+            const next = yield* Ref.updateAndGet(revision, (value) => value + 1);
+            const event = { ...payload, revision: next } as BotStreamEvent;
+            for (const listener of listeners) yield* listener(event);
+            for (const queue of queues) yield* Queue.offer(queue, event);
+            return event;
+          }),
+        );
       },
     );
 

@@ -6,8 +6,12 @@ import {
   type ModelSelection,
   type OrchestrationProjectShell,
   type OrchestrationV2AppThread,
+  type OrchestrationV2LinkOrigin,
+  type OrchestrationV2ThreadProjection,
   ProjectId,
   type ProviderInstanceId,
+  type ProviderInteractionMode,
+  type RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -43,6 +47,12 @@ export const MODEL = {
   options: [],
 } as const satisfies ModelSelection;
 
+export interface TestThreadModes {
+  readonly runtimeMode: RuntimeMode;
+  readonly interactionMode: ProviderInteractionMode;
+  readonly linkOrigin?: OrchestrationV2LinkOrigin | undefined;
+}
+
 export interface BotHarness {
   readonly service: BotService.BotService["Service"];
   readonly store: BotStore.BotStore["Service"];
@@ -54,6 +64,10 @@ export interface BotHarness {
   readonly preboundChecks: Ref.Ref<ReadonlyArray<boolean>>;
   readonly failLaunch: Ref.Ref<boolean>;
   readonly notRepository: Ref.Ref<boolean>;
+  /** 线程 id → 覆盖的运行时/交互模式与链接来源；未登记的线程按 approval-required/default。 */
+  readonly threadModes: Ref.Ref<ReadonlyMap<string, TestThreadModes>>;
+  /** 这些 Home 线程的当前轮次由非用户（Bot/计划任务）触发。 */
+  readonly agentTriggeredThreads: Ref.Ref<ReadonlySet<string>>;
   readonly stateDir: string;
 }
 
@@ -83,6 +97,8 @@ export const withHarness = <A, E>(
       const failLaunch = yield* Ref.make(false);
       const notRepository = yield* Ref.make(false);
       const threads = yield* Ref.make<Map<string, true>>(new Map());
+      const threadModes = yield* Ref.make<ReadonlyMap<string, TestThreadModes>>(new Map());
+      const agentTriggeredThreads = yield* Ref.make<ReadonlySet<string>>(new Set());
 
       const storeLayer = BotStore.layerWithSqlite(path.join(baseDir, "bot.sqlite"));
       const registryLayer = BotRegistry.layer.pipe(Layer.provide(storeLayer));
@@ -156,9 +172,52 @@ export const withHarness = <A, E>(
             stub(ProjectionStore.ProjectionStoreV2, {
               findThread: Effect.fn("testkit.findThread")(function* (threadId) {
                 const map = yield* Ref.get(threads);
-                return map.has(threadId)
-                  ? ({ id: threadId, settledAt: null } as unknown as OrchestrationV2AppThread)
-                  : null;
+                if (!map.has(threadId)) return null;
+                const modes = (yield* Ref.get(threadModes)).get(threadId);
+                return {
+                  id: threadId,
+                  settledAt: null,
+                  runtimeMode: modes?.runtimeMode ?? "approval-required",
+                  interactionMode: modes?.interactionMode ?? "default",
+                  ...(modes?.linkOrigin === undefined ? {} : { linkOrigin: modes.linkOrigin }),
+                } as unknown as OrchestrationV2AppThread;
+              }),
+              getThreadSnapshot: Effect.fn("testkit.getThreadSnapshot")(function* (threadId) {
+                const map = yield* Ref.get(threads);
+                if (!map.has(threadId)) {
+                  return yield* new ProjectionStore.ProjectionStoreThreadNotFoundError({
+                    threadId,
+                  });
+                }
+                const agentTriggered = (yield* Ref.get(agentTriggeredThreads)).has(threadId);
+                const run = {
+                  id: "run:test",
+                  threadId,
+                  ordinal: 1,
+                  userMessageId: "message:test",
+                  status: "completed",
+                };
+                const trigger = {
+                  id: "message:test",
+                  threadId,
+                  runId: "run:test",
+                  role: "user",
+                  text: "来自代理",
+                  createdBy: agentTriggered ? "agent" : "user",
+                  creationSource: agentTriggered ? "mcp" : "server",
+                };
+                return {
+                  schemaVersion: 1,
+                  snapshotSequence: 0,
+                  projection: {
+                    runs: agentTriggered ? [run] : [],
+                    messages: agentTriggered ? [trigger] : [],
+                  },
+                } as unknown as {
+                  readonly schemaVersion: number;
+                  readonly snapshotSequence: number;
+                  readonly projection: OrchestrationV2ThreadProjection;
+                };
               }),
             }),
             stub(ServerSettings.ServerSettingsService, {
@@ -195,6 +254,8 @@ export const withHarness = <A, E>(
           preboundChecks,
           failLaunch,
           notRepository,
+          threadModes,
+          agentTriggeredThreads,
           stateDir,
         });
       }).pipe(Effect.provide(serviceLayer));

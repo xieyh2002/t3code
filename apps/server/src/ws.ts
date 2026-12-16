@@ -16,7 +16,8 @@ import * as Context from "effect/Context";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
-import { listAgentTools } from "./mcp/resolveAgentTools.ts";
+import { listAgentTools, resolveAgentTools } from "./mcp/resolveAgentTools.ts";
+import * as BotMcpFilter from "./bot/BotMcpFilter.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
@@ -3737,13 +3738,32 @@ export const layerWsRpc = (
               { concurrency: "unbounded", discard: true },
             );
           }
-          return listAgentTools({
-            settings: yield* serverSettings.getSettings,
+          const settings = yield* serverSettings.getSettings;
+          const tools = listAgentTools({
+            settings,
             projectId,
             overrides: thread?.toolOverrides,
             providers: yield* providerRegistry.getProviders,
             cwd,
           });
+          const botFilter = yield* Effect.serviceOption(BotMcpFilter.BotMcpFilter);
+          if (Option.isNone(botFilter) || input.threadId === undefined) return tools;
+          // Bot 会话的独占/声明挂载与真正下发给 provider 的工具面保持一致。
+          const resolved = yield* BotMcpFilter.applyOptional(botFilter, {
+            threadId: input.threadId,
+            settings,
+            projectId,
+            ...(thread?.toolOverrides === undefined ? {} : { toolOverrides: thread.toolOverrides }),
+            tools: resolveAgentTools(settings, projectId, thread?.toolOverrides),
+          });
+          const visible = new Set(resolved.servers.map((server) => server.name));
+          return {
+            ...tools,
+            mcpServers: tools.mcpServers.map((entry) => ({
+              ...entry,
+              enabled: entry.enabled && visible.has(entry.name),
+            })),
+          };
         }),
         [WS_METHODS.threadHandoffOptions]: ({ threadId }) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": threadId }).pipe(

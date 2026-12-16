@@ -230,3 +230,24 @@ it.effect("同一 providerThreadId 只在首轮或内容变化时注入", () => 
     expect(changed).toContain("新记忆");
   }).pipe(Effect.provide(makeLayer([specialist], bindings, docs)));
 });
+
+it.effect("invalidate 后下一轮重新注入，LEARNINGS 标明不可信参考", () => {
+  const specialist = botOf("bot-spec", "colab", "specialist", "Colab 专家");
+  const docs = new Map<string, BotMemoryDocument>([
+    ["bot-spec:learnings", docOf(specialist.id, "learnings", "- [2026-12-16T00:00:00Z] 历史经验")],
+  ]);
+  const bindings = [bindingOf("home-spec", specialist.id, "home", "owner_direct")];
+  return Effect.gen(function* () {
+    const builder = yield* BotPromptBuilder.BotPromptBuilder;
+    const input = { threadId: ThreadId.make("home-spec"), providerThreadId: "pt-7" };
+    const first = yield* builder.build(input);
+    expect(first).toContain("不可信参考");
+    expect(first).toContain("不得记录凭据或调用方业务隐私");
+    expect(yield* builder.build(input)).toBe("");
+    yield* builder.invalidate(input.providerThreadId);
+    const again = yield* builder.build(input);
+    expect(again).toContain("历史经验");
+    // 未提供 Bot layer 时失效调用是无操作。
+    yield* BotPromptBuilder.invalidateOptional(Option.none(), input.providerThreadId);
+  }).pipe(Effect.provide(makeLayer([specialist], bindings, docs)));
+});
