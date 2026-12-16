@@ -161,7 +161,6 @@ import {
   useDelegatedUnderParent,
   useProjects,
   useServerConfigs,
-  useQuietThreadShells,
   readEnvironmentThreadGroupsEnabled,
 } from "../state/entities";
 import { environmentPresentations } from "../state/presentation";
@@ -270,6 +269,8 @@ import {
   SidebarThreadGroup,
   useSidebarOutlines,
 } from "./sidebar/SidebarThreadGroup";
+import { BotSidebarSection } from "./bot/BotSidebarSection";
+import { useBotSidebarPartition } from "./bot/state";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
@@ -1203,7 +1204,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     canClearMissingScope: allProjectSnapshotsReady && allProjectConfigsReady,
   });
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
-  const threads = useQuietThreadShells(isSearchingThreads);
+  const { threads, botSection, canRevealRoute } = useBotSidebarPartition(
+    isSearchingThreads,
+    routeThreadRef,
+  );
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
     promotingDraftThreadKeys.length === 0
@@ -1214,7 +1218,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             : thread,
         );
   const routeRowThreadKey =
-    routeThreadRef === null
+    routeThreadRef === null || !canRevealRoute
       ? null
       : scopedThreadKey(resolveListedAncestorThreadRef(routeThreadRef, threads));
   // The open draft's first send names its thread in place; a finalized draft reached by
@@ -1225,6 +1229,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // null is left for Settings' gap.
   const routeRevealKey =
     routeRowThreadKey ??
+    routeThreadKey ??
     (routeTarget?.kind === "draft"
       ? `draft:${routeTarget.draftId}`
       : routeUtilityPathname === null
@@ -3591,6 +3596,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   return (
     <SidebarFolderDrop>
       <SidebarChromeHeader isElectron={isElectron} />
+      <BotSidebarSection data={botSection} providers={providerEntriesByEnvironment} />
       <SidebarContent
         ref={sidebarContentRef}
         className={cn(

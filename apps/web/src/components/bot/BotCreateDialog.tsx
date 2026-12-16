@@ -66,6 +66,9 @@ export function BotCreateDialog({
   entries,
   projects,
   projectId,
+  directoryPending,
+  directoryError,
+  onRetry,
   onClose,
   onCreated,
   onExisting,
@@ -74,6 +77,9 @@ export function BotCreateDialog({
   entries: readonly BotListEntry[];
   projects: readonly EnvironmentProject[];
   projectId: ProjectId | null;
+  directoryPending?: boolean;
+  directoryError?: string | null;
+  onRetry?: () => void;
   onClose: () => void;
   onCreated: (bot: Bot) => void;
   onExisting: (bot: Bot) => void;
@@ -105,14 +111,15 @@ export function BotCreateDialog({
   );
   const project = projects.find(({ id }) => id === form.projectId);
   const canCreate =
-    role === "secretary"
+    !directoryPending &&
+    (role === "secretary"
       ? !hasSecretary && ensure.allowed
       : create.allowed &&
         !!form.name.trim() &&
         /^[a-z0-9][a-z0-9-]{1,31}$/.test(form.slug) &&
         !!form.model &&
         runtimeMode.supported &&
-        (role !== "project" || (!!project && !assigned.has(project.id)));
+        (role !== "project" || (!!project && !assigned.has(project.id))));
   const suggestion = templates[template].match;
   const candidates = suggestion
     ? (mcp.data?.servers.filter(({ name }) => suggestion.test(name)).map(({ name }) => name) ?? [])
@@ -230,10 +237,20 @@ export function BotCreateDialog({
                   {!hasSecretary && (
                     <SelectItem value="secretary">{m(roleCopy.secretary)}</SelectItem>
                   )}
-                  <SelectItem value="project">{m(roleCopy.project)}</SelectItem>
+                  <SelectItem value="project" disabled={projects.length === 0}>
+                    {m(roleCopy.project)}
+                  </SelectItem>
                   <SelectItem value="specialist">{m(roleCopy.specialist)}</SelectItem>
                 </SelectPopup>
               </Select>
+              {projects.length === 0 && (
+                <p className="text-xs text-muted-foreground">
+                  <T>
+                    Add a project to create a Project Bot. You can still create a specialist or
+                    secretary.
+                  </T>
+                </p>
+              )}
               {role !== "secretary" && (
                 <>
                   <Select
@@ -340,6 +357,20 @@ export function BotCreateDialog({
                     onChange={edit}
                   />
                 </>
+              )}
+              {directoryPending && (
+                <div role="status" className="flex flex-wrap items-center gap-2 text-sm">
+                  {directoryError ? (
+                    <>
+                      <span>{directoryError}</span>
+                      <Button variant="outline" size="xs" onClick={onRetry}>
+                        <T>Retry</T>
+                      </Button>
+                    </>
+                  ) : (
+                    <T>Loading Bots…</T>
+                  )}
+                </div>
               )}
               {error && (
                 <p role="alert" className="text-sm text-destructive">

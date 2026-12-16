@@ -24064,7 +24064,10 @@
     [
       "count",
       "plural",
-      { "one": ["Tarea activa ", ["count"]], "other": [["count"], " tareas activas"] }
+      {
+        "one": ["Tarea activa ", ["count"]],
+        "other": [["count"], " tareas activas"]
+      }
     ]
   ],
   "e7cd4f9c4976a802": "Guarde o descarte los cambios de configuración primero.",
@@ -24158,5 +24161,63 @@
       }
     ]
   ],
-  "6dba696075e8a226": "Abrir el espacio de trabajo de Bots"
+  "6dba696075e8a226": "Abrir el espacio de trabajo de Bots",
+  "137bdeba9d9fb504": "Todavía no hay bots",
+  "180ce4718fceeb8e": ["Revisar solicitudes de eliminación (", ["count"], ")"],
+  "184ef2c4573aad26": "Tarea delegada",
+  "18d7740a12596ace": "Eliminación pendiente de aprobación",
+  "1f5ca55fda725e70": "Home Chat",
+  "1fe71d82136f0b6e": "Buscar en el hilo",
+  "2bb7bdedcbc8d3c8": "ahora",
+  "34cec66b58643d7e": ["Abrir Home Chat de ", ["name"]],
+  "34dbe7fceafd5fd5": "El estado de los bots no está disponible.",
+  "3bed6fb7a3a4ad03": "Necesitas acceso de escritura para inicializar al secretario.",
+  "4a96c3d7e0bb929e": "Menos de un minuto",
+  "599b90e5444cf345": [["count"], " requieren atención"],
+  "5d526bddf09bbda3": ["Crear en ", ["environment"]],
+  "611b0f5436cd039f": "Home Chat",
+  "68c388bbacab5e44": "Para crear un bot necesitas acceso de escritura al entorno",
+  "6a33d2aaaa5f535e": "Chat directo · Memoria principal editable",
+  "781ab4cdbb674fea": "Volver a Home Chat",
+  "781ee6dd55b0891b": "Abrir el espacio de trabajo completo",
+  "7a87339a48c5e9da": ["Crear en ", ["environment"], " (predeterminado)"],
+  "7b114f4229ced457": [["kind"], ": ", ["name"], ", ", ["status"]],
+  "7c7fded85908f84d": "Acciones del espacio de trabajo del bot",
+  "899395fe51587689": "Volver a intentar abrir Home Chat",
+  "8a8c2279c3133b4d": "No se pudo inicializar al secretario.",
+  "93f592164eef2534": "Sincronizando bots…",
+  "9b0286d2c51dc255": "Buscar nombres de bots y tareas",
+  "b0dd7bd9f9c3adeb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Gestionar bots, ", ["count"], " solicitud de eliminación pendiente"],
+        "other": ["Gestionar bots, ", ["count"], " solicitudes de eliminación pendientes"]
+      }
+    ]
+  ],
+  "c02bf49c7805d4dd": "Añade un proyecto para crear un bot de proyecto. Puedes crear un especialista o un secretario.",
+  "c6ea9238b97e2bc4": "Tarea de proyecto",
+  "cd70769307d63a93": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " requiere tu atención"],
+        "other": [["count"], " requieren tu atención"]
+      }
+    ]
+  ],
+  "d061694362d3d135": "No hay bots que coincidan",
+  "dc578ce2dd4f7f2c": ["Mostrar más (", ["count"], ")"],
+  "dc5f41347904e192": "Este entorno está sin conexión. No se pueden guardar los cambios.",
+  "e5d11939e8e67ec9": "Requiere tu atención",
+  "e5d2126d5060da72": "Tarea delegada · Memoria principal de solo lectura",
+  "e68abcc91aa7034f": ["Chats de ", ["name"]],
+  "e8f8a8b21e34e9c0": "Revisar solicitud de eliminación",
+  "f20504e56ec0c837": "Bots sin conexión",
+  "f784a349f7740587": "Cargando los detalles del bot…",
+  "f845f3b52ef36197": "Tarea de proyecto · Memoria principal de solo lectura",
+  "fd347e202d7cafbb": "Gestionar bots"
 }
