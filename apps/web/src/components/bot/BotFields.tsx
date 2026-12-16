@@ -7,16 +7,12 @@ import { getCustomModelOptionsByInstance } from "~/modelSelection";
 import { isProviderInstancePickerReady, providerInstanceEntriesFor } from "~/providerInstances";
 import { useEnvironmentProviders } from "~/state/environments";
 import { useManagedPolicy } from "~/state/managedPolicy";
-import {
-  resolveCompatibleRuntimeMode,
-  runtimeModeConfig,
-  runtimeModeDenial,
-} from "../chat/runtimeModeConfig";
+import { runtimeModeConfig, runtimeModeDenial } from "../chat/runtimeModeConfig";
 import { CrewModelField } from "../crew/CrewModelPicker";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
-import { type BotForm } from "./state";
+import { botRuntimeMode, type BotForm } from "./state";
 
 export function BotFields({
   environmentId,
@@ -46,11 +42,11 @@ export function BotFields({
     isProviderInstancePickerReady,
   );
   const models = getCustomModelOptionsByInstance(settings, providers);
-  const selected = entries.find(({ instanceId }) => instanceId === value.model?.instanceId);
   const policy = useManagedPolicy(environmentId);
-  const { modes } = resolveCompatibleRuntimeMode(
+  const { modes, supported } = botRuntimeMode(
     value.runtimeMode,
-    selected?.snapshot.supportedRuntimeModes,
+    value.model?.instanceId,
+    providers,
   );
   return (
     <div className="grid min-w-0 gap-4">
@@ -135,7 +131,11 @@ export function BotFields({
             if (runtimeMode) onChange({ runtimeMode });
           }}
         >
-          <SelectTrigger id={prefix + "-mode"}>
+          <SelectTrigger
+            id={prefix + "-mode"}
+            aria-invalid={!supported || undefined}
+            aria-describedby={supported ? undefined : prefix + "-mode-error"}
+          >
             <SelectValue>{m(runtimeModeConfig[value.runtimeMode].label)}</SelectValue>
           </SelectTrigger>
           <SelectPopup>
@@ -156,8 +156,8 @@ export function BotFields({
         <p className="text-xs text-muted-foreground">
           {m(runtimeModeConfig[value.runtimeMode].description)}
         </p>
-        {!modes.includes(value.runtimeMode) && (
-          <p className="text-xs text-muted-foreground">
+        {!supported && (
+          <p id={prefix + "-mode-error"} role="alert" className="text-xs text-destructive">
             <T>The selected provider does not support this runtime mode.</T>
           </p>
         )}

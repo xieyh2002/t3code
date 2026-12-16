@@ -15,7 +15,6 @@ import {
   type BotApprovalId,
   type BotDeleteApproval,
   type BotDeleteImpact,
-  type BotGetInput,
   type BotId,
   type BotMemoryDocument,
   type BotMemoryFile,
@@ -28,6 +27,7 @@ import {
   type ModelSelection,
   type ProjectId,
   type RuntimeMode,
+  type ServerProvider,
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -42,12 +42,14 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import type * as Rpc from "effect/rpc/Rpc";
 import { useGT, useMessages } from "gt-react";
-import { useContext } from "react";
+import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { connectionAtomRuntime } from "~/connection/runtime";
 import { useConnectedEnvironmentIds } from "~/state/environments";
+import { environmentPresentations, environmentSummaries } from "~/state/presentation";
 import { formatEnvironmentQueryError } from "~/state/query";
 import { environmentSession, sessionHasScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { resolveCompatibleRuntimeMode } from "../chat/runtimeModeConfig";
 
 export const memoryFiles = ["soul", "core_memory", "learnings"] as const;
 export const memoryLimits = { soul: 8192, core_memory: 32768, learnings: 32768 };
@@ -144,6 +146,20 @@ function changed<K, V>(map: ReadonlyMap<K, V>, key: K, value: V | null) {
 }
 const memoryKey = (id: BotId, file: BotMemoryFile) => JSON.stringify([id, file]);
 
+export function removeDeletedBot(feed: Feed, botId: BotId): Feed {
+  return {
+    ...feed,
+    bots: changed(feed.bots, botId, null),
+    bindings: new Map([...feed.bindings].filter(([, binding]) => binding.botId !== botId)),
+    approvals: new Map(
+      [...feed.approvals].filter(
+        ([, approval]) => approval.targetBotId !== botId && approval.requestedByBotId !== botId,
+      ),
+    ),
+    runs: new Map([...feed.runs].filter(([, run]) => run.botId !== botId)),
+  };
+}
+
 export function reduceBotEvent(feed: Feed | null, event: BotStreamEvent): Feed | null {
   if (feed && event.revision <= feed.revision) return feed;
   if (event.type === "snapshot") {
@@ -178,17 +194,9 @@ export function reduceBotEvent(feed: Feed | null, event: BotStreamEvent): Feed |
       };
     case "bot.deleted":
       return {
-        ...next,
+        ...removeDeletedBot(next, event.botId),
         listRevision: revision,
         approvalRevision: revision,
-        bots: changed(feed.bots, event.botId, null),
-        bindings: new Map(
-          [...feed.bindings].filter(([, binding]) => binding.botId !== event.botId),
-        ),
-        approvals: new Map(
-          [...feed.approvals].filter(([, approval]) => approval.targetBotId !== event.botId),
-        ),
-        runs: new Map([...feed.runs].filter(([, run]) => run.botId !== event.botId)),
         detailRevisions: changed(feed.detailRevisions, event.botId, revision),
       };
     case "binding.updated": {
@@ -260,9 +268,6 @@ const subscribeBot = subscribeDynamicWithSession as unknown as (
 >;
 export const botTransport = { subscribeBot };
 
-export const unknownBotMethod = (cause: Cause.Cause<unknown>, method: string) =>
-  Cause.pretty(cause).includes(`Unknown request tag: ${method}`);
-
 const feedState = Atom.family((_id: EnvironmentId) =>
   Atom.make<{ session: Atom.Type<ReturnType<typeof botSession>>; feed: Feed } | null>(null).pipe(
     Atom.setIdleTTL(0),
@@ -271,6 +276,23 @@ const feedState = Atom.family((_id: EnvironmentId) =>
 const unsupportedSession = Atom.family((_id: EnvironmentId) =>
   Atom.make<Atom.Type<ReturnType<typeof botSession>> | null>(null).pipe(Atom.setIdleTTL(0)),
 );
+
+function markBotUnsupported(
+  registry: AtomRegistry.AtomRegistry,
+  id: EnvironmentId,
+  session: Atom.Type<ReturnType<typeof botSession>>,
+) {
+  const atom = unsupportedSession(id);
+  if (registry.get(atom) === session) return;
+  const release = registry.mount(atom);
+  const unsubscribe = registry.subscribe(botSession(id), () => {
+    registry.set(atom, null);
+    unsubscribe();
+    release();
+  });
+  registry.set(atom, session);
+}
+
 const gates = Atom.family(
   (_id: EnvironmentId) => new WeakMap<AtomRegistry.AtomRegistry, Semaphore.Semaphore>(),
 );
@@ -291,26 +313,20 @@ const subscription = createEnvironmentSubscriptionAtomFamily(connectionAtomRunti
           Effect.sync(() => registry.mount(feedState(id))),
           (release) => Effect.sync(release),
         );
-        yield* Effect.acquireRelease(
-          Effect.sync(() => registry.mount(unsupportedSession(id))),
-          (release) => Effect.sync(release),
-        );
         const repairs = yield* Queue.unbounded<void>();
         const repaired = new WeakSet<RpcSession>();
-        let current: BotSession | null = null;
         let activeTransport: RpcSession | null = null;
-        let feed: Feed | null = null;
-        const clear = () => {
-          registry.set(feedState(id), null);
-          feed = null;
-        };
+        const clear = () => registry.set(feedState(id), null);
         const broken = (transport: RpcSession, cause?: Cause.Cause<unknown>) =>
           Effect.sync(() => {
             const session = registry.get(botSession(id));
             if (session.transport !== transport || !session.readable) return;
             clear();
-            if (cause && unknownBotMethod(cause, methods.subscribe)) {
-              registry.set(unsupportedSession(id), session);
+            if (
+              cause &&
+              Cause.pretty(cause).includes(`Unknown request tag: ${methods.subscribe}`)
+            ) {
+              markBotUnsupported(registry, id, session);
             } else if (!repaired.has(transport)) {
               repaired.add(transport);
               Queue.offerUnsafe(repairs, undefined);
@@ -338,13 +354,10 @@ const subscription = createEnvironmentSubscriptionAtomFamily(connectionAtomRunti
                 const session = registry.get(botSession(id));
                 if (transport !== actual || transport !== session.transport || !session.readable)
                   return;
-                if (session !== current) {
-                  current = session;
-                  feed = null;
-                }
+                const frame = registry.get(feedState(id));
+                const feed = frame?.session === session ? frame.feed : null;
                 const next = reduceBotEvent(feed, event);
                 if (next && next !== feed) registry.set(feedState(id), { session, feed: next });
-                feed = next;
               }),
             ),
             Stream.drain,
@@ -394,7 +407,7 @@ export const botList = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime
   tag: methods.list,
   refreshTrigger: ({ environmentId }) => feedSignal(environmentId, (feed) => feed.listRevision),
 });
-export const botGet = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+const botGet = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   ...options,
   label: "environment-data:bot:get",
   tag: methods.get,
@@ -432,46 +445,14 @@ export const pendingBotApprovals = (environmentId: EnvironmentId) =>
 export const botDetail = (environmentId: EnvironmentId, botId: BotId) =>
   botGet({ environmentId, input: { kind: "bot", botId } });
 
-interface ThreadObservation {
-  session: BotSession;
-  verified: boolean;
-  match: ReturnType<typeof verifiedBinding>;
-}
-
 const lookup = Atom.family((key: string) => {
   const [environmentId, threadId] = JSON.parse(key) as [EnvironmentId, ThreadId];
-  const input = { kind: "thread", threadId } satisfies BotGetInput;
-  const observed = Atom.make((get): ThreadObservation => {
-    const session = get(botSession(environmentId));
-    if (!session.readable || !session.transport) return { session, verified: false, match: null };
+  return Atom.make((get) => {
+    get(botLive(environmentId));
     const feed = get(botFeed(environmentId));
-    if (feed) {
-      const binding = feed.bindings.get(threadId);
-      return {
-        session,
-        verified: true,
-        match: binding
-          ? verifiedBinding(threadId, binding, feed.bots.get(binding.botId), null)
-          : null,
-      };
-    }
-    const previous = Option.getOrNull(get.self<ThreadObservation>());
-    // 流撤销绑定后，挂载点释放读者时不能重新显示旧查询结果。
-    if (previous?.session === session && previous.verified) {
-      return { session, verified: true, match: null };
-    }
-    const result = get(botGet({ environmentId, input }));
-    const value = AsyncResult.isSuccess(result) && !result.waiting ? result.value : null;
-    return {
-      session,
-      verified: false,
-      match:
-        value?.kind === "thread" && value.threadId === threadId
-          ? verifiedBinding(threadId, value.binding, value.bot, value.permissions)
-          : null,
-    };
-  }).pipe(Atom.setIdleTTL(0));
-  return Atom.map(observed, (value) => value.match).pipe(
+    const binding = feed?.bindings.get(threadId);
+    return binding ? verifiedBinding(threadId, binding, feed?.bots.get(binding.botId), null) : null;
+  }).pipe(
     Atom.withEquality<ReturnType<typeof verifiedBinding>>(
       (a, b) => a?.binding === b?.binding && a?.bot === b?.bot,
     ),
@@ -662,6 +643,15 @@ export function useCreateBot(id: EnvironmentId) {
     allowed: guard.allowed,
     busy: guard.busy.has("create"),
     async create(input: Parameters<typeof create>[0]["input"]) {
+      if (
+        input.runtimeMode !== undefined &&
+        !botRuntimeMode(
+          input.runtimeMode,
+          input.providerInstanceId,
+          registry.get(environmentPresentations.providersByEnvironmentAtom).get(id),
+        ).supported
+      )
+        return;
       const result = await guard.run("create", () => create({ environmentId: id, input }));
       if (!result) return;
       registry.refresh(botDirectory(id));
@@ -687,24 +677,23 @@ export function useBotCommand<C extends BotCommand>(command: C, id: EnvironmentI
   return {
     allowed: allowed && session.online && session.readable && fresh,
     busy,
-    async run<A>(key: string, write: () => Promise<A>) {
+    async run<A>(key: string, write: (canWrite: () => boolean) => Promise<A>) {
       const actual = registry.get(botSession(id));
-      if (
-        !session.online ||
-        !actual.transport ||
-        !actual.readable ||
-        actual.transport !== session.transport ||
-        actual.identity !== session.identity ||
-        !registry.get(permission) ||
-        !registry.get(botFeed(id)) ||
-        registry.get(botBusy(id)).has(key)
-      )
-        return undefined;
+      const canWrite = () =>
+        registry.get(environmentSummaries.connectedEnvironmentIdsAtom).includes(id) &&
+        registry.get(botSession(id)) === actual &&
+        actual.transport !== null &&
+        actual.readable &&
+        actual.transport === session.transport &&
+        actual.identity === session.identity &&
+        registry.get(permission) &&
+        registry.get(botFeed(id)) !== null;
+      if (!canWrite() || registry.get(botBusy(id)).has(key)) return undefined;
       const atom = botBusy(id);
       const release = registry.mount(atom);
       registry.update(atom, (items) => new Set([...items, key]));
       try {
-        const result = await write();
+        const result = await write(canWrite);
         return registry.get(botSession(id)) === actual ? result : undefined;
       } finally {
         registry.update(atom, (items) => new Set([...items].filter((item) => item !== key)));
@@ -752,6 +741,21 @@ export function botForm(bot: Bot): BotForm {
     mcpServers: bot.mcpServers,
     exclusiveMcpServers: bot.exclusiveMcpServers,
   };
+}
+
+export function botRuntimeMode(
+  mode: RuntimeMode,
+  instanceId: ModelSelection["instanceId"] | undefined,
+  providers: readonly Pick<ServerProvider, "instanceId" | "supportedRuntimeModes">[] | undefined,
+) {
+  const provider = providers?.find((candidate) => candidate.instanceId === instanceId);
+  const { modes } = resolveCompatibleRuntimeMode(mode, provider?.supportedRuntimeModes);
+  return { modes, supported: modes.includes(mode) };
+}
+
+export function useBotRuntimeMode(id: EnvironmentId, form: BotForm) {
+  const providers = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
+  return botRuntimeMode(form.runtimeMode, form.model?.instanceId, providers.get(id));
 }
 export function mountedMcp(form: BotForm, servers: readonly string[]): BotForm {
   return {
@@ -849,11 +853,24 @@ export function useSaveBotConfig(id: EnvironmentId, bot: Bot, workbench: BotWork
   const registry = useContext(RegistryContext);
   const guard = useBotCommand(botCommands.update, id);
   const execute = useAtomCommand(botCommands.update, { reportFailure: false });
+  const patch = useAtomValue(workbench, (state) => state.config);
+  const base = botForm(bot);
+  const runtimeMode = useBotRuntimeMode(id, { ...base, ...patch });
   return {
     ...guard,
+    runtimeModeSupported: runtimeMode.supported,
     async save() {
       const patch = registry.get(workbench).config;
       if (patch.name !== undefined && !patch.name.trim()) return undefined;
+      const value = { ...base, ...patch };
+      if (
+        !botRuntimeMode(
+          value.runtimeMode,
+          value.model?.instanceId,
+          registry.get(environmentPresentations.providersByEnvironmentAtom).get(id),
+        ).supported
+      )
+        return undefined;
       const input = configChanges(bot, patch);
       if (Object.keys(input).length === 1) return true as const;
       const result = await guard.run(bot.id, () => execute({ environmentId: id, input }));
@@ -1016,7 +1033,11 @@ export function mergeRunPages(pages: readonly (readonly BotRun[])[], events: Ite
 export type DeleteTarget = { bot: Bot; impact: BotDeleteImpact; approvalId?: BotApprovalId };
 export type DeleteNotice = { name: string; result: "rejected" | "deleted" | "cleanup-unknown" };
 
-export function useBotDeleteDecision(environmentId: EnvironmentId, target: DeleteTarget) {
+export function useBotDeleteDecision(
+  environmentId: EnvironmentId,
+  target: DeleteTarget,
+  confirmed = true,
+) {
   const registry = useContext(RegistryContext);
   const m = useMessages();
   const gt = useGT();
@@ -1026,107 +1047,138 @@ export function useBotDeleteDecision(environmentId: EnvironmentId, target: Delet
   const directGuard = useBotCommand(botCommands.delete, environmentId);
   const { bot, approvalId, impact } = target;
   const guard = approvalId ? approvalGuard : directGuard;
+  const operation = useRef<{ controller: AbortController; submitted: boolean } | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 确认状态失效或卸载时，中止仍在等待 RPC 预检的操作。
+  useLayoutEffect(() => {
+    if (!confirmed) return;
+    return () => operation.current?.controller.abort();
+  }, [confirmed]);
   return {
     allowed: guard.allowed,
     busy: guard.busy.has(bot.id),
-    async decide(decision: "approve" | "reject") {
-      const approvals = pendingBotApprovals(environmentId);
-      const detail = botDetail(environmentId, bot.id);
-      const refresh = () => {
-        registry.refresh(approvals);
-        registry.refresh(detail);
-        registry.refresh(botDirectory(environmentId));
-      };
-      if (!guard.allowed || guard.busy.has(bot.id)) return {};
-      const queryOptions = { refresh: true, reportFailure: false };
-      const request = approvalId ? await executeAtomQuery(registry, approvals, queryOptions) : null;
-      const shown =
-        request?._tag === "Success"
-          ? request.value.find(({ approval }) => approval.id === approvalId)
-          : null;
-      const current = approvalId ? null : await executeAtomQuery(registry, detail, queryOptions);
-      const record =
-        current?._tag === "Success" && current.value.kind === "bot" ? current.value : null;
-      const feed = registry.get(botFeed(environmentId));
-      const sameImpact = (value: BotDeleteImpact) =>
-        value.botId === bot.id &&
-        value.memoryBytes === impact.memoryBytes &&
-        value.memoryFiles === impact.memoryFiles &&
-        value.threadCount === impact.threadCount &&
-        value.runCount === impact.runCount &&
-        value.homeThreadId === impact.homeThreadId;
-      const valid = approvalId
-        ? shown &&
-          shown.approval.status === "pending" &&
-          shown.targetBot.id === bot.id &&
-          shown.targetBot.updatedAt.toString() === bot.updatedAt.toString() &&
-          (!feed || feed.approvals.has(approvalId)) &&
-          (decision === "reject" || sameImpact(shown.impact))
-        : decision === "approve" &&
-          record &&
-          record.bot.id === bot.id &&
-          record.bot.updatedAt.toString() === bot.updatedAt.toString() &&
-          sameImpact(record.deleteImpact) &&
-          record.pendingApprovalCount === 0 &&
-          ![...(feed?.approvals.values() ?? [])].some(
-            (approval) => approval.targetBotId === bot.id,
-          );
-      if (!valid) {
-        refresh();
-        return {
-          error: gt`The target or approval changed. Review the latest details and try again.`,
+    submitting,
+    cancel() {
+      if (operation.current?.submitted) return false;
+      operation.current?.controller.abort();
+      return true;
+    },
+    async decide(
+      decision: "approve" | "reject",
+    ): Promise<{ error?: string; notice?: DeleteNotice }> {
+      if (!confirmed) return {};
+      const pending = { controller: new AbortController(), submitted: false };
+      const result = await guard.run(bot.id, async (canWrite) => {
+        operation.current = pending;
+        const session = registry.get(botSession(environmentId));
+        const approvals = pendingBotApprovals(environmentId);
+        const detail = botDetail(environmentId, bot.id);
+        const refresh = () => {
+          registry.refresh(approvals);
+          registry.refresh(detail);
+          registry.refresh(botDirectory(environmentId));
         };
-      }
-      if (approvalId) {
-        const result = await guard.run(bot.id, () =>
-          resolve({ environmentId, input: { approvalId, decision } }),
-        );
-        if (!result) return {};
-        refresh();
-        if (result._tag === "Failure")
-          return { error: formatEnvironmentQueryError(result.cause, m) };
-        const { approval, deletedBotId, directoryCleaned } = result.value;
-        refreshProjection(
-          registry,
-          environmentId,
-          (feed) =>
-            !feed.approvals.has(approvalId) &&
-            (deletedBotId === null || !feed.bots.has(deletedBotId)),
-        );
-        if (approval.id === approvalId && approval.targetBotId === bot.id) {
-          if (decision === "reject" && approval.status === "rejected" && deletedBotId === null) {
-            return { notice: { name: bot.name, result: "rejected" } satisfies DeleteNotice };
+        const queryOptions = { refresh: true, reportFailure: false };
+        const request = approvalId
+          ? await executeAtomQuery(registry, approvals, queryOptions)
+          : null;
+        const shown =
+          request?._tag === "Success"
+            ? request.value.find(({ approval }) => approval.id === approvalId)
+            : null;
+        const current = approvalId ? null : await executeAtomQuery(registry, detail, queryOptions);
+        if (operation.current !== pending || pending.controller.signal.aborted || !canWrite())
+          return {};
+        const record =
+          current?._tag === "Success" && current.value.kind === "bot" ? current.value : null;
+        const feed = registry.get(botFeed(environmentId));
+        const sameImpact = (value: BotDeleteImpact) =>
+          value.botId === bot.id &&
+          value.memoryBytes === impact.memoryBytes &&
+          value.memoryFiles === impact.memoryFiles &&
+          value.threadCount === impact.threadCount &&
+          value.runCount === impact.runCount &&
+          value.homeThreadId === impact.homeThreadId;
+        const valid = approvalId
+          ? shown &&
+            shown.approval.status === "pending" &&
+            shown.targetBot.id === bot.id &&
+            shown.targetBot.updatedAt.toString() === bot.updatedAt.toString() &&
+            feed?.approvals.has(approvalId) &&
+            (decision === "reject" || sameImpact(shown.impact))
+          : decision === "approve" &&
+            record &&
+            record.bot.id === bot.id &&
+            record.bot.updatedAt.toString() === bot.updatedAt.toString() &&
+            sameImpact(record.deleteImpact) &&
+            record.pendingApprovalCount === 0 &&
+            ![...(feed?.approvals.values() ?? [])].some(
+              (approval) => approval.targetBotId === bot.id,
+            );
+        if (!valid) {
+          refresh();
+          return {
+            error: gt`The target or approval changed. Review the latest details and try again.`,
+          };
+        }
+        pending.submitted = true;
+        setSubmitting(true);
+        function applyDeletion() {
+          registry.update(feedState(environmentId), (frame) =>
+            frame ? { ...frame, feed: removeDeletedBot(frame.feed, bot.id) } : frame,
+          );
+        }
+        if (approvalId) {
+          const result = await resolve({ environmentId, input: { approvalId, decision } });
+          if (registry.get(botSession(environmentId)) !== session) return {};
+          refresh();
+          if (result._tag === "Failure")
+            return { error: formatEnvironmentQueryError(result.cause, m) };
+          const { approval, deletedBotId, directoryCleaned } = result.value;
+          if (approval.id === approvalId && approval.targetBotId === bot.id) {
+            if (decision === "reject" && approval.status === "rejected" && deletedBotId === null) {
+              refreshProjection(registry, environmentId, (feed) => !feed.approvals.has(approvalId));
+              return { notice: { name: bot.name, result: "rejected" } satisfies DeleteNotice };
+            }
+            if (
+              decision === "approve" &&
+              approval.status === "approved" &&
+              deletedBotId === bot.id
+            ) {
+              applyDeletion();
+              return {
+                notice: {
+                  name: bot.name,
+                  result: directoryCleaned === true ? "deleted" : "cleanup-unknown",
+                } satisfies DeleteNotice,
+              };
+            }
           }
-          if (decision === "approve" && approval.status === "approved" && deletedBotId === bot.id) {
+        } else {
+          const result = await direct({ environmentId, input: { botId: bot.id } });
+          if (registry.get(botSession(environmentId)) !== session) return {};
+          refresh();
+          if (result._tag === "Failure")
+            return { error: formatEnvironmentQueryError(result.cause, m) };
+          if (result.value.deleted && result.value.botId === bot.id) {
+            applyDeletion();
             return {
               notice: {
                 name: bot.name,
-                result: directoryCleaned === true ? "deleted" : "cleanup-unknown",
+                result: result.value.directoryCleaned ? "deleted" : "cleanup-unknown",
               } satisfies DeleteNotice,
             };
           }
         }
-      } else {
-        const result = await guard.run(bot.id, () =>
-          direct({ environmentId, input: { botId: bot.id } }),
-        );
-        if (!result) return {};
-        refresh();
-        if (result._tag === "Failure")
-          return { error: formatEnvironmentQueryError(result.cause, m) };
-        if (result.value.deleted && result.value.botId === bot.id) {
-          refreshProjection(registry, environmentId, (feed) => !feed.bots.has(bot.id));
-          return {
-            notice: {
-              name: bot.name,
-              result: result.value.directoryCleaned ? "deleted" : "cleanup-unknown",
-            } satisfies DeleteNotice,
-          };
-        }
+        return {
+          error: gt`The server did not confirm the deletion decision. Review the latest state.`,
+        };
+      });
+      if (operation.current === pending) {
+        operation.current = null;
+        if (pending.submitted) setSubmitting(false);
       }
-      return {
-        error: gt`The server did not confirm the deletion decision. Review the latest state.`,
-      };
+      return result ?? {};
     },
   };
 }

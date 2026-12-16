@@ -1,9 +1,21 @@
-import { BotRunId, EnvironmentId, ThreadId, type BotMemoryDocument } from "@t3tools/contracts";
+import {
+  BotApprovalId,
+  BotRunId,
+  EnvironmentId,
+  ProviderInstanceId,
+  ThreadId,
+  type BotMemoryDocument,
+} from "@t3tools/contracts";
+import { AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
-import { approval, binding, env, run, snapshot, specialist } from "./bot.test-fixtures";
+import { approval, binding, env, run, secretary, snapshot, specialist } from "./bot.test-fixtures";
 import {
   botEntryTarget,
+  botFeed,
+  botLive,
+  botRuntimeMode,
   botSearchFromUrl,
+  botThread,
   emptyBotForm,
   memoryBytes,
   memoryCharacters,
@@ -12,6 +24,7 @@ import {
   mergeTemplate,
   mountedMcp,
   reduceBotEvent,
+  removeDeletedBot,
   verifiedBinding,
 } from "./state";
 
@@ -50,6 +63,34 @@ describe("Bot 环境事件", () => {
     expect(initial?.approvals.size).toBe(1);
   });
 
+  it("秘书删除事件和本地回执都清除其发起和收到的审批", () => {
+    const received = {
+      ...approval,
+      id: BotApprovalId.make("received"),
+      targetBotId: secretary.id,
+      requestedByBotId: specialist.id,
+    };
+    const unrelated = {
+      ...approval,
+      id: BotApprovalId.make("unrelated"),
+      requestedByBotId: specialist.id,
+    };
+    const initial = reduceBotEvent(null, {
+      ...snapshot,
+      snapshot: { ...snapshot.snapshot, deleteApprovals: [approval, received, unrelated] },
+    });
+    expect(initial).not.toBeNull();
+    const event = reduceBotEvent(initial, {
+      type: "bot.deleted",
+      botId: secretary.id,
+      revision: 2,
+    });
+    const receipt = removeDeletedBot(initial!, secretary.id);
+    expect([...event!.approvals.values()]).toEqual([unrelated]);
+    expect([...receipt.approvals.values()]).toEqual([unrelated]);
+    expect(initial?.approvals.size).toBe(3);
+  });
+
   it("同名 ID 按环境分别计数，优先选当前环境的待审请求", () => {
     const other = EnvironmentId.make("remote");
     const environments = [
@@ -71,6 +112,55 @@ describe("Bot 环境事件", () => {
 });
 
 describe("Bot 线程与草稿", () => {
+  it("只用共享首帧和更新后的绑定索引识别线程", () => {
+    const registry = AtomRegistry.make({
+      initialValues: [
+        [botLive(env), null, { skipInitialRun: true }],
+        [botFeed(env), null, { skipInitialRun: true }],
+      ],
+    });
+    const boundThread = botThread({ environmentId: env, threadId: binding.threadId });
+    const ordinaryThread = botThread({ environmentId: env, threadId: ThreadId.make("ordinary") });
+    using _registry = { [Symbol.dispose]: () => registry.dispose() };
+    expect(registry.get(boundThread)).toBeNull();
+    expect(registry.get(ordinaryThread)).toBeNull();
+
+    const feed = registry.ensureNode(botFeed(env));
+    const initial = reduceBotEvent(null, snapshot);
+    feed.setInitialValue(initial);
+    expect(registry.get(boundThread)?.binding).toBe(binding);
+    expect(registry.get(ordinaryThread)).toBeNull();
+
+    feed.setInitialValue(
+      reduceBotEvent(initial, {
+        type: "binding.updated",
+        revision: 2,
+        threadId: binding.threadId,
+        binding: null,
+      }),
+    );
+    expect(registry.get(boundThread)).toBeNull();
+  });
+
+  it("切换实例后保留选中的执行模式并按新实例能力拦截提交", () => {
+    const other = ProviderInstanceId.make("restricted");
+    const providers = [
+      {
+        instanceId: specialist.providerInstanceId,
+        supportedRuntimeModes: ["approval-required", "full-access"],
+      },
+      { instanceId: other, supportedRuntimeModes: ["full-access"] },
+    ] as const;
+    expect(
+      botRuntimeMode("approval-required", specialist.providerInstanceId, providers).supported,
+    ).toBe(true);
+    expect(botRuntimeMode("approval-required", other, providers)).toEqual({
+      modes: ["full-access"],
+      supported: false,
+    });
+    expect(botRuntimeMode("full-access", other, providers).supported).toBe(true);
+  });
+
   it("只识别三种已核验的合法绑定和信任组合", () => {
     expect(verifiedBinding(binding.threadId, binding, specialist, null)?.binding).toBe(binding);
     for (const kind of ["delegated_run", "project_task"] as const) {

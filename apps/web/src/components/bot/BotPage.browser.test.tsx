@@ -22,6 +22,8 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthSessionId,
+  ProviderDriverKind,
+  ProviderInstanceId,
   ThreadId,
   type AuthSessionState,
   type BOT_WS_RPCS,
@@ -30,6 +32,7 @@ import {
   type BotRun,
   type BotMemoryDocument,
   type BotStreamEvent,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Context from "effect/Context";
@@ -40,12 +43,12 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import type { RpcGroup } from "effect/rpc";
-import { expect, it } from "@effect/vitest";
+import { expect, it, vi } from "@effect/vitest";
 import { page, userEvent } from "vite-plus/test/browser";
 import { environmentCatalog } from "~/connection/catalog";
 import { connectionAtomRuntime } from "~/connection/runtime";
 import { Route as BotsRoute } from "~/routes/_chat.bots";
-import { environmentPresentations } from "~/state/presentation";
+import { environmentPresentations, environmentSummaries } from "~/state/presentation";
 import { environmentProjects } from "~/state/projects";
 import { serverEnvironment } from "~/state/server";
 import { environmentSession } from "~/state/session";
@@ -63,6 +66,7 @@ import {
   specialist,
 } from "./bot.test-fixtures";
 import { BotSidebarUtilityItem, BotThreadBannerSlot, useBotPaletteAction } from "./entry";
+import { botBusy, botLive } from "./state";
 import {
   BotOverviewIcon,
   ProjectBotIcon,
@@ -72,11 +76,36 @@ import {
 } from "./BotIcons";
 
 type BotClient = RpcGroup.HandlersFrom<(typeof BOT_WS_RPCS)[number]>;
+const provider = {
+  instanceId: specialist.providerInstanceId,
+  driver: ProviderDriverKind.make("acpRegistry"),
+  enabled: true,
+  installed: true,
+  version: "1.0.0",
+  status: "ready",
+  auth: { status: "authenticated" },
+  checkedAt: "2026-10-01T12:00:00Z",
+  models: [{ slug: specialist.model, name: "Showcase", isCustom: false, capabilities: null }],
+  slashCommands: [],
+  skills: [],
+  supportedRuntimeModes: ["approval-required", "full-access"],
+} satisfies ServerProvider;
+const restrictedProvider = {
+  ...provider,
+  instanceId: ProviderInstanceId.make("replay-restricted"),
+  models: [
+    { slug: "restricted-model", name: "Restricted Model", isCustom: false, capabilities: null },
+  ],
+  supportedRuntimeModes: ["full-access"],
+} satisfies ServerProvider;
 
 const fixture = Effect.fnUntraced(function* ({
   pending = true,
   writable = true,
   refuseMemory = false,
+  delayedSnapshot = false,
+  unsupported = false,
+  streamDeletion = true,
 } = {}) {
   const target = new PrimaryConnectionTarget({
     environmentId: env,
@@ -92,17 +121,26 @@ const fixture = Effect.fnUntraced(function* ({
   });
   const events = yield* Queue.unbounded<BotStreamEvent>();
   const stopped = Promise.withResolvers<void>();
+  const firstFrame = Promise.withResolvers<void>();
+  let preflight: {
+    kind: "detail" | "approval";
+    started: PromiseWithResolvers<void>;
+    resume: PromiseWithResolvers<void>;
+  } | null = null;
   let revision = 1;
   let rows = snapshot.snapshot.bots;
   let pendingApproval = pending;
   let reads = 0;
   let peak = 0;
   let subscriptions = 0;
+  let attempts = 0;
   let found = 0;
   const resolveRequests: Parameters<BotClient["bot.resolveDeleteApproval"]>[0][] = [];
   const directRequests: Parameters<BotClient["bot.delete"]>[0][] = [];
   const writeRequests: Parameters<BotClient["bot.memoryWrite"]>[0][] = [];
   const runRequests: Parameters<BotClient["bot.listRuns"]>[0][] = [];
+  const createRequests: Parameters<BotClient["bot.create"]>[0][] = [];
+  const updateRequests: Parameters<BotClient["bot.update"]>[0][] = [];
   const earlier: BotRun = {
     ...run,
     id: BotRunId.make("earlier-run"),
@@ -119,40 +157,62 @@ const fixture = Effect.fnUntraced(function* ({
     updatedAt: null,
     revision: "revision-1",
   };
+  function waitPreflight(kind: "detail" | "approval") {
+    return Effect.suspend(() => {
+      const held = preflight;
+      if (held?.kind !== kind) return Effect.void;
+      preflight = null;
+      held.started.resolve();
+      return Effect.promise(() => held.resume.promise);
+    });
+  }
   const client = {
     "bot.list": () => Effect.sync(() => rows),
     "bot.get": (input) =>
-      Effect.sync(() => {
-        if (input.kind === "thread") {
-          found += 1;
-          const exists = input.threadId === binding.threadId;
-          return {
-            kind: "thread" as const,
-            threadId: input.threadId,
-            binding: exists ? binding : null,
-            bot: exists ? specialist : null,
-            permissions: null,
-          };
-        }
-        const bot = rows.find(({ bot }) => bot.id === input.botId)?.bot;
-        if (!bot) throw new Error("Missing test Bot");
-        return detail(bot, pendingApproval && bot.id === specialist.id ? 1 : 0);
-      }),
+      (input.kind === "bot" ? waitPreflight("detail") : Effect.void).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            if (input.kind === "thread") {
+              found += 1;
+              const exists = input.threadId === binding.threadId;
+              return {
+                kind: "thread" as const,
+                threadId: input.threadId,
+                binding: exists ? binding : null,
+                bot: exists ? specialist : null,
+                permissions: null,
+              };
+            }
+            const bot = rows.find(({ bot }) => bot.id === input.botId)?.bot;
+            if (!bot) throw new Error("Missing test Bot");
+            return detail(bot, pendingApproval && bot.id === specialist.id ? 1 : 0);
+          }),
+        ),
+      ),
     "bot.subscribe": () =>
       Stream.suspend(() => {
+        attempts++;
+        if (unsupported) return Stream.die("Unknown request tag: bot.subscribe");
         subscriptions++;
         peak = Math.max(peak, subscriptions);
         return Stream.concat(
-          Stream.make({
-            type: "snapshot",
-            revision,
-            snapshot: {
-              ...snapshot.snapshot,
-              revision,
-              bots: rows,
-              deleteApprovals: pendingApproval ? [approval] : [],
-            },
-          } satisfies BotStreamEvent),
+          Stream.fromEffect(
+            (delayedSnapshot ? Effect.promise(() => firstFrame.promise) : Effect.void).pipe(
+              Effect.map(
+                () =>
+                  ({
+                    type: "snapshot",
+                    revision,
+                    snapshot: {
+                      ...snapshot.snapshot,
+                      revision,
+                      bots: rows,
+                      deleteApprovals: pendingApproval ? [approval] : [],
+                    },
+                  }) satisfies BotStreamEvent,
+              ),
+            ),
+          ),
           Stream.fromQueue(events),
         ).pipe(
           Stream.ensuring(
@@ -171,11 +231,23 @@ const fixture = Effect.fnUntraced(function* ({
           : { runs: [run], nextBefore: "server-cursor" };
       }),
     "bot.listDeleteApprovals": () =>
-      Effect.sync(() =>
-        pendingApproval
-          ? [{ approval, targetBot: specialist, impact: detail(specialist).deleteImpact }]
-          : [],
+      waitPreflight("approval").pipe(
+        Effect.map(() =>
+          pendingApproval
+            ? [{ approval, targetBot: specialist, impact: detail(specialist).deleteImpact }]
+            : [],
+        ),
       ),
+    "bot.create": (input) =>
+      Effect.sync(() => {
+        createRequests.push(input);
+        return specialist;
+      }),
+    "bot.update": (input) =>
+      Effect.sync(() => {
+        updateRequests.push(input);
+        return specialist;
+      }),
     "bot.resolveDeleteApproval": (input) =>
       Effect.sync(() => {
         resolveRequests.push(input);
@@ -209,11 +281,14 @@ const fixture = Effect.fnUntraced(function* ({
       Effect.sync(() => {
         directRequests.push(input);
         rows = rows.filter(({ bot }) => bot.id !== input.botId);
-        Queue.offerUnsafe(events, {
-          type: "bot.deleted",
-          botId: input.botId,
-          revision: ++revision,
-        });
+        if (input.botId === secretary.id) pendingApproval = false;
+        if (streamDeletion) {
+          Queue.offerUnsafe(events, {
+            type: "bot.deleted",
+            botId: input.botId,
+            revision: ++revision,
+          });
+        }
         return { ...input, deleted: true as const, directoryCleaned: true };
       }),
     "bot.memoryRead": ({ botId, file }) =>
@@ -297,19 +372,50 @@ const fixture = Effect.fnUntraced(function* ({
         { skipInitialRun: true },
       ],
       [environmentProjects.projectsAtom, [], { skipInitialRun: true }],
-      [serverEnvironment.settingsValueAtom(env), DEFAULT_SERVER_SETTINGS, { skipInitialRun: true }],
+      [
+        serverEnvironment.settingsValueAtom(env),
+        {
+          ...DEFAULT_SERVER_SETTINGS,
+          providerInstances: {
+            ...DEFAULT_SERVER_SETTINGS.providerInstances,
+            [provider.instanceId]: { driver: provider.driver, enabled: true, config: {} },
+            [restrictedProvider.instanceId]: {
+              driver: restrictedProvider.driver,
+              enabled: true,
+              config: {},
+            },
+          },
+        },
+        { skipInitialRun: true },
+      ],
+      [
+        environmentPresentations.providersByEnvironmentAtom,
+        new Map([[env, [provider, restrictedProvider]]]),
+        { skipInitialRun: true },
+      ],
     ],
   });
   registry.mount(connectionAtomRuntime);
   registry.mount(environmentCatalog.catalogValueAtom);
   registry.mount(environmentSession.sessionStateAtom(env));
   registry.mount(environmentPresentations.connectionPhaseAtom(env));
+  registry.mount(environmentPresentations.providersByEnvironmentAtom);
+  registry.mount(serverEnvironment.settingsValueAtom(env));
   return {
     registry,
     resolveRequests,
     directRequests,
     writeRequests,
     runRequests,
+    createRequests,
+    updateRequests,
+    firstFrame: firstFrame.resolve,
+    holdDeletePreflight(kind: "detail" | "approval") {
+      const started = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      preflight = { kind, started, resume };
+      return { started: started.promise, resume: resume.resolve };
+    },
     updateRun: (value: BotRun) =>
       Queue.offerUnsafe(events, {
         type: "run.updated",
@@ -317,7 +423,7 @@ const fixture = Effect.fnUntraced(function* ({
         revision: ++revision,
       }),
     stopped: stopped.promise,
-    stats: () => ({ reads, peak, subscriptions, found }),
+    stats: () => ({ reads, peak, subscriptions, found, attempts }),
     updateBinding: (value: typeof binding | null) =>
       Queue.offerUnsafe(events, {
         type: "binding.updated",
@@ -461,6 +567,145 @@ it.live("人工直删走独立命令，未授予写权限时审批可见且不�
   }),
 );
 
+it.live.each([
+  { kind: "detail", dismiss: "取消" },
+  { kind: "approval", dismiss: "Esc" },
+] as const)("删除预检期间通过 $dismiss 关闭后不会提交 $kind 删除", ({ kind, dismiss }) =>
+  Effect.gen(function* () {
+    const pending = kind === "approval";
+    using h = yield* fixture({ pending });
+    yield* Effect.promise(async () => {
+      const { ui } = routed(h.registry, `/bots?env=${env}&bot=${specialist.id}`);
+      // 使用真实 Bot 文件路由及内存历史。
+      await using screen = await render(ui, { router: false });
+      const confirm = "Confirm deletion (including memory)";
+      await screen.getByRole("button", { name: pending ? confirm : "Delete this Bot" }).click();
+      const dialog = page.getByRole("alertdialog");
+      const preflight = h.holdDeletePreflight(kind);
+      await dialog.getByRole("button", { name: confirm }).click();
+      await preflight.started;
+      expect(h.registry.get(botBusy(env)).has(specialist.id)).toBe(true);
+      if (dismiss === "Esc") await userEvent.keyboard("{Escape}");
+      else await dialog.getByRole("button", { name: "Cancel" }).click();
+      await expect.element(dialog).not.toBeInTheDocument();
+      preflight.resume();
+      await vi.waitFor(() => expect(h.registry.get(botBusy(env)).has(specialist.id)).toBe(false));
+      expect(h.directRequests).toEqual([]);
+      expect(h.resolveRequests).toEqual([]);
+    });
+  }),
+);
+
+it.live("直删秘书的回执会在删除推送到达前清掉其审批角标", () =>
+  Effect.gen(function* () {
+    using h = yield* fixture({ streamDeletion: false });
+    yield* Effect.promise(async () => {
+      const { router, ui } = routed(h.registry, `/bots?env=${env}&bot=${secretary.id}`);
+      // 使用真实 Bot 文件路由及内存历史。
+      await using screen = await render(ui, { router: false });
+      await expect
+        .element(screen.getByRole("region", { name: "Pending Bot deletions" }))
+        .toBeVisible();
+      await screen.getByRole("button", { name: "Delete this Bot" }).click();
+      await page
+        .getByRole("alertdialog")
+        .getByRole("button", { name: "Confirm deletion (including memory)" })
+        .click();
+      await expect
+        .element(screen.getByText("Deleted “Office secretary” and its memory."))
+        .toBeVisible();
+      await router.navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId: env, threadId: "ordinary" },
+      });
+      await expect.element(screen.getByRole("button", { name: "Bots", exact: true })).toBeVisible();
+      expect(h.stats().attempts).toBe(1);
+    });
+  }),
+);
+
+async function pickModel(trigger: ReturnType<typeof page.getByRole>, name: string) {
+  await trigger.click();
+  await page.getByPlaceholder("Search models...").fill(name);
+  await page.getByRole("option", { name, exact: false }).click();
+}
+
+it.live("切换到不兼容的模型实例后拦截创建、保存及保存后离开", () =>
+  Effect.gen(function* () {
+    using h = yield* fixture({ pending: false });
+    yield* Effect.promise(async () => {
+      const { router, ui } = routed(h.registry, `/bots?env=${env}&bot=${specialist.id}`);
+      // 使用真实 Bot 文件路由及内存历史。
+      await using screen = await render(ui, { router: false });
+      const message = "The selected provider does not support this runtime mode.";
+      await screen.getByRole("button", { name: "New Bot" }).first().click();
+      const create = page.getByRole("dialog", { name: "New Bot" });
+      await create.getByRole("textbox", { name: "Name", exact: true }).fill("Example");
+      await create.getByRole("textbox", { name: /^Slug/ }).fill("example");
+      const picker = create.getByRole("button", { name: "Model and options" });
+      const runtime = create.getByRole("combobox", { name: "Runtime mode" });
+      const createButton = create.getByRole("button", { name: "Create Bot" });
+      await pickModel(picker, "Showcase");
+      await expect.element(createButton).toBeEnabled();
+      await pickModel(picker, "Restricted Model");
+      await expect.element(runtime).toHaveAttribute("aria-invalid", "true");
+      await expect.element(runtime).toHaveTextContent("Supervised");
+      await expect.element(create.getByRole("alert").getByText(message)).toBeVisible();
+      await expect.element(createButton).toBeDisabled();
+      createButton.element().closest("form")?.requestSubmit();
+      expect(h.createRequests).toEqual([]);
+      await create.getByRole("button", { name: "Cancel" }).click();
+      await page.getByRole("alertdialog").getByRole("button", { name: "Discard changes" }).click();
+
+      await pickModel(
+        screen.getByRole("button", { name: "Model and options" }),
+        "Restricted Model",
+      );
+      await expect.element(screen.getByText(message)).toBeVisible();
+      const save = screen.getByRole("button", { name: "Save configuration" });
+      await expect.element(save).toBeDisabled();
+      save.element().closest("form")?.requestSubmit();
+      await act(() => {
+        void router.navigate({ to: "/bots", search: { env, bot: secretary.id } });
+      });
+      const leave = page.getByRole("alertdialog", { name: "Unsaved Bot changes" });
+      await expect.element(leave.getByText(message)).toBeVisible();
+      await expect.element(leave.getByRole("button", { name: "Save and leave" })).toBeDisabled();
+      expect(h.updateRequests).toEqual([]);
+      expect(router.state.location.search).toMatchObject({ bot: specialist.id });
+    });
+  }),
+);
+
+it.live("中宽页面默认选择秘书时目录可收起恢复，离线时秘书状态随连接变化", () =>
+  Effect.gen(function* () {
+    using h = yield* fixture({ pending: false });
+    yield* Effect.promise(async () => {
+      const { router, ui } = routed(h.registry, `/bots?env=${env}`);
+      // 使用真实 Bot 文件路由及内存历史。
+      await using screen = await render(ui, { router: false });
+      const viewport = { width: window.innerWidth, height: window.innerHeight };
+      await page.viewport(900, 800);
+      await using _viewport = {
+        [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+      };
+      const directory = screen.getByRole("navigation", { name: "Bot list" });
+      await expect.element(directory.getByText("Online", { exact: true })).toBeVisible();
+      expect(router.state.location.search).not.toHaveProperty("bot");
+      await screen.getByRole("button", { name: "Hide Bot list" }).click();
+      await expect.element(directory).not.toBeInTheDocument();
+      await expect.element(screen.getByRole("heading", { name: secretary.name })).toBeVisible();
+      await screen.getByRole("button", { name: "Show Bot list" }).click();
+      await expect.element(directory).toBeVisible();
+      await act(() => {
+        h.registry.ensureNode(environmentSummaries.connectedEnvironmentIdsAtom).setInitialValue([]);
+      });
+      await expect.element(directory.getByText("Offline", { exact: true })).toBeVisible();
+      await expect.element(directory.getByText("Online", { exact: true })).not.toBeInTheDocument();
+    });
+  }),
+);
+
 it.live("记忆冲突保留原稿，离开拦截可继续编辑", () =>
   Effect.gen(function* () {
     using h = yield* fixture({ pending: false, refuseMemory: true });
@@ -497,9 +742,9 @@ it.live("记忆冲突保留原稿，离开拦截可继续编辑", () =>
   }),
 );
 
-it.live("绑定撤除立即隐藏识别条，普通聊天没有 DOM 或记忆请求", () =>
+it.live("普通聊天冷启动零查询，首帧附上身份，撤除绑定后不回查", () =>
   Effect.gen(function* () {
-    using h = yield* fixture();
+    using h = yield* fixture({ delayedSnapshot: true });
     yield* Effect.promise(async () => {
       const ordinary = { environmentId: env, threadId: ThreadId.make("ordinary") };
       const view = (threadId: ThreadId) => (
@@ -509,7 +754,14 @@ it.live("绑定撤除立即隐藏识别条，普通聊天没有 DOM 或记忆请
           </div>
         </RegistryContext.Provider>
       );
-      await using screen = await render(view(binding.threadId));
+      await using screen = await render(view(ordinary.threadId));
+      await vi.waitFor(() => expect(h.stats().attempts).toBe(1));
+      await screen.rerender(view(binding.threadId));
+      await expect
+        .element(screen.getByRole("region", { name: "Bot thread identity" }))
+        .not.toBeInTheDocument();
+      expect(h.stats().found).toBe(0);
+      h.firstFrame();
       await expect
         .element(screen.getByRole("region", { name: "Bot thread identity" }))
         .toBeVisible();
@@ -525,7 +777,28 @@ it.live("绑定撤除立即隐藏识别条，普通聊天没有 DOM 或记忆请
         0,
       );
       expect(h.stats().reads).toBe(0);
-      expect(h.stats().found).toBeLessThanOrEqual(2);
+      expect(h.stats().found).toBe(0);
+    });
+  }),
+);
+
+it.live("旧宿主只尝试一次订阅，换普通线程后仍不发送 Bot 查询", () =>
+  Effect.gen(function* () {
+    using h = yield* fixture({ unsupported: true });
+    yield* Effect.promise(async () => {
+      const view = (thread: string) => (
+        <RegistryContext.Provider value={h.registry}>
+          <BotThreadBannerSlot refKey={{ environmentId: env, threadId: ThreadId.make(thread) }} />
+        </RegistryContext.Provider>
+      );
+      await using first = await render(view("ordinary-1"));
+      await vi.waitFor(() => expect(h.stats().attempts).toBe(1));
+      await vi.waitFor(() => expect(h.registry.get(botLive(env))).toBeNull());
+      expect(h.stats().attempts).toBe(1);
+      await first.unmount();
+      await using _second = await render(view("ordinary-2"));
+      expect(h.registry.get(botLive(env))).toBeNull();
+      expect(h.stats()).toMatchObject({ attempts: 1, found: 0, reads: 0 });
     });
   }),
 );

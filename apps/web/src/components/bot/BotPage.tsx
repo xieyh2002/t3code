@@ -360,6 +360,7 @@ function Workbench({
   const navigator = (
     <BotNavigator
       environmentId={environmentId}
+      online={online}
       projects={projects}
       entries={entries}
       selected={selected}
@@ -456,9 +457,9 @@ function Workbench({
         {directory.data !== null && (
           <div
             className={cn(
-              "min-w-0 overflow-y-auto @min-[760px]/bots:w-[232px] @min-[760px]/bots:shrink-0 @min-[760px]/bots:border-e @min-[1024px]/bots:w-[272px]",
-              explicitDetail ? "hidden @min-[1024px]/bots:block" : "w-full",
-              showDetail && !navigation.collapse && "@min-[760px]/bots:block",
+              "w-full min-w-0 overflow-y-auto @min-[760px]/bots:w-[232px] @min-[760px]/bots:shrink-0 @min-[760px]/bots:border-e @min-[1024px]/bots:w-[272px]",
+              explicitDetail && "@max-[760px]/bots:hidden",
+              showDetail && navigation.collapse && "@min-[760px]/bots:@max-[1024px]/bots:hidden",
             )}
           >
             {navigator}
@@ -595,6 +596,7 @@ function Workbench({
       )}
       {deleteTarget && (
         <BotDeleteDialog
+          key={JSON.stringify([environmentId, deleteTarget.bot.id, deleteTarget.approvalId])}
           environmentId={environmentId}
           environmentName={label}
           target={deleteTarget}
@@ -647,6 +649,7 @@ function BotDetailView({
   const [saveFailed, setSaveFailed] = useState(false);
   const dirtyFiles = memoryFiles.filter((key) => drafts.state.memory[key] !== undefined);
   const dirtyConfig = Object.keys(drafts.state.config).length > 0;
+  const incompatibleMode = dirtyConfig && !saveConfig.runtimeModeSupported;
   const blocker = useBlocker({
     withResolver: true,
     enableBeforeUnload: drafts.dirty,
@@ -662,6 +665,7 @@ function BotDetailView({
     },
   });
   async function saveBeforeLeaving() {
+    if (incompatibleMode) return;
     setSaving(true);
     setSaveFailed(false);
     try {
@@ -820,6 +824,11 @@ function BotDetailView({
                 <T>Configuration</T>
               </p>
             )}
+            {incompatibleMode && (
+              <p role="alert" className="text-destructive">
+                <T>The selected provider does not support this runtime mode.</T>
+              </p>
+            )}
             {dirtyFiles.map((key) => (
               <p key={key} className="font-mono">
                 {memoryNames[key]}
@@ -848,6 +857,7 @@ function BotDetailView({
             <Button
               disabled={
                 saving ||
+                incompatibleMode ||
                 (dirtyConfig && !saveConfig.allowed) ||
                 (dirtyFiles.length > 0 && !saveMemory.allowed)
               }

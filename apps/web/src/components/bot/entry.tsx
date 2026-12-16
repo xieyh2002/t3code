@@ -10,7 +10,7 @@ import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { useSidebarMobile } from "../ui/sidebar";
 import { BotOverviewIcon } from "./BotIcons";
 import { botTitle } from "./copy";
-import { botEntryTarget, botLive, botThread, useBotEntries, useBotSession } from "./state";
+import { botEntryTarget, botThread, useBotEntries, useBotSession } from "./state";
 
 function useBotEntry() {
   const environments = useBotEntries();
@@ -111,17 +111,11 @@ function ConnectedBanner({ refKey }: { refKey: ScopedThreadRef }) {
   if (!match || !session.online || !session.readable) return null;
   return (
     <RenderErrorBoundary resetKeys={[refKey.environmentId, refKey.threadId]} fallback={null}>
-      <BannerReader refKey={refKey} />
       <Suspense fallback={null}>
         <Banner refKey={refKey} {...match} />
       </Suspense>
     </RenderErrorBoundary>
   );
-}
-
-function BannerReader({ refKey }: { refKey: ScopedThreadRef }) {
-  useAtomValue(botLive(refKey.environmentId));
-  return null;
 }
 
 export const BotThreadBannerSlot = memo(
