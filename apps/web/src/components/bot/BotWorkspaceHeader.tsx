@@ -17,13 +17,14 @@ import { ChatHeader } from "../chat/ChatHeader";
 import { GuestShareIndicator } from "../chat/GuestShareControls";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { Badge } from "../ui/badge";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { toastManager } from "../ui/toast";
 import { Button } from "../ui/button";
 import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { BotAvatar } from "./BotAvatar";
 import { useBotHomeNavigation } from "./BotOpenChat";
-import { roleCopy } from "./copy";
+import { botMemoryLabel, roleCopy } from "./copy";
 import { botFeed, useBotSession, botThread, type BotTab } from "./state";
 
 const Inspector = lazy(() => import("./BotInspectorSheet"));
@@ -106,7 +107,7 @@ function Workspace({
       ? gt`Project task · Core memory is read-only`
       : gt`Delegated task · Core memory is read-only`;
   const Lock = direct ? LockKeyholeOpenIcon : LockKeyholeIcon;
-  const labels = { memory: gt`Memory`, runs: gt`Runs`, config: gt`Configuration` };
+  const labels = { memory: m(botMemoryLabel), runs: gt`Runs`, config: gt`Configuration` };
   const [inspector, setInspector] = useState<BotTab | null>(null);
   const compactTrigger = useRef<HTMLButtonElement>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
@@ -153,12 +154,24 @@ function Workspace({
                 </Badge>
               </div>
               <span
-                className="flex min-w-3.5 max-w-48 items-center gap-1 text-xs text-muted-foreground @min-[440px]/bot-header:hidden @min-[680px]/bot-header:flex"
+                className="flex items-center text-muted-foreground @min-[440px]/bot-header:hidden"
                 aria-label={context}
               >
                 <Lock aria-hidden="true" className="size-3.5 shrink-0" />
-                <span className="hidden truncate @min-[680px]/bot-header:inline">{context}</span>
               </span>
+              <SharedTooltipTrigger
+                label={context}
+                side="bottom"
+                render={
+                  <span
+                    tabIndex={0}
+                    className="hidden min-w-3.5 items-center gap-1 rounded-sm text-xs text-muted-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @min-[680px]/bot-header:flex [-webkit-app-region:no-drag]"
+                  />
+                }
+              >
+                <Lock aria-hidden="true" className="size-3.5 shrink-0" />
+                <span className="min-w-0 truncate">{context}</span>
+              </SharedTooltipTrigger>
               <div className="hidden shrink-0 @min-[440px]/bot-header:block @min-[680px]/bot-header:hidden [-webkit-app-region:no-drag]">
                 <Popover>
                   <PopoverTrigger
