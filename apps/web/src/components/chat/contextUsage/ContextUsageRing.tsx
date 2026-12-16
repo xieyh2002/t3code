@@ -45,13 +45,16 @@ export function ContextUsageRing({ threadRef }: { threadRef: ScopedThreadRef | n
   return (
     <span
       className="mx-2 inline-flex shrink-0 cursor-help items-center gap-1.75 self-center text-muted-foreground"
+      data-composer-context-usage
       role="img"
       aria-label={label}
       // oxlint-disable-next-line t3code/no-native-title-tooltip -- The ring exposes the same description on mouse hover and to assistive technology.
       title={label}
     >
       {reading ? (
-        <span className="text-xs whitespace-nowrap tabular-nums">{reading.rate} t/s</span>
+        <span data-composer-context-speed className="text-xs whitespace-nowrap tabular-nums">
+          {reading.rate} t/s
+        </span>
       ) : null}
       <svg
         aria-hidden="true"

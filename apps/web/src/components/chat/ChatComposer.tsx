@@ -4478,7 +4478,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   ) : null;
   const composerAttachButton =
     !composerControlsCollapsed && compatibleRuntimeModeOptions.length > 0 ? (
-      <div data-t3-permission-slot="" className="flex shrink-0 items-center gap-1">
+      <div
+        data-t3-permission-slot=""
+        className="flex shrink-0 items-center gap-1 @max-[420px]/composer-surface:[&_[data-composer-control-label]]:hidden"
+      >
         {attachAction}
         <RuntimeModeLimitsTargetContext value={runtimeModeLimitsFor}>
           <ComposerFooterModeControls
@@ -4986,7 +4989,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     ref={attachExpandedComposerControls}
                     data-chat-composer-controls="footer"
                     data-chat-composer-footer-controls="true"
-                    className={cn("relative flex min-w-0 flex-1 items-center justify-end gap-0.5")}
+                    className={cn(
+                      "relative flex min-w-0 flex-1 items-center justify-end gap-0.5",
+                      "@max-[480px]/composer-surface:[&_[data-composer-context-speed]]:hidden",
+                      "@max-[360px]/composer-surface:[&_[data-composer-effort-summary]]:hidden",
+                      "@max-[300px]/composer-surface:[&_[data-composer-context-usage]]:hidden",
+                    )}
                   >
                     {composerControls}
                   </div>

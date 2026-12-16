@@ -342,7 +342,11 @@ function ThreadModelCapsule(props: Props & { traitsInput: TraitsSelectionInput }
           <span className="t3c-model-name" data-chat-provider-model-picker-label="true">
             {view.trigger.modelName || gt`Choose model`}
           </span>
-          {triggerLabel ? <span className="t3c-level">{triggerLabel}</span> : null}
+          {triggerLabel ? (
+            <span className="t3c-level" data-composer-effort-summary>
+              {triggerLabel}
+            </span>
+          ) : null}
           <ChevronDownIcon aria-hidden="true" />
         </PopoverTrigger>
         <PopoverPopup
