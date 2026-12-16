@@ -667,6 +667,41 @@ export const botBusy = Atom.family((_id: EnvironmentId) =>
 );
 type BotCommand = (typeof botCommands)[keyof typeof botCommands];
 
+async function runBotCommandLocked<A>(
+  registry: AtomRegistry.AtomRegistry,
+  id: EnvironmentId,
+  session: {
+    readonly transport: unknown;
+    readonly readable: boolean;
+    readonly identity: string | null;
+  },
+  permission: ReturnType<BotCommand["permissionAtom"]>,
+  key: string,
+  write: (canWrite: () => boolean) => Promise<A>,
+) {
+  const actual = registry.get(botSession(id));
+  const canWrite = () =>
+    registry.get(environmentSummaries.connectedEnvironmentIdsAtom).includes(id) &&
+    registry.get(botSession(id)) === actual &&
+    actual.transport !== null &&
+    actual.readable &&
+    actual.transport === session.transport &&
+    actual.identity === session.identity &&
+    registry.get(permission) &&
+    registry.get(botFeed(id)) !== null;
+  if (!canWrite() || registry.get(botBusy(id)).has(key)) return undefined;
+  const atom = botBusy(id);
+  const release = registry.mount(atom);
+  registry.update(atom, (items) => new Set([...items, key]));
+  try {
+    const result = await write(canWrite);
+    return registry.get(botSession(id)) === actual ? result : undefined;
+  } finally {
+    registry.update(atom, (items) => new Set([...items].filter((item) => item !== key)));
+    release();
+  }
+}
+
 export function useBotCommand<C extends BotCommand>(command: C, id: EnvironmentId) {
   const registry = useContext(RegistryContext);
   const permission = command.permissionAtom(id);
@@ -677,28 +712,8 @@ export function useBotCommand<C extends BotCommand>(command: C, id: EnvironmentI
   return {
     allowed: allowed && session.online && session.readable && fresh,
     busy,
-    async run<A>(key: string, write: (canWrite: () => boolean) => Promise<A>) {
-      const actual = registry.get(botSession(id));
-      const canWrite = () =>
-        registry.get(environmentSummaries.connectedEnvironmentIdsAtom).includes(id) &&
-        registry.get(botSession(id)) === actual &&
-        actual.transport !== null &&
-        actual.readable &&
-        actual.transport === session.transport &&
-        actual.identity === session.identity &&
-        registry.get(permission) &&
-        registry.get(botFeed(id)) !== null;
-      if (!canWrite() || registry.get(botBusy(id)).has(key)) return undefined;
-      const atom = botBusy(id);
-      const release = registry.mount(atom);
-      registry.update(atom, (items) => new Set([...items, key]));
-      try {
-        const result = await write(canWrite);
-        return registry.get(botSession(id)) === actual ? result : undefined;
-      } finally {
-        registry.update(atom, (items) => new Set([...items].filter((item) => item !== key)));
-        release();
-      }
+    run<A>(key: string, write: (canWrite: () => boolean) => Promise<A>) {
+      return runBotCommandLocked(registry, id, session, permission, key, write);
     },
   };
 }

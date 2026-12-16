@@ -664,29 +664,30 @@ function BotDetailView({
       );
     },
   });
-  async function saveBeforeLeaving() {
+  async function persistPendingBeforeLeave() {
+    if (dirtyConfig) {
+      const result = await saveConfig.save();
+      if (result !== true && result?._tag !== "Success") {
+        setSaveFailed(true);
+        return;
+      }
+    }
+    for (const dirtyFile of dirtyFiles) {
+      const result = await saveMemory.save(dirtyFile);
+      if (result?._tag !== "Success") {
+        setSaveFailed(true);
+        return;
+      }
+    }
+    blocker.proceed?.();
+  }
+  function saveBeforeLeaving() {
     if (incompatibleMode) return;
     setSaving(true);
     setSaveFailed(false);
-    try {
-      if (dirtyConfig) {
-        const result = await saveConfig.save();
-        if (result !== true && result?._tag !== "Success") {
-          setSaveFailed(true);
-          return;
-        }
-      }
-      for (const dirtyFile of dirtyFiles) {
-        const result = await saveMemory.save(dirtyFile);
-        if (result?._tag !== "Success") {
-          setSaveFailed(true);
-          return;
-        }
-      }
-      blocker.proceed?.();
-    } finally {
+    return persistPendingBeforeLeave().finally(() => {
       setSaving(false);
-    }
+    });
   }
   return (
     <>
