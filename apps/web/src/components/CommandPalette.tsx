@@ -1,3 +1,4 @@
+import { useBotPaletteAction } from "./bot/entry";
 import { openCrew, CrewIcon, crewShow } from "./crew/entry";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
@@ -475,6 +476,7 @@ function OpenCommandPaletteDialog(props: {
   const messages = useMessages();
   const router = useRouter();
   const navigate = useNavigate();
+  const botAction = useBotPaletteAction(navigate, ITEM_ICON_CLASS);
   const pathname = useLocation({ select: (location) => location.pathname });
   const { openChildSearch, setOpen } = props;
   const { environments } = useEnvironments();
@@ -2091,6 +2093,8 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
+
+  if (botAction) actionItems.push(botAction);
 
   actionItems.push({
     kind: "action",

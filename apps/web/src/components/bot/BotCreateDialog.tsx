@@ -1,0 +1,386 @@
+import type { Bot, BotListEntry, BotRole, EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
+import { msg, T, useGT, useMessages } from "gt-react";
+import { useState } from "react";
+import { useEnvironmentQuery } from "~/state/query";
+import { serverEnvironment } from "~/state/server";
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "../ui/alert-dialog";
+import { Button } from "../ui/button";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { BotFields } from "./BotFields";
+import { BotMcpList } from "./BotMcpList";
+import { roleCopy } from "./copy";
+import {
+  botErrorCode,
+  emptyBotForm,
+  mergeTemplate,
+  templateIds,
+  templateRole,
+  useCreateBot,
+  useInitializeBot,
+  type BotForm,
+  type BotTemplate,
+} from "./state";
+
+const templates = {
+  colab: {
+    title: msg("Colab specialist Bot"),
+    slug: "colab-expert",
+    description: msg("Design experiments and work with Colab notebooks."),
+    match: /colab/i,
+  },
+  drive: {
+    title: msg("Google Drive specialist Bot"),
+    slug: "drive-expert",
+    description: msg("Find and organize files in Google Drive."),
+    match: /drive/i,
+  },
+  manager: {
+    title: msg("Project manager Bot"),
+    slug: "project-manager",
+    description: msg("Break down project tasks and follow up on progress."),
+    match: null,
+  },
+  blank: { title: msg("Blank custom Bot"), slug: "", description: "", match: null },
+};
+
+export function BotCreateDialog({
+  environmentId,
+  entries,
+  projects,
+  projectId,
+  onClose,
+  onCreated,
+  onExisting,
+}: {
+  environmentId: EnvironmentId;
+  entries: readonly BotListEntry[];
+  projects: readonly EnvironmentProject[];
+  projectId: ProjectId | null;
+  onClose: () => void;
+  onCreated: (bot: Bot) => void;
+  onExisting: (bot: Bot) => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const [role, setRole] = useState<BotRole>(projectId ? "project" : "specialist");
+  const [form, setForm] = useState<BotForm>({
+    ...emptyBotForm,
+    projectId,
+    runtimeMode: "approval-required",
+  });
+  const [template, setTemplate] = useState<BotTemplate>("blank");
+  const [edited, setEdited] = useState<ReadonlySet<keyof BotForm>>(new Set());
+  const [discard, setDiscard] = useState(false);
+  const [roleChanged, setRoleChanged] = useState(false);
+  const [error, setError] = useState<{ message: string; slug: boolean } | null>(null);
+  const create = useCreateBot(environmentId);
+  const ensure = useInitializeBot(environmentId);
+  const mcp = useEnvironmentQuery(
+    serverEnvironment.mcpGatewayServers({ environmentId, input: {} }),
+    m,
+  );
+  const busy = create.busy || ensure.busy.has("create");
+  const hasSecretary = entries.some(({ bot }) => bot.role === "secretary");
+  const assigned = new Map(
+    entries.flatMap(({ bot }) => (bot.boundProjectId ? [[bot.boundProjectId, bot] as const] : [])),
+  );
+  const project = projects.find(({ id }) => id === form.projectId);
+  const canCreate =
+    role === "secretary"
+      ? !hasSecretary && ensure.allowed
+      : create.allowed &&
+        !!form.name.trim() &&
+        /^[a-z0-9][a-z0-9-]{1,31}$/.test(form.slug) &&
+        !!form.model &&
+        (role !== "project" || (!!project && !assigned.has(project.id)));
+  const suggestion = templates[template].match;
+  const candidates = suggestion
+    ? (mcp.data?.servers.filter(({ name }) => suggestion.test(name)).map(({ name }) => name) ?? [])
+    : [];
+
+  function pickRole(next: BotRole) {
+    if (role === next) return;
+    setRoleChanged(true);
+    setRole(next);
+    setForm((previous) => ({
+      ...previous,
+      projectId: next === "project" ? previous.projectId : null,
+      exclusiveMcpServers: next === "specialist" ? previous.exclusiveMcpServers : [],
+    }));
+  }
+  function pickTemplate(next: BotTemplate) {
+    setTemplate(next);
+    const preset = templates[next];
+    const preferred = templateRole[next];
+    if (preferred) pickRole(preferred);
+    setForm((current) =>
+      mergeTemplate(
+        current,
+        {
+          name: next === "blank" ? "" : m(preset.title),
+          slug: preset.slug,
+          description: next === "blank" ? "" : m(preset.description),
+        },
+        edited,
+      ),
+    );
+  }
+  function edit(patch: Partial<BotForm>) {
+    setForm((current) => ({ ...current, ...patch }));
+    setEdited((previous) => new Set([...previous, ...(Object.keys(patch) as (keyof BotForm)[])]));
+    setError(null);
+  }
+  function close() {
+    if (busy) return;
+    if (edited.size || template !== "blank" || roleChanged) setDiscard(true);
+    else onClose();
+  }
+  async function submit() {
+    if (!canCreate) return;
+    const model = form.model;
+    const result =
+      role === "secretary"
+        ? await ensure.initialize()
+        : model
+          ? await create.create({
+              role,
+              name: form.name.trim(),
+              slug: form.slug,
+              description: form.description,
+              ...(role === "project" && project ? { projectId: project.id } : {}),
+              providerInstanceId: model.instanceId,
+              model: model.model,
+              options: model.options ?? [],
+              runtimeMode: form.runtimeMode,
+              mcpServers: form.mcpServers,
+              exclusiveMcpServers: form.exclusiveMcpServers,
+            })
+          : undefined;
+    if (!result) return;
+    if (result._tag === "Success") {
+      onCreated(result.value);
+    } else {
+      const code = botErrorCode(result.cause);
+      setError({
+        message:
+          code === "slug_taken"
+            ? gt`This slug is already in use.`
+            : code === "project_bot_exists"
+              ? gt`This project already has a Bot.`
+              : gt`Could not confirm creation. Review the refreshed Bot list before trying again.`,
+        slug: code === "slug_taken",
+      });
+    }
+  }
+  return (
+    <>
+      <Dialog
+        open
+        onOpenChange={(open) => {
+          if (!open) close();
+        }}
+      >
+        <DialogPopup>
+          <form
+            className="flex min-h-0 flex-col"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void submit();
+            }}
+          >
+            <DialogHeader>
+              <DialogTitle>
+                <T>New Bot</T>
+              </DialogTitle>
+              <DialogDescription>
+                <T>Choose a role and configure its model and tools.</T>
+              </DialogDescription>
+            </DialogHeader>
+            <div className="grid min-h-0 gap-4 overflow-y-auto px-6 pb-4">
+              <Select
+                value={role}
+                onValueChange={(next) => {
+                  if (next) pickRole(next);
+                }}
+              >
+                <SelectTrigger aria-label={gt`Bot role`}>
+                  <SelectValue>{m(roleCopy[role])}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  {!hasSecretary && (
+                    <SelectItem value="secretary">{m(roleCopy.secretary)}</SelectItem>
+                  )}
+                  <SelectItem value="project">{m(roleCopy.project)}</SelectItem>
+                  <SelectItem value="specialist">{m(roleCopy.specialist)}</SelectItem>
+                </SelectPopup>
+              </Select>
+              {role !== "secretary" && (
+                <>
+                  <Select
+                    value={template}
+                    onValueChange={(next) => {
+                      if (next) pickTemplate(next);
+                    }}
+                  >
+                    <SelectTrigger aria-label={gt`Bot template`}>
+                      <SelectValue>{m(templates[template].title)}</SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup>
+                      {templateIds.map((key) => (
+                        <SelectItem key={key} value={key}>
+                          {m(templates[key].title)}
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                  {roleChanged && (
+                    <p role="status" className="text-xs text-muted-foreground">
+                      <T>
+                        Project and exclusive settings are kept only for roles that support them.
+                      </T>
+                    </p>
+                  )}
+                  {role === "project" && (
+                    <div className="grid gap-2">
+                      <Select
+                        value={form.projectId}
+                        onValueChange={(value) => edit({ projectId: value })}
+                      >
+                        <SelectTrigger aria-label={gt`Project`}>
+                          <SelectValue>{project?.title ?? gt`Choose a project`}</SelectValue>
+                        </SelectTrigger>
+                        <SelectPopup>
+                          {projects.map((item) => {
+                            const bot = assigned.get(item.id);
+                            const sameName = projects.some(
+                              (other) => other.id !== item.id && other.title === item.title,
+                            );
+                            return (
+                              <SelectItem key={item.id} value={item.id} disabled={!!bot}>
+                                {item.title}
+                                {sameName && (
+                                  <span className="break-all"> · {item.workspaceRoot}</span>
+                                )}
+                                {bot && <span>{gt`Already has ${{ name: bot.name }}`}</span>}
+                              </SelectItem>
+                            );
+                          })}
+                        </SelectPopup>
+                      </Select>
+                      {!projects.some(({ id }) => !assigned.has(id)) && (
+                        <p>
+                          <T>No unassigned projects are available.</T>
+                        </p>
+                      )}
+                      {projects.flatMap(({ id }) => {
+                        const bot = assigned.get(id);
+                        return bot
+                          ? [
+                              <div key={id}>
+                                <Button size="sm" variant="outline" onClick={() => onExisting(bot)}>
+                                  {gt`View existing Bot: ${{ name: bot.name }}`}
+                                </Button>
+                              </div>,
+                            ]
+                          : [];
+                      })}
+                    </div>
+                  )}
+                  <BotFields
+                    environmentId={environmentId}
+                    role={role}
+                    value={form}
+                    onChange={edit}
+                    creating
+                    disabled={busy || !create.allowed}
+                    cwd={project?.workspaceRoot ?? null}
+                    slugError={error?.slug === true}
+                  />
+                  {candidates.length > 0 && (
+                    <div>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busy || !create.allowed}
+                        onClick={() =>
+                          edit({ mcpServers: [...new Set([...form.mcpServers, ...candidates])] })
+                        }
+                      >
+                        {gt`Attach suggested MCP servers: ${{ servers: candidates.join(", ") }}`}
+                      </Button>
+                    </div>
+                  )}
+                  <BotMcpList
+                    environmentId={environmentId}
+                    role={role}
+                    entries={entries}
+                    original={[]}
+                    value={form}
+                    disabled={busy || !create.allowed}
+                    onChange={edit}
+                  />
+                </>
+              )}
+              {error && (
+                <p role="alert" className="text-sm text-destructive">
+                  {error.message}
+                </p>
+              )}
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={close} disabled={busy}>
+                <T>Cancel</T>
+              </Button>
+              <Button type="submit" disabled={!canCreate || busy}>
+                {busy ? (
+                  <T>Creating…</T>
+                ) : role === "secretary" ? (
+                  <T>Initialize secretary</T>
+                ) : (
+                  <T>Create Bot</T>
+                )}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogPopup>
+      </Dialog>
+      <AlertDialog open={discard} onOpenChange={setDiscard}>
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              <T>Discard this new Bot?</T>
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              <T>Your changes to this form will be lost.</T>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose render={<Button variant="outline" />}>
+              <T>Continue editing</T>
+            </AlertDialogClose>
+            <Button variant="destructive" onClick={onClose}>
+              <T>Discard changes</T>
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
+    </>
+  );
+}
