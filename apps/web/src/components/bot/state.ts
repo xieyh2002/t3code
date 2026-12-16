@@ -132,9 +132,9 @@ interface Feed {
   memoryRevisions: ReadonlyMap<string, number>;
 }
 
-export const isActiveRun = (run: BotRun) => run.status === "queued" || run.status === "running";
+const isActiveRun = (run: BotRun) => run.status === "queued" || run.status === "running";
 
-export function mergeRun(previous: BotRun | undefined, run: BotRun) {
+function mergeRun(previous: BotRun | undefined, run: BotRun) {
   return previous && !isActiveRun(previous) && isActiveRun(run) ? previous : run;
 }
 
@@ -266,7 +266,7 @@ const subscribeBot = subscribeDynamicWithSession as unknown as (
   Rpc.ErrorExit<SubscribeRpc>,
   EnvironmentSupervisor.EnvironmentSupervisor
 >;
-export const botTransport = { subscribeBot };
+const botTransport = { subscribeBot };
 
 const feedState = Atom.family((_id: EnvironmentId) =>
   Atom.make<{ session: Atom.Type<ReturnType<typeof botSession>>; feed: Feed } | null>(null).pipe(
@@ -401,7 +401,7 @@ function feedSignal(id: EnvironmentId, select: (feed: Feed) => number | undefine
 }
 
 const options = { idleTtlMs: 0, staleTimeMs: 0 };
-export const botList = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+const botList = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   ...options,
   label: "environment-data:bot:list",
   tag: methods.list,
@@ -416,7 +416,7 @@ const botGet = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
       ? feedSignal(environmentId, (feed) => feed.detailRevisions.get(input.botId))
       : botSession(environmentId),
 });
-export const botApprovals = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+const botApprovals = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   ...options,
   label: "environment-data:bot:list-delete-approvals",
   tag: methods.listDeleteApprovals,
@@ -431,7 +431,7 @@ export const botMemoryRead = createEnvironmentRpcQueryAtomFamily(connectionAtomR
       ? feedSignal(environmentId, (feed) => feed.memoryRevisions.get(memoryKey(botId, file)))
       : undefined,
 });
-export const botListRuns = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+const botListRuns = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   ...options,
   label: "environment-data:bot:list-runs",
   tag: methods.listRuns,
@@ -703,8 +703,6 @@ export function useBotCommand<C extends BotCommand>(command: C, id: EnvironmentI
   };
 }
 
-export { useAtomCommand };
-
 export interface BotForm {
   name: string;
   slug: string;
@@ -791,7 +789,7 @@ interface WorkbenchState {
   runCursors: readonly string[];
   acceptedRuns: ReadonlySet<BotRunId> | null;
 }
-export const emptyWorkbench: WorkbenchState = {
+const emptyWorkbench: WorkbenchState = {
   config: {},
   memory: {},
   filter: "",

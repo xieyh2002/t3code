@@ -10,14 +10,14 @@
 
 以 `apps/web/src/` 为根，全部业务组件、状态、样式和测试归入 `components/bot/*`。仅增加 `routes/_chat.bots.tsx`、按仓库流程生成 `routeTree.gen.ts`，以及下列极薄挂载。宿主手写改动各控制在 1–5 行。**严禁改动 `packages/client-runtime`**，不改全局 CSS、通用原语、线程实体、既有数据库或桌面 IPC。下表是实施位置，本次文档交付不改源码或翻译。
 
-| 现有源码与位置 | 实施约定 |
-| --- | --- |
-| [SidebarChrome.tsx](../../apps/web/src/components/sidebar/SidebarChrome.tsx) 207–227、287–304 | 在 `SidebarUtilityMenu` 普通分支的设置项后挂 `<BotSidebarUtilityItem Item={SidebarUtilityItem} />`。本地私有的 `SidebarUtilityItem` 作为组件参数传入，沿用其 `icon / label / onClick`，不用复制工具栏。 |
-| [mainAppLocation.ts](../../apps/web/src/components/sidebar/mainAppLocation.ts) 17–20、86 | `isSidebarUtilityPage` 的路径正则补入 `bots`，覆盖末尾斜杠。否则进入工作台会覆盖原聊天返回地址。沿用现成「返回」，不把 Bots 注册为设置弹窗。 |
-| [CommandPalette.tsx](../../apps/web/src/components/CommandPalette.tsx) 599、1571、2082–2094 | 顶层无条件调用 `useBotPaletteAction(navigate, ITEM_ICON_CLASS)`，在工作流动作之后、用量之前按非空结果 `actionItems.push(botAction)`。工厂与可见性在 Bot 目录。 |
-| [ChatView.tsx](../../apps/web/src/components/ChatView.tsx) 4018–4030、4092–4158 | 在 `data-chat-column` 内，结束可选固定 `header` 之后、包住 `ThreadFindCanvas` 的容器之前插入 `{isServerThread && <BotThreadBannerSlot refKey={activeThreadRef} />}`。保留 `beforeThreadPanel` 的 Crew 按钮、标题栏拖拽区、查找栏和 `ChatBannerLane`。 |
-| [工作流路由](../../apps/web/src/routes/_chat.workflows.tsx) 29–42、[议题路由](../../apps/web/src/routes/_chat.issues.tsx) 6–9 | 新路由用 `createFileRoute("/_chat/bots")({ validateSearch: botSearchFromUrl, component: BotPage })`。公开地址 `/bots`，不手改生成树。 |
-| [WorkflowsPage.tsx](../../apps/web/src/components/workflows/WorkflowsPage.tsx) 59–95、216–348 | 借用其显式环境固定、面包屑和全高外壳。根为 `SidebarInset` 配 `workspaceAreaProps("bots", 1)`，页眉用 `WorkspacePageHeader electron={isElectron}`。尊重主侧栏现有开合，只折叠 Bot 目录。 |
+| 现有源码与位置                                                                                                                | 实施约定                                                                                                                                                                                                                                              |
+| ----------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [SidebarChrome.tsx](../../apps/web/src/components/sidebar/SidebarChrome.tsx) 207–227、287–304                                 | 在 `SidebarUtilityMenu` 普通分支的设置项后挂 `<BotSidebarUtilityItem Item={SidebarUtilityItem} />`。本地私有的 `SidebarUtilityItem` 作为组件参数传入，沿用其 `icon / label / onClick`，不用复制工具栏。                                               |
+| [mainAppLocation.ts](../../apps/web/src/components/sidebar/mainAppLocation.ts) 17–20、86                                      | `isSidebarUtilityPage` 的路径正则补入 `bots`，覆盖末尾斜杠。否则进入工作台会覆盖原聊天返回地址。沿用现成「返回」，不把 Bots 注册为设置弹窗。                                                                                                          |
+| [CommandPalette.tsx](../../apps/web/src/components/CommandPalette.tsx) 599、1571、2082–2094                                   | 顶层无条件调用 `useBotPaletteAction(navigate, ITEM_ICON_CLASS)`，在工作流动作之后、用量之前按非空结果 `actionItems.push(botAction)`。工厂与可见性在 Bot 目录。                                                                                        |
+| [ChatView.tsx](../../apps/web/src/components/ChatView.tsx) 4018–4030、4092–4158                                               | 在 `data-chat-column` 内，结束可选固定 `header` 之后、包住 `ThreadFindCanvas` 的容器之前插入 `{isServerThread && <BotThreadBannerSlot refKey={activeThreadRef} />}`。保留 `beforeThreadPanel` 的 Crew 按钮、标题栏拖拽区、查找栏和 `ChatBannerLane`。 |
+| [工作流路由](../../apps/web/src/routes/_chat.workflows.tsx) 29–42、[议题路由](../../apps/web/src/routes/_chat.issues.tsx) 6–9 | 新路由用 `createFileRoute("/_chat/bots")({ validateSearch: botSearchFromUrl, component: BotPage })`。公开地址 `/bots`，不手改生成树。                                                                                                                 |
+| [WorkflowsPage.tsx](../../apps/web/src/components/workflows/WorkflowsPage.tsx) 59–95、216–348                                 | 借用其显式环境固定、面包屑和全高外壳。根为 `SidebarInset` 配 `workspaceAreaProps("bots", 1)`，页眉用 `WorkspacePageHeader electron={isElectron}`。尊重主侧栏现有开合，只折叠 Bot 目录。                                                               |
 
 ### 组件职责
 
@@ -45,11 +45,11 @@
 
 `BotThreadBannerSlot({ refKey: ScopedThreadRef | null })` 用环境与线程双键读取已核验绑定。通过门控才渲染具名区域，默认高约 36px、左右跟随聊天边距，底部分隔线。左起为角色图标、名称、角色徽标、信任文案，右端两个轻量按钮「查看 Bot 详情」「记忆」分别直达配置和核心文件。窄屏让名称截断并保留可访问全称，信任文案和操作可换第二行。识别条在正常文档流内，不遮消息、下拉菜单或输入区。
 
-| 当前服务端绑定 | 文案与动作 |
-| --- | --- |
-| 常驻 Home Chat（`home`）且 `callerTrust === "owner_direct"` | 「直聊 · 核心记忆可写」。解释为该对话的 Bot 权限，独立检查人类编辑权限。 |
-| `delegated_run` 且 `callerTrust === "delegated"` | 「委托任务 · 核心记忆只读」。可看执行来源，不能将此线程当成 Home Chat。 |
-| `project_task` 且 `callerTrust === "delegated"` | 「项目任务 · 核心记忆只读」，附绑定项目名。工程任务进入自己的项目线程。 |
+| 当前服务端绑定                                                     | 文案与动作                                                                              |
+| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
+| 常驻 Home Chat（`home`）且 `callerTrust === "owner_direct"`        | 「直聊 · 核心记忆可写」。解释为该对话的 Bot 权限，独立检查人类编辑权限。                |
+| `delegated_run` 且 `callerTrust === "delegated"`                   | 「委托任务 · 核心记忆只读」。可看执行来源，不能将此线程当成 Home Chat。                 |
+| `project_task` 且 `callerTrust === "delegated"`                    | 「项目任务 · 核心记忆只读」，附绑定项目名。工程任务进入自己的项目线程。                 |
 | 未绑定、草稿、缺引用、尚未核验、绑定与信任矛盾、撤权、断线或旧服务 | 返回 `null`。普通线程 **0 个 DOM 节点**，无空容器、分隔线、占位高度、专用流或记忆请求。 |
 
 绑定只能由服务端认定，禁止按标题、项目名、线程父子关系、发信人或 URL 猜测。用户旁观委托或介入项目任务均不升级信任。绑定失败回滚或目标删除后立即撤条。每个可见聊天列独立按自身引用判定，主聊、嵌入侧聊和弹出窗口不串用。重组件导入失败仅隐藏此槽，不使聊天刷新或崩溃。
@@ -81,12 +81,12 @@ Bots / Colab 专家                         环境 [本机 ▾]   [新建 Bot]
 
 根节点全高，内部列用 `min-h-0 min-w-0`。外层不滚动，目录和详情各自滚动，警报不随页签滚走。以工作台内容盒宽度而非屏幕型号分档。断点只改变呈现，保留选中项、筛选、草稿和已加载的审计页。
 
-| 可用宽度 | 目录与详情 | 页眉和交互 |
-| --- | --- | --- |
-| ≥ 1024px | 目录 272px，右侧占余宽。配置表单最大 760px，记忆和审计可铺满。 | 面包屑左对齐，环境、刷新、新建靠右。审批理由和按钮并排，过长时按钮换行。 |
-| 760–1023px | 目录 232px，可收起，收起后在详情标题旁保留「显示 Bot 列表」。 | 缩短辅助文案，审批动作另起一行。表单采用纵向标签。 |
-| 520–759px | 单栏详情，目录由「Bot 列表」打开 `Sheet`。无目标时优先完整目录。 | 选择后关闭目录、聚焦详情标题，关闭未选择时焦点回触发器。 |
-| 320–519px | 列表与详情分级切换，详情有「返回列表」。审计表改纵向条目，编辑器单栏。 | 页签短名「配置」「记忆」「审计」，读屏名保留全称。新建可缩为带文字提示的图标，审批按钮上下排列。 |
+| 可用宽度   | 目录与详情                                                             | 页眉和交互                                                                                       |
+| ---------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| ≥ 1024px   | 目录 272px，右侧占余宽。配置表单最大 760px，记忆和审计可铺满。         | 面包屑左对齐，环境、刷新、新建靠右。审批理由和按钮并排，过长时按钮换行。                         |
+| 760–1023px | 目录 232px，可收起，收起后在详情标题旁保留「显示 Bot 列表」。          | 缩短辅助文案，审批动作另起一行。表单采用纵向标签。                                               |
+| 520–759px  | 单栏详情，目录由「Bot 列表」打开 `Sheet`。无目标时优先完整目录。       | 选择后关闭目录、聚焦详情标题，关闭未选择时焦点回触发器。                                         |
+| 320–519px  | 列表与详情分级切换，详情有「返回列表」。审计表改纵向条目，编辑器单栏。 | 页签短名「配置」「记忆」「审计」，读屏名保留全称。新建可缩为带文字提示的图标，审批按钮上下排列。 |
 
 短窗口将待审区限制在可用高度的约三分之一，标题与数量始终露出，长理由和操作可在区内滚动到达。页签与文件选择互不遮挡。200% 缩放、长路径、长翻译均不得导致页面横向滚动，标识允许断行，代码仅在编辑面内部横滚。
 
@@ -96,11 +96,11 @@ Bots / Colab 专家                         环境 [本机 ▾]   [新建 Bot]
 
 搜索框与「新建 Bot」入口始终可达。检索当前环境的名称、`slug`、项目名、能力描述和 MCP 名称，忽略首尾空白及大小写。保留三组顺序与匹配数。搜索不改选中对象、不筛掉审批，不触发网络查询。无匹配时给「清除搜索」，不能把搜索空态误判为没有秘书。
 
-| 分组 | 行信息与快捷动作 | 边界 |
-| --- | --- | --- |
-| 总控秘书 | 秘书图标、名称、「在线／离线／状态未知」和「直聊」。 | 每环境全局唯一。仅在完整目录成功且确认缺失时提供「初始化秘书」，显式调用 `bot.ensureSecretary`，并发创建取服务端返回的同一对象。在线指环境已连通且秘书可用，不表示模型正在运行。停用单列显示。 |
-| 项目 Bot | 按真实项目分组，项目名、Bot 名、当前活跃任务数、「直聊」。组头和未绑定项目旁的「新建项目 Bot」预选项目。 | 按 `ProjectId` 区分同名项目，显示必要路径后缀。活跃数为服务端全量排队与运行中之和，未知用「—」。项目已移除时标「项目不可用」，保留审计，不改绑到其他项目。 |
-| 专业 Bot | 专家图标、名称、能力摘要、MCP 总数和「独占 N」标签、启停 `Switch`。 | 启用的专家向项目会话提供名称、`slug` 和简介。停用后从可调用目录移出，仍能在此管理、查看历史或重新启用。 |
+| 分组     | 行信息与快捷动作                                                                                         | 边界                                                                                                                                                                                           |
+| -------- | -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 总控秘书 | 秘书图标、名称、「在线／离线／状态未知」和「直聊」。                                                     | 每环境全局唯一。仅在完整目录成功且确认缺失时提供「初始化秘书」，显式调用 `bot.ensureSecretary`，并发创建取服务端返回的同一对象。在线指环境已连通且秘书可用，不表示模型正在运行。停用单列显示。 |
+| 项目 Bot | 按真实项目分组，项目名、Bot 名、当前活跃任务数、「直聊」。组头和未绑定项目旁的「新建项目 Bot」预选项目。 | 按 `ProjectId` 区分同名项目，显示必要路径后缀。活跃数为服务端全量排队与运行中之和，未知用「—」。项目已移除时标「项目不可用」，保留审计，不改绑到其他项目。                                     |
+| 专业 Bot | 专家图标、名称、能力摘要、MCP 总数和「独占 N」标签、启停 `Switch`。                                      | 启用的专家向项目会话提供名称、`slug` 和简介。停用后从可调用目录移出，仍能在此管理、查看历史或重新启用。                                                                                        |
 
 每行选择区与直聊、开关并列，禁止交互控件嵌套。选中行有左侧标记与 `aria-current`。开关单击只修改启用字段，等待期间该 Bot 两处开关同步禁用，失败恢复服务器值并给原因。配置存在未保存的启停修改时要求先保存或放弃。启停不承诺中止已启动任务。
 
@@ -121,14 +121,14 @@ Bots / Colab 专家                         环境 [本机 ▾]   [新建 Bot]
 
 ### 5.1 配置与对话 · `BotConfigTab`
 
-| 区块 | 展示和提交规则 |
-| --- | --- |
-| 对话 | 首屏主按钮「打开 Home Chat」调用 `bot.openHomeThread`，从回执获取该环境的常驻线程，重复点击合并。项目 Bot 使用绑定项目，秘书与专家由服务端选择托管工作区。无法启动时给原因与重试，不切到普通线程。若无启动权限但已知且允许查看既有线程，可提供只读查看链接。 |
-| 身份 | 名称、`slug`、一句话能力描述、启停开关。创建后角色、绑定项目与 `slug` 只读。创建时 `slug` 为 2–32 个小写字母、数字或连字符，首字符不能是连字符。名称去空白后必填，描述可选，短名冲突保留输入并定位字段。专业 Bot 标明哪些字段会出现在其他项目的可调用目录。 |
-| 模型与选项 | 参照 [CrewModelPicker.tsx](../../apps/web/src/components/crew/CrewModelPicker.tsx) 43–131 的 `ProviderModelPicker` 和 `TraitsPicker` 组合，使用当前环境实例、模型与选项组成 `ModelSelection`。切模型清理不兼容选项。提供方不可用时保留原值及原因，不自动替换。 |
-| 运行模式 | `runtimeMode` 使用 [RuntimeMode](../../packages/contracts/src/providerPolicy.ts) 的 `approval-required`、`auto-accept-edits`、`auto`、`full-access`，显示本地化名称与授权影响。只允许实例和策略支持的档位，模板不自动提升权限。 |
-| MCP 挂载 | 复用下述 `BotMcpList`，显示名称、连接状态、挂载与独占选择。空目录和读取失败分开显示，不在失败时提交空列表。 |
-| 保存与危险操作 | 「保存配置」仅提交允许修改的差异，保存前允许「撤销更改」。提示改动对后续运行生效，已有运行以审计记录为准。底部独立分隔「删除此 Bot」，按第 4 节处理。 |
+| 区块           | 展示和提交规则                                                                                                                                                                                                                                                 |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 对话           | 首屏主按钮「打开 Home Chat」调用 `bot.openHomeThread`，从回执获取该环境的常驻线程，重复点击合并。项目 Bot 使用绑定项目，秘书与专家由服务端选择托管工作区。无法启动时给原因与重试，不切到普通线程。若无启动权限但已知且允许查看既有线程，可提供只读查看链接。   |
+| 身份           | 名称、`slug`、一句话能力描述、启停开关。创建后角色、绑定项目与 `slug` 只读。创建时 `slug` 为 2–32 个小写字母、数字或连字符，首字符不能是连字符。名称去空白后必填，描述可选，短名冲突保留输入并定位字段。专业 Bot 标明哪些字段会出现在其他项目的可调用目录。    |
+| 模型与选项     | 参照 [CrewModelPicker.tsx](../../apps/web/src/components/crew/CrewModelPicker.tsx) 43–131 的 `ProviderModelPicker` 和 `TraitsPicker` 组合，使用当前环境实例、模型与选项组成 `ModelSelection`。切模型清理不兼容选项。提供方不可用时保留原值及原因，不自动替换。 |
+| 运行模式       | `runtimeMode` 使用 [RuntimeMode](../../packages/contracts/src/providerPolicy.ts) 的 `approval-required`、`auto-accept-edits`、`auto`、`full-access`，显示本地化名称与授权影响。只允许实例和策略支持的档位，模板不自动提升权限。                                |
+| MCP 挂载       | 复用下述 `BotMcpList`，显示名称、连接状态、挂载与独占选择。空目录和读取失败分开显示，不在失败时提交空列表。                                                                                                                                                    |
+| 保存与危险操作 | 「保存配置」仅提交允许修改的差异，保存前允许「撤销更改」。提示改动对后续运行生效，已有运行以审计记录为准。底部独立分隔「删除此 Bot」，按第 4 节处理。                                                                                                          |
 
 **MCP 的可见性**。每台服务器一行，挂载选择旁提供「独占模式（在普通项目会话中隐藏）」复选框。仅专业 Bot 且已挂载时可选，其他情况显示禁用原因。`exclusiveMcpServers` 必须是挂载集合的子集，取消挂载同时清除对应独占选择，提交前列出将改变可见性的服务器。解释「独占后，普通项目会话默认看不到这台服务器。此专家可使用它。用户仍可在单个线程显式开启。」遵循线程 `toolOverrides` 例外。显示其他 Bot 已有归属或冲突，按服务端策略处理，不默认抢占。取消独占、停用或删除后刷新实际可见性，避免错误承诺全局已恢复。只展示服务器标识和状态，不显示凭据。
 
@@ -136,11 +136,11 @@ Bots / Colab 专家                         环境 [本机 ▾]   [新建 Bot]
 
 方案 A 将人格、核心记忆、通用经验物理分开。导航项同时给中文用途、准确文件名和单文件脏标记。只用契约枚举寻址，不接受用户路径或直接操作本地磁盘。
 
-| 文件 | 说明与身份限制 |
-| --- | --- |
-| `SOUL.md` | 「身份边界」，上限 8 KB。描述职责、行为和禁止事项。授权的人类可在工作台编辑，Bot 仅在用户直聊时可改。委托和项目任务均只读。 |
-| `CORE_MEMORY.md` | 「核心记忆」，上限 32 KB。文件名旁常驻锁形图标和醒目徽标 **「仅用户直聊可写 · 委托运行期间只读」**。补充「此限制针对 Bot。你可凭工作台编辑权限手动保存。」 |
-| `LEARNINGS.md` | 「实用经验」。标注 **「委托任务中允许极克制追加通用经验」**。仅追加跨任务可复用技巧，禁止业务细节、一次性代码或密钥。Bot 单条追加最多 600 字，服务端附时间戳，文件上限 32 KB。人类整文件编辑按独立权限和文件总量校验。 |
+| 文件             | 说明与身份限制                                                                                                                                                                                                         |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SOUL.md`        | 「身份边界」，上限 8 KB。描述职责、行为和禁止事项。授权的人类可在工作台编辑，Bot 仅在用户直聊时可改。委托和项目任务均只读。                                                                                            |
+| `CORE_MEMORY.md` | 「核心记忆」，上限 32 KB。文件名旁常驻锁形图标和醒目徽标 **「仅用户直聊可写 · 委托运行期间只读」**。补充「此限制针对 Bot。你可凭工作台编辑权限手动保存。」                                                             |
+| `LEARNINGS.md`   | 「实用经验」。标注 **「委托任务中允许极克制追加通用经验」**。仅追加跨任务可复用技巧，禁止业务细节、一次性代码或密钥。Bot 单条追加最多 600 字，服务端附时间戳，文件上限 32 KB。人类整文件编辑按独立权限和文件总量校验。 |
 
 **编辑**。用 `Textarea` 或有明确编辑器语义的纯文本表面，保留 Markdown 原文、不渲染 HTML。默认只显示当前文件。详情可用宽度 ≥ 840px 时可「分栏」，右栏先选另一文件，两栏各有文件选择、计数、保存与关闭分栏动作，同一文件只存在一份草稿。收窄保留最后聚焦文件，另一份草稿和光标位置保留。双栏用两个具名区域，不给可见内容加 `aria-hidden`。
 
@@ -152,13 +152,13 @@ Bots / Colab 专家                         环境 [本机 ▾]   [新建 Bot]
 
 按 `bot.listRuns` 分页呈现 `bot_runs`，最新在前，按运行 ID 去重。每条含开始时间、调用方身份徽标与可见名称（用户、秘书、项目 Bot、专业 Bot、普通会话）、任务摘要、状态、结果预览和「打开执行线程」。展开显示完整可读摘要、结束时间和失败原因，长文本可换行，按纯文本处理。执行线程用记录中的线程引用，严禁回退到 Home Chat。线程尚未分配、已删除或无权访问给出准确原因。
 
-| 状态 | 徽标与结果 |
-| --- | --- |
-| `queued` | `secondary`「排队中」，结果位「等待执行」。 |
-| `running` | `info`「运行中」，显示已有预览或「尚无结果」，不用旋转图形。 |
-| `completed` | `success`「已完成」，显示摘要，空结果显示「无返回内容」。 |
-| `failed` | `error`「失败」，给经脱敏的错误与可用的执行链接。 |
-| `cancelled` | `outline`「已取消」，保留已有片段并标明未完成。 |
+| 状态        | 徽标与结果                                                   |
+| ----------- | ------------------------------------------------------------ |
+| `queued`    | `secondary`「排队中」，结果位「等待执行」。                  |
+| `running`   | `info`「运行中」，显示已有预览或「尚无结果」，不用旋转图形。 |
+| `completed` | `success`「已完成」，显示摘要，空结果显示「无返回内容」。    |
+| `failed`    | `error`「失败」，给经脱敏的错误与可用的执行链接。            |
+| `cancelled` | `outline`「已取消」，保留已有片段并标明未完成。              |
 
 首次无记录显示「还没有运行记录」及直聊入口。翻页用「加载更早记录」，失败原位重试，不清空既有行。订阅按 ID 更新当前记录并同步目录计数，终态不被旧事件退回运行中。翻看历史时新记录只提示「有新运行」，不抢滚动位置。审计页不提供重放、递归委托或修改历史的动作。
 
@@ -166,12 +166,12 @@ Bots / Colab 专家                         环境 [本机 ▾]   [新建 Bot]
 
 使用 `Dialog`，桌面居中、窄屏沿用原语的移动呈现。标题「新建 Bot」，正文可独立滚动，底部「取消」「创建 Bot」。先选角色与模板，再填身份、项目、模型、运行模式和 MCP。取消恢复触发器焦点，已有改动须确认放弃，失败保留表单。
 
-| 模板 | 预填与检查 |
-| --- | --- |
-| Colab 专家 Bot | 专业 Bot，预填实验与笔记本能力，建议匹配当前环境的 Colab MCP。 |
-| Google Drive 专家 Bot | 专业 Bot，预填云端文件能力，建议匹配 Google Drive MCP。 |
-| 项目经理 Bot | 项目 Bot，预填任务拆解与跟进能力，要求选项目。 |
-| 空白自定义 | 保留当前角色，不预填敏感内容、权限或服务器。 |
+| 模板                  | 预填与检查                                                     |
+| --------------------- | -------------------------------------------------------------- |
+| Colab 专家 Bot        | 专业 Bot，预填实验与笔记本能力，建议匹配当前环境的 Colab MCP。 |
+| Google Drive 专家 Bot | 专业 Bot，预填云端文件能力，建议匹配 Google Drive MCP。        |
+| 项目经理 Bot          | 项目 Bot，预填任务拆解与跟进能力，要求选项目。                 |
+| 空白自定义            | 保留当前角色，不预填敏感内容、权限或服务器。                   |
 
 - 模板是本地建议，使用者确认后才挂载，独占默认关闭。缺少匹配项可手动选择，不安装服务或创建凭据。切换模板不覆盖已手改字段，角色改变清理不适用的项目或独占设置并提示。
 - 项目角色打开当前环境已有 T3 项目下拉；按真实 `ProjectId` 校验。已绑定项目显示「已有〈名称〉」并禁选，旁边提供「查看已有 Bot」。没有可选项目时说明原因。并发冲突后刷新项目与绑定列表并保留其他字段。
@@ -183,13 +183,13 @@ Bots / Colab 专家                         环境 [本机 ▾]   [新建 Bot]
 
 遵照 [Crew 状态实现](../../apps/web/src/components/crew/state.ts) 46–100、179–269、276–444、487–533。使用 `connectionAtomRuntime` 和现成的环境工厂，所有调用形如 `{ environmentId, input }`。下表按用途覆盖 **13 个** WS RPC。方法来自 Bot 技术规格约定，字段需求见下一节，尚未落地的返回形状不可当成现有 API。
 
-| 方式 | 方法 | 消费者和更新 |
-| --- | --- | --- |
-| `createEnvironmentRpcQueryAtomFamily` | `bot.list`、`bot.get` | 目录轻量摘要、当前详情或按线程识别。按需查询，禁止遍历每个 Bot 的运行历史来识别线程。 |
-| 同上 | `bot.memoryRead`、`bot.listRuns`、`bot.listDeleteApprovals` | 文件按需读、审计分页、审批列表由侧栏与工作台共享。敏感查询先过对应读权限。 |
-| `createEnvironmentRpcCommand` | `bot.ensureSecretary`、`bot.create`、`bot.update`、`bot.openHomeThread` | 初始化、创建、保存含启停、打开常驻对话。回执定向更新目录、详情和绑定。 |
-| 同上 | `bot.memoryWrite`、`bot.resolveDeleteApproval`、`bot.delete` | 单文件条件保存、审批决定、人类直删。分开授权，绝不以一个通用写权限代替全部。 |
-| `createEnvironmentSubscriptionAtomFamily` | `bot.subscribe` | 同环境共享一条流。订阅事件用于合并摘要或定向失效已挂载查询。 |
+| 方式                                      | 方法                                                                    | 消费者和更新                                                                          |
+| ----------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `createEnvironmentRpcQueryAtomFamily`     | `bot.list`、`bot.get`                                                   | 目录轻量摘要、当前详情或按线程识别。按需查询，禁止遍历每个 Bot 的运行历史来识别线程。 |
+| 同上                                      | `bot.memoryRead`、`bot.listRuns`、`bot.listDeleteApprovals`             | 文件按需读、审计分页、审批列表由侧栏与工作台共享。敏感查询先过对应读权限。            |
+| `createEnvironmentRpcCommand`             | `bot.ensureSecretary`、`bot.create`、`bot.update`、`bot.openHomeThread` | 初始化、创建、保存含启停、打开常驻对话。回执定向更新目录、详情和绑定。                |
+| 同上                                      | `bot.memoryWrite`、`bot.resolveDeleteApproval`、`bot.delete`            | 单文件条件保存、审批决定、人类直删。分开授权，绝不以一个通用写权限代替全部。          |
+| `createEnvironmentSubscriptionAtomFamily` | `bot.subscribe`                                                         | 同环境共享一条流。订阅事件用于合并摘要或定向失效已挂载查询。                          |
 
 - 技术规格以 `AuthOrchestrationReadScope` 保护查询及订阅，七个变更方法用 `AuthOrchestrationOperateScope`。查询工厂只接受未列为 `ClientGuardedRpcTag` 的一元读取。服务端按方法鉴权，前端先用 `useEnvironmentScope` 或会话选择器检查相应读取范围。若某项敏感读取在契约中列为受保护方法，也须经命令工厂与 `permissionAtom` 授权，禁止用断言绕过。
 - 所有写方法必须由契约纳入 `CLIENT_GUARDED_RPC_SCOPES`。渲染时读取 `command.permissionAtom(environmentId)`，事件提交时从同一注册表再验连接、当前身份、方法权限和目标版本，通过 `useAtomCommand` 执行。只有获授权的人类 UI 能作审批决定。服务端始终最终裁决，MCP、计划任务或 Bot 不能代替人类批准。
@@ -199,14 +199,14 @@ Bots / Colab 专家                         环境 [本机 ▾]   [新建 Bot]
 
 对应[技术规格第 7、8 节](./BOT_SPEC.md)中的契约草案。以 `packages/contracts/src/bot/*` 实施后的 Schema 为准。下列需求均使用已有 13 个方法。
 
-| 场景 | 需要的契约与降级 |
-| --- | --- |
-| 快速识别 | 已有当前会话的可信 `BotSnapshot.bindings` 和 `bots` 时按线程索引。否则用 `bot.get({ kind: "thread", threadId })` 取 `BotThreadLookup`，`binding: null` 表示普通线程。核对线程与 Bot ID，读取 `bindingKind` 和 `callerTrust`。有 `permissions` 时同时核对 `canWriteCoreMemory`，冲突不显示可写。 |
-| 目录和配置 | `bot.list({ includeDisabled: true })` 读取 `BotListEntry.bot`、`activeRunCount`、`pendingApprovalCount`。详情使用 `bot.get({ kind: "bot", botId })`。从 `boundProjectId`、`homeThreadId`、`mcpServers` 和 `exclusiveMcpServers` 派生展示。项目、提供方与 MCP 资源均取自当前环境。 |
-| 人类审批 | `bot.listDeleteApprovals({ status: "pending" })` 取 `approval`、`targetBot`、`impact`。直删重读 `BotDetail.deleteImpact`，由 `BotDeleteImpact` 提供绑定数、运行数和文件规模。只展示相对目录 `bots/<botId>/`。审批检查回执 `approval.status` 与 `deletedBotId`，直删检查 `deleted` 与 `botId`。需服务端保证成功意味着清理完成，否则要单列清理异常。 |
-| 记忆 | `BotMemoryDocument` 提供 `content`、`bytes`、`writable` 与 `revision`。即使协议允许省略，工作台也必须将读取的 `revision` 原样传给 `baseRevision`。`memory_conflict` 进入比较流程。`memory.updated` 比对 `memoryRevision`，不推送正文。 |
-| 运行 | `bot.listRuns({ botId, limit, before })` 返回运行数组。按 `callerKind`、`callerBotId`、`callerThreadId` 解析可见来源，显示 `task`、`status`、`resultPreview`、`error` 和时间。跳转使用执行记录的 `threadId`。需定义 `before` 的稳定排序及同时间戳边界，不能凭本地时钟推断。 |
-| 实时同步 | `bot.subscribe({})` 首帧为 `snapshot`，后续 `bot.updated`、`bot.deleted`、`run.updated`、`deleteApproval.updated`、`memory.updated` 按 `revision` 归并。审批变化重新拉取影响，运行变化刷新计数，删除时清理关联索引。进程重启后以新会话快照重置版本。 |
+| 场景       | 需要的契约与降级                                                                                                                                                                                                                                                                                                                                   |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 快速识别   | 已有当前会话的可信 `BotSnapshot.bindings` 和 `bots` 时按线程索引。否则用 `bot.get({ kind: "thread", threadId })` 取 `BotThreadLookup`，`binding: null` 表示普通线程。核对线程与 Bot ID，读取 `bindingKind` 和 `callerTrust`。有 `permissions` 时同时核对 `canWriteCoreMemory`，冲突不显示可写。                                                    |
+| 目录和配置 | `bot.list({ includeDisabled: true })` 读取 `BotListEntry.bot`、`activeRunCount`、`pendingApprovalCount`。详情使用 `bot.get({ kind: "bot", botId })`。从 `boundProjectId`、`homeThreadId`、`mcpServers` 和 `exclusiveMcpServers` 派生展示。项目、提供方与 MCP 资源均取自当前环境。                                                                  |
+| 人类审批   | `bot.listDeleteApprovals({ status: "pending" })` 取 `approval`、`targetBot`、`impact`。直删重读 `BotDetail.deleteImpact`，由 `BotDeleteImpact` 提供绑定数、运行数和文件规模。只展示相对目录 `bots/<botId>/`。审批检查回执 `approval.status` 与 `deletedBotId`，直删检查 `deleted` 与 `botId`。需服务端保证成功意味着清理完成，否则要单列清理异常。 |
+| 记忆       | `BotMemoryDocument` 提供 `content`、`bytes`、`writable` 与 `revision`。即使协议允许省略，工作台也必须将读取的 `revision` 原样传给 `baseRevision`。`memory_conflict` 进入比较流程。`memory.updated` 比对 `memoryRevision`，不推送正文。                                                                                                             |
+| 运行       | `bot.listRuns({ botId, limit, before })` 返回运行数组。按 `callerKind`、`callerBotId`、`callerThreadId` 解析可见来源，显示 `task`、`status`、`resultPreview`、`error` 和时间。跳转使用执行记录的 `threadId`。需定义 `before` 的稳定排序及同时间戳边界，不能凭本地时钟推断。                                                                        |
+| 实时同步   | `bot.subscribe({})` 首帧为 `snapshot`，后续 `bot.updated`、`bot.deleted`、`run.updated`、`deleteApproval.updated`、`memory.updated` 按 `revision` 归并。审批变化重新拉取影响，运行变化刷新计数，删除时清理关联索引。进程重启后以新会话快照重置版本。                                                                                               |
 
 **待后端配合的边界**。草案中的订阅首帧含全量运行、绑定和审批。仅在客户端筛选不能降低传输量。建议在同一订阅内提供只含待审计数及变化的轻量投影，侧栏单独存在时使用，进入详情再切换完整流。投影尚不可用时共用一条现有流，侧栏只保留必要摘要，按环境记录首帧字节数。若采用分流投影，须按实际投递范围定义连续序号或显式重同步信号。还需保证新建、回滚和移除线程绑定会触发可识别的失效通知，例如随 `bot.updated` 或 `run.updated` 重新核验相关活跃线程。若快照缺项且目标刚启动，按线程补查一次，不从任务标题推断。
 
@@ -235,12 +235,12 @@ Bots / Colab 专家                         环境 [本机 ▾]   [新建 Bot]
 M3 6H13V7H14V9H15V12H14V13H13V14H3V13H2V12H1V9H2V7H3ZM4 8H6V11H4ZM10 8H12V11H10ZM6 12H10V13H6Z
 ```
 
-| 导出 | 顶部剪影与路径 | 浅色前景 / 深色前景 | 参考对比度（浅 / 深） |
-| --- | --- | --- | --- |
-| `BotOverviewIcon` | 上述独立完整路径，侧栏与命令面板共用 | `#334155` / `#E2E8F0` | 10.35 / 14.37 |
-| `SecretaryBotIcon` | 三峰冠 `M3 1H5V3H7V1H9V3H11V1H13V5H3Z` | `#92400E` / `#FCD34D` | 7.09 / 12.29 |
-| `ProjectBotIcon` | 文件夹标签 `M2 2H7V3H14V5H2Z` | `#075985` / `#7DD3FC` | 7.56 / 10.63 |
-| `SpecialistBotIcon` | 四向星标 `M7 1H9V2H10V3H12V4H10V5H9V6H7V5H6V4H4V3H6V2H7Z` | `#6B21A8` / `#D8B4FE` | 8.72 / 10.02 |
+| 导出                | 顶部剪影与路径                                            | 浅色前景 / 深色前景   | 参考对比度（浅 / 深） |
+| ------------------- | --------------------------------------------------------- | --------------------- | --------------------- |
+| `BotOverviewIcon`   | 上述独立完整路径，侧栏与命令面板共用                      | `#334155` / `#E2E8F0` | 10.35 / 14.37         |
+| `SecretaryBotIcon`  | 三峰冠 `M3 1H5V3H7V1H9V3H11V1H13V5H3Z`                    | `#92400E` / `#FCD34D` | 7.09 / 12.29          |
+| `ProjectBotIcon`    | 文件夹标签 `M2 2H7V3H14V5H2Z`                             | `#075985` / `#7DD3FC` | 7.56 / 10.63          |
+| `SpecialistBotIcon` | 四向星标 `M7 1H9V2H10V3H12V4H10V5H9V6H7V5H6V4H4V3H6V2H7Z` | `#6B21A8` / `#D8B4FE` | 8.72 / 10.02          |
 
 参考值按 sRGB 相对亮度对 `#FFFFFF` 与 `#18181B` 计算。默认 16px，目录 16px、详情 24px、空态 32px。允许宿主已有尺寸与前景，尤其是命令面板和侧栏，实测默认、悬停、选中和高对比模式均须 ≥ 3:1。主题自定义时选择可辨识的语义前景，强制颜色模式跟随系统。相邻文字或有名按钮中的 SVG 隐藏于读屏树，独立图形才用 `role="img"` 和本地化名称。角标放在按钮外观层，不改图标路径。无动画、渐变、滤镜、外链、脚本或重复 DOM ID。**单个完整 SVG 最大使用状态序列化后 UTF-8 严格小于 1024 B**，按未压缩 `outerHTML` 测量，不能只量路径。
 
@@ -250,15 +250,15 @@ M3 6H13V7H14V9H15V12H14V13H13V14H3V13H2V12H1V9H2V7H3ZM4 8H6V11H4ZM10 8H12V11H10Z
 
 ### 9.1 `components/bot/state.test.ts`
 
-| 用例 | 关键断言 |
-| --- | --- |
-| 会话隔离与订阅释放 | 同一环境挂载侧栏、页、弹出窗口，流峰值为 1，最后卸载归零。两个环境有相同 Bot、线程、审批 ID 时不会串数。断线重连后旧传输的快照、回执无效。 |
-| 绑定与信任 | 覆盖三种合法组合、空绑定、信任矛盾、启动回滚、删除与撤权。只有服务端核验的 `home + owner_direct` 可显示核心可写。普通消息增长不增加发现请求。 |
-| 权限与旧服务 | 读权缺失不查，操作权缺失或点击前撤回不发命令。未知订阅方法仅影响该会话，重连可恢复。服务端 `permission_denied` 不产生伪成功。 |
-| 流归并与分页 | 首帧前、重复、乱序、缺口、断流、重同步和迟到分页逐项验证。审批按 ID 去重，运行终态不回退，活动数不受审计翻页影响。 |
-| 删除互斥 | 同目标确认、拒绝、直删互斥。决策和删除事件反序到达不重复扣数。结果不明只重读，不自动重试删除。 |
-| 文件并发 | 三文件脏稿隔离，中文与表情按 UTF-8 校验边界。远端追加、冲突与旧回执不会覆盖新输入，撤销读权回收内容。 |
-| 创建与更新 | 秘书并发初始化、项目冲突、`slug` 冲突、模板切换清理绑定、独占集合约束、开关失败恢复与同一 Home Chat 防重。 |
+| 用例               | 关键断言                                                                                                                                      |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| 会话隔离与订阅释放 | 同一环境挂载侧栏、页、弹出窗口，流峰值为 1，最后卸载归零。两个环境有相同 Bot、线程、审批 ID 时不会串数。断线重连后旧传输的快照、回执无效。    |
+| 绑定与信任         | 覆盖三种合法组合、空绑定、信任矛盾、启动回滚、删除与撤权。只有服务端核验的 `home + owner_direct` 可显示核心可写。普通消息增长不增加发现请求。 |
+| 权限与旧服务       | 读权缺失不查，操作权缺失或点击前撤回不发命令。未知订阅方法仅影响该会话，重连可恢复。服务端 `permission_denied` 不产生伪成功。                 |
+| 流归并与分页       | 首帧前、重复、乱序、缺口、断流、重同步和迟到分页逐项验证。审批按 ID 去重，运行终态不回退，活动数不受审计翻页影响。                            |
+| 删除互斥           | 同目标确认、拒绝、直删互斥。决策和删除事件反序到达不重复扣数。结果不明只重读，不自动重试删除。                                                |
+| 文件并发           | 三文件脏稿隔离，中文与表情按 UTF-8 校验边界。远端追加、冲突与旧回执不会覆盖新输入，撤销读权回收内容。                                         |
+| 创建与更新         | 秘书并发初始化、项目冲突、`slug` 冲突、模板切换清理绑定、独占集合约束、开关失败恢复与同一 Home Chat 防重。                                    |
 
 ### 9.2 `components/bot/BotPage.browser.test.tsx`
 

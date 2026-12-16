@@ -64,7 +64,7 @@ export const makeRegistry = (): BotRegistryShape => {
 };
 
 /** Rebuilds the in-memory index from `bot.sqlite` once at startup. */
-export const load = Effect.fn("BotRegistry.load")(function* (
+const load = Effect.fn("BotRegistry.load")(function* (
   registry: BotRegistryShape,
   store: BotStore.BotStore["Service"],
 ) {

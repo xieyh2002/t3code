@@ -1692,7 +1692,7 @@ export const layerTools = Layer.mergeAll(
 /** Crew is deliberately outside `layerTools`: the agent context budget never measures it. */
 export const layerCrewRegistration = toolkitRegistration(CrewToolkit, CrewHandlers.layer);
 /** Bot 同样在 `layerTools` 之外，`AgentContextBudget.test.ts` 不测量它。 */
-export const layerBotRegistration = toolkitRegistration(BotToolkit, BotHandlers.layer);
+const layerBotRegistration = toolkitRegistration(BotToolkit, BotHandlers.layer);
 
 const enabledWhenFallbackClient = {
   protocolVersion: "2025-06-18",

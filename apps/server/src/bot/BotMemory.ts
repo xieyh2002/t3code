@@ -26,14 +26,14 @@ const FILE_NAMES: Readonly<Record<BotMemoryFile, string>> = {
   learnings: "LEARNINGS.md",
 };
 
-export const MEMORY_LIMITS: Readonly<Record<BotMemoryFile, number>> = {
+const MEMORY_LIMITS: Readonly<Record<BotMemoryFile, number>> = {
   soul: 8 * 1024,
   core_memory: 32 * 1024,
   learnings: 32 * 1024,
 };
 
 /** 单条实用经验上限（按 Unicode 字符计）。 */
-export const LEARNING_MAX_CHARS = 600;
+const LEARNING_MAX_CHARS = 600;
 
 const BOT_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/;
 

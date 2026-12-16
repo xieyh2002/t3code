@@ -38,10 +38,10 @@ import * as BotService from "./BotService.ts";
 import * as BotStore from "./BotStore.ts";
 import { stub } from "../crew/testkit.ts";
 
-export const PROJECT = ProjectId.make("project:1");
-export const SCRATCH = ProjectId.make("project:scratch");
+const PROJECT = ProjectId.make("project:1");
+const SCRATCH = ProjectId.make("project:scratch");
 export const PROVIDER = "claude" as ProviderInstanceId;
-export const MODEL = {
+const MODEL = {
   instanceId: PROVIDER,
   model: "claude-sonnet-5-5",
   options: [],
@@ -262,7 +262,7 @@ export const withHarness = <A, E>(
     }),
   ).pipe(Effect.provide(NodeServices.layer));
 
-export const slug = (value: string) => value as BotSlug;
+const slug = (value: string) => value as BotSlug;
 
 export const createSecretary = (service: BotService.BotService["Service"]) =>
   service.create({

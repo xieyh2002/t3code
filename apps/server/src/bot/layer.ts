@@ -33,6 +33,3 @@ export const layerService = Layer.mergeAll(
   BotService.layer.pipe(Layer.provide(IdAllocator.layer)),
   Layer.effectDiscard(Effect.flatMap(BotReactor.BotReactor, (reactor) => reactor.start())),
 ).pipe(Layer.provideMerge(BotReactor.layer));
-
-/** 完整合并层，供独立测试或单点装配使用。 */
-export const layer = layerService.pipe(Layer.provideMerge(layerRuntime));
