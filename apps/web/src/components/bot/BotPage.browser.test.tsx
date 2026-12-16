@@ -163,6 +163,7 @@ const fixture = Effect.fnUntraced(function* ({
   writable = true,
   refuseMemory = false,
   delayedSnapshot = false,
+  delayedReplacement = false,
   unsupported = false,
   streamDeletion = true,
   empty = false,
@@ -175,6 +176,8 @@ const fixture = Effect.fnUntraced(function* ({
   failFirstOpen = false,
 } = {}) {
   const deadline = Promise.withResolvers<() => void>();
+  const replacementDeadline = Promise.withResolvers<() => void>();
+  let deadlineCount = 0;
   const liveClock = yield* Clock.clockWith(Effect.succeed);
   const clock: Clock.Clock = {
     ...liveClock,
@@ -185,7 +188,7 @@ const fixture = Effect.fnUntraced(function* ({
       Duration.toMillis(duration) === 5_000
         ? Effect.suspend(() => {
             const elapsed = Promise.withResolvers<void>();
-            deadline.resolve(elapsed.resolve);
+            (deadlineCount++ === 0 ? deadline : replacementDeadline).resolve(elapsed.resolve);
             return Effect.promise(() => elapsed.promise);
           })
         : liveClock.sleep(duration),
@@ -205,12 +208,13 @@ const fixture = Effect.fnUntraced(function* ({
   const events = yield* Queue.unbounded<BotStreamEvent | null>();
   const stopped = Promise.withResolvers<void>();
   const firstFrame = Promise.withResolvers<void>();
+  const previousFrame = Promise.withResolvers<void>();
   let preflight: {
     kind: "detail" | "approval";
     started: PromiseWithResolvers<void>;
     resume: PromiseWithResolvers<void>;
   } | null = null;
-  let revision = 1;
+  let revision = delayedReplacement ? 7 : 1;
   let rows = empty
     ? []
     : severalApprovals
@@ -219,6 +223,7 @@ const fixture = Effect.fnUntraced(function* ({
   let deleteApprovals = pending ? (severalApprovals ? [approval, secondApproval] : [approval]) : [];
   let failHistory = history;
   const repairs = Promise.withResolvers<void>();
+  const replacementRetried = Promise.withResolvers<void>();
   const initialSubscription = Promise.withResolvers<void>();
   const taskBindings = [
     projectTask,
@@ -348,23 +353,37 @@ const fixture = Effect.fnUntraced(function* ({
         attempts++;
         if (attempts === 1) initialSubscription.resolve();
         if (attempts === 2) repairs.resolve();
+        if (attempts === 3) replacementRetried.resolve();
         if (unsupported) return Stream.die("Unknown request tag: bot.subscribe");
         subscriptions++;
         peak = Math.max(peak, subscriptions);
+        const replacement = delayedReplacement && attempts > 1;
+        const snapshotRevision = replacement ? 1 : revision;
+        const updates =
+          delayedReplacement && !replacement
+            ? Stream.fromEffect(Effect.promise(() => previousFrame.promise)).pipe(
+                Stream.map(() => ({ ...snapshot, revision: snapshotRevision + 1 })),
+              )
+            : Stream.fromQueue(events).pipe(Stream.takeWhile((event) => event !== null));
         return Stream.concat(
           Stream.fromEffect(
-            (delayedSnapshot ? Effect.promise(() => firstFrame.promise) : Effect.void).pipe(
+            (delayedSnapshot || replacement
+              ? Effect.promise(() => firstFrame.promise)
+              : Effect.void
+            ).pipe(
               Effect.map(
                 () =>
                   ({
                     type: "snapshot",
-                    revision,
+                    revision: snapshotRevision,
                     snapshot: {
                       ...snapshot.snapshot,
-                      revision,
-                      bots: rows,
-                      bindings,
-                      deleteApprovals,
+                      revision: snapshotRevision,
+                      bots: replacement
+                        ? [{ bot: thirdBot, activeRunCount: 0, pendingApprovalCount: 0 }]
+                        : rows,
+                      bindings: replacement ? [] : bindings,
+                      deleteApprovals: replacement ? [] : deleteApprovals,
                       runs: history
                         ? [
                             run,
@@ -381,7 +400,7 @@ const fixture = Effect.fnUntraced(function* ({
               ),
             ),
           ),
-          Stream.fromQueue(events).pipe(Stream.takeWhile((event) => event !== null)),
+          updates,
         ).pipe(
           Stream.ensuring(
             Effect.sync(() => {
@@ -706,9 +725,12 @@ const fixture = Effect.fnUntraced(function* ({
     createRequests,
     updateRequests,
     firstFrame: firstFrame.resolve,
+    previousFrame: previousFrame.resolve,
     firstDeadline: deadline.promise,
+    replacementDeadline: replacementDeadline.promise,
     initialSubscription: initialSubscription.promise,
     repairs: repairs.promise,
+    replacementRetried: replacementRetried.promise,
     endFeed: () => Queue.offerUnsafe(events, null),
     setOnline(online: boolean) {
       registry
@@ -1486,6 +1508,66 @@ it.live("首帧超时只降级当前环境，重试后的迟到快照恢复去�
       await expect.element(screen.getByRole("heading", { name: specialist.name })).toBeVisible();
       await expect.element(ordinary.getByText("Notebook Home")).not.toBeInTheDocument();
       expect(h.stats().attempts).toBe(2);
+      expect(h.stats().peak).toBe(1);
+    });
+  }),
+);
+
+it.live.each([
+  { timeout: false, outcome: "读取新首帧" },
+  { timeout: true, outcome: "无首帧先降级再恢复" },
+])("同一传输在线切换可读身份后$outcome，丢弃旧帧", ({ timeout }) =>
+  Effect.gen(function* () {
+    using h = yield* fixture({
+      tasks: true,
+      pending: false,
+      delayedReplacement: true,
+      controlledClock: true,
+    });
+    yield* Effect.promise(async () => {
+      const { ui } = routed(h.registry, `/${env}/${binding.threadId}`, true);
+      // 使用真实 Bot 文件路由及内存历史。
+      await using screen = await render(ui, { router: false });
+      const oldHeader = screen.getByRole("heading", { name: specialist.name });
+      const sidebar = screen.getByRole("region", { name: "Bots" });
+      const ordinary = screen.getByRole("list", { name: "普通线程测试列表" });
+      const ordinaryThread = ordinary.getByText("Regular thread");
+      const scope = screen.getByTestId("scope-reveal");
+      await expect.element(oldHeader).toBeVisible();
+      await expect.element(ordinaryThread).toBeVisible();
+      await expect.element(scope).toHaveTextContent("false");
+
+      await act(() => {
+        h.setIdentity("bot-fixture-replacement", true);
+      });
+      await h.repairs;
+      await act(() => {
+        h.previousFrame();
+      });
+      await expect.element(oldHeader).not.toBeInTheDocument();
+      await expect.element(sidebar.getByText("Synchronizing Bots…")).toBeVisible();
+      await expect.element(ordinaryThread).not.toBeInTheDocument();
+      await expect.element(scope).toHaveTextContent("false");
+
+      if (timeout) {
+        const expire = await h.replacementDeadline;
+        await act(() => {
+          expire();
+        });
+        await expect.element(sidebar.getByText("Bot status is unavailable.")).toBeVisible();
+        await expect.element(ordinaryThread).toBeVisible();
+        await expect.element(scope).toHaveTextContent("false");
+        await h.replacementRetried;
+      }
+
+      h.firstFrame();
+      await expect
+        .element(sidebar.getByRole("button", { name: `Open Home Chat for ${thirdBot.name}` }))
+        .toBeVisible();
+      await expect.element(oldHeader).not.toBeInTheDocument();
+      await expect.element(ordinary.getByText("Notebook Home")).toBeVisible();
+      await expect.element(scope).toHaveTextContent("true");
+      expect(h.stats().attempts).toBe(timeout ? 3 : 2);
       expect(h.stats().peak).toBe(1);
     });
   }),

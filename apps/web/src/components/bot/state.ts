@@ -349,121 +349,149 @@ const gates = Atom.family(
   (_id: EnvironmentId) => new WeakMap<AtomRegistry.AtomRegistry, Semaphore.Semaphore>(),
 );
 
+type BotReadAuthorization = { identity: BotSession["identity"] };
+
+// Authorization may change while the transport stays open. Each readable identity owns its feed.
+const botReadAuthorization = Atom.family((id: EnvironmentId) =>
+  Atom.make((get) => {
+    const session = get(botSession(id));
+    return session.readable ? { identity: session.identity } : null;
+  }).pipe(
+    Atom.withEquality<BotReadAuthorization | null>(
+      (previous, next) => previous?.identity === next?.identity,
+    ),
+    Atom.setIdleTTL(0),
+  ),
+);
+
 const subscription = createEnvironmentSubscriptionAtomFamily(connectionAtomRuntime, {
   label: "environment-data:bot:subscribe",
   idleTtlMs: 0,
   subscribe: (input: Rpc.Payload<SubscribeRpc>, id) =>
     Stream.unwrap(
-      Effect.gen(function* () {
-        const registry = yield* AtomRegistry.AtomRegistry;
-        const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-        const map = gates(id);
-        const gate = map.get(registry) ?? Semaphore.makeUnsafe(1);
-        map.set(registry, gate);
-        yield* gate.takeScoped(1);
-        yield* Effect.acquireRelease(
-          Effect.sync(() => registry.mount(feedState(id))),
-          (release) => Effect.sync(release),
-        );
-        yield* Effect.acquireRelease(
-          Effect.sync(() => registry.mount(failedBotSession(id))),
-          (release) => Effect.sync(release),
-        );
-        const scope = yield* Effect.scope;
-        const repairs = yield* Queue.unbounded<void>();
-        const repaired = new WeakSet<RpcSession>();
-        let attempt: { transport: RpcSession; snapshot: Deferred.Deferred<void> } | null = null;
-        const requestRepair = (transport: RpcSession) => {
-          if (repaired.has(transport)) return false;
-          repaired.add(transport);
-          Queue.offerUnsafe(repairs, undefined);
-          return true;
-        };
-        const clear = () => registry.set(feedState(id), null);
-        const broken = (transport: RpcSession, cause?: Cause.Cause<unknown>) =>
-          Effect.sync(() => {
-            const session = registry.get(botSession(id));
-            if (session.transport !== transport || !session.readable) return;
-            if (attempt?.transport === transport)
-              Deferred.doneUnsafe(attempt.snapshot, Effect.void);
-            clear();
-            if (
-              cause &&
-              Cause.pretty(cause).includes(`Unknown request tag: ${methods.subscribe}`)
-            ) {
-              markBotUnsupported(registry, id, session);
-            } else if (!requestRepair(transport)) {
-              registry.set(failedBotSession(id), session);
-            }
-          });
-        return botTransport
-          .subscribeBot(
-            methods.subscribe,
-            (transport) =>
-              Effect.gen(function* () {
-                if (attempt) Deferred.doneUnsafe(attempt.snapshot, Effect.void);
-                const current = { transport, snapshot: Deferred.makeUnsafe<void>() };
-                attempt = current;
-                clear();
-                yield* Effect.forkIn(
-                  Deferred.await(current.snapshot).pipe(
-                    Effect.timeoutOption("5 seconds"),
-                    Effect.flatMap((result) =>
-                      Effect.sync(() => {
-                        const session = registry.get(botSession(id));
-                        if (
-                          Option.isSome(result) ||
-                          attempt !== current ||
-                          session.transport !== transport ||
-                          !session.readable
-                        )
-                          return;
-                        registry.set(failedBotSession(id), session);
-                        requestRepair(transport);
-                      }),
-                    ),
-                  ),
-                  scope,
-                  { startImmediately: true },
-                );
-                return input;
-              }),
-            {
-              onDefect: (cause) => (attempt ? broken(attempt.transport, cause) : Effect.void),
-              onComplete: (transport) => broken(transport),
-              resubscribe: Stream.fromQueue(repairs),
-            },
-          )
-          .pipe(
-            Stream.tap(([transport, event]) =>
-              Effect.gen(function* () {
-                const actual = Option.getOrNull(yield* SubscriptionRef.get(supervisor.session));
-                const session = registry.get(botSession(id));
-                if (transport !== actual || transport !== session.transport || !session.readable)
-                  return;
-                const frame = registry.get(feedState(id));
-                const feed = frame?.session === session ? frame.feed : null;
-                const next = reduceBotEvent(feed, event);
-                if (next && next !== feed) {
-                  registry.set(failedBotSession(id), null);
-                  registry.set(feedState(id), { session, feed: next });
-                  if (event.type === "snapshot" && attempt?.transport === transport) {
-                    Deferred.doneUnsafe(attempt.snapshot, Effect.void);
-                  }
-                }
-              }),
-            ),
-            Stream.drain,
-            Stream.ensuring(Queue.shutdown(repairs)),
-            Stream.ensuring(
-              Effect.sync(() => {
-                registry.set(feedState(id), null);
-              }),
-            ),
-          );
-      }),
+      Effect.map(AtomRegistry.AtomRegistry, (registry) =>
+        AtomRegistry.toStream(registry, botReadAuthorization(id)).pipe(
+          Stream.switchMap((authorization) =>
+            authorization ? subscribeBotSession(registry, id, authorization, input) : Stream.empty,
+          ),
+        ),
+      ),
     ),
 });
+
+function subscribeBotSession(
+  registry: AtomRegistry.AtomRegistry,
+  id: EnvironmentId,
+  authorization: BotReadAuthorization,
+  input: Rpc.Payload<SubscribeRpc>,
+) {
+  return Stream.unwrap(
+    Effect.gen(function* () {
+      const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+      const isCurrent = () => registry.get(botReadAuthorization(id)) === authorization;
+      const map = gates(id);
+      const gate = map.get(registry) ?? Semaphore.makeUnsafe(1);
+      map.set(registry, gate);
+      yield* gate.takeScoped(1);
+      yield* Effect.acquireRelease(
+        Effect.sync(() => registry.mount(feedState(id))),
+        (release) => Effect.sync(release),
+      );
+      yield* Effect.acquireRelease(
+        Effect.sync(() => registry.mount(failedBotSession(id))),
+        (release) => Effect.sync(release),
+      );
+      const scope = yield* Effect.scope;
+      const repairs = yield* Queue.unbounded<void>();
+      const repaired = new WeakSet<RpcSession>();
+      let attempt: { transport: RpcSession; snapshot: Deferred.Deferred<void> } | null = null;
+      const requestRepair = (transport: RpcSession) => {
+        if (repaired.has(transport)) return false;
+        repaired.add(transport);
+        Queue.offerUnsafe(repairs, undefined);
+        return true;
+      };
+      const clear = () => registry.set(feedState(id), null);
+      const broken = (transport: RpcSession, cause?: Cause.Cause<unknown>) =>
+        Effect.sync(() => {
+          const session = registry.get(botSession(id));
+          if (session.transport !== transport || !isCurrent()) return;
+          if (attempt?.transport === transport) Deferred.doneUnsafe(attempt.snapshot, Effect.void);
+          clear();
+          if (cause && Cause.pretty(cause).includes(`Unknown request tag: ${methods.subscribe}`)) {
+            markBotUnsupported(registry, id, session);
+          } else if (!requestRepair(transport)) {
+            registry.set(failedBotSession(id), session);
+          }
+        });
+      return botTransport
+        .subscribeBot(
+          methods.subscribe,
+          (transport) =>
+            Effect.gen(function* () {
+              if (!isCurrent()) return yield* Effect.interrupt;
+              if (attempt) Deferred.doneUnsafe(attempt.snapshot, Effect.void);
+              const current = { transport, snapshot: Deferred.makeUnsafe<void>() };
+              attempt = current;
+              clear();
+              yield* Effect.forkIn(
+                Deferred.await(current.snapshot).pipe(
+                  Effect.timeoutOption("5 seconds"),
+                  Effect.flatMap((result) =>
+                    Effect.sync(() => {
+                      const session = registry.get(botSession(id));
+                      if (
+                        Option.isSome(result) ||
+                        attempt !== current ||
+                        session.transport !== transport ||
+                        !isCurrent()
+                      )
+                        return;
+                      registry.set(failedBotSession(id), session);
+                      requestRepair(transport);
+                    }),
+                  ),
+                ),
+                scope,
+                { startImmediately: true },
+              );
+              return input;
+            }),
+          {
+            onDefect: (cause) => (attempt ? broken(attempt.transport, cause) : Effect.void),
+            onComplete: (transport) => broken(transport),
+            resubscribe: Stream.fromQueue(repairs),
+          },
+        )
+        .pipe(
+          Stream.tap(([transport, event]) =>
+            Effect.gen(function* () {
+              const actual = Option.getOrNull(yield* SubscriptionRef.get(supervisor.session));
+              const session = registry.get(botSession(id));
+              if (transport !== actual || transport !== session.transport || !isCurrent()) return;
+              const frame = registry.get(feedState(id));
+              const feed = frame?.session === session ? frame.feed : null;
+              const next = reduceBotEvent(feed, event);
+              if (next && next !== feed) {
+                registry.set(failedBotSession(id), null);
+                registry.set(feedState(id), { session, feed: next });
+                if (event.type === "snapshot" && attempt?.transport === transport) {
+                  Deferred.doneUnsafe(attempt.snapshot, Effect.void);
+                }
+              }
+            }),
+          ),
+          Stream.drain,
+          Stream.ensuring(Queue.shutdown(repairs)),
+          Stream.ensuring(
+            Effect.sync(() => {
+              registry.set(feedState(id), null);
+            }),
+          ),
+        );
+    }),
+  );
+}
 
 export const botLive = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
