@@ -3,13 +3,16 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
+  type ServerProviderModel,
 } from "@t3tools/contracts";
-import type { ComponentProps } from "react";
+import { useState, type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { render } from "../../../test/render";
+import { DraftId } from "~/composerDraftStore";
+import { deriveProviderInstanceEntries } from "~/providerInstances";
+import { render, stubGlobal } from "../../../test/render";
 import { ComposerControlsBar } from "./ComposerControlsBar";
 import { resolveRuntimeModeOption } from "./runtimeModeConfig";
 
@@ -115,4 +118,116 @@ it("提供商不可用时保留设置入口、单个上下文圆环和单个内�
   expect(screen.getByRole("button", { name: "Permissions: Full access" }).all()).toHaveLength(1);
   await userEvent.click(screen.getByRole("button", { name: "Open provider settings" }));
   expect(open).toHaveBeenCalledExactlyOnceWith(codex);
+});
+
+const draftCapsuleModels: ReadonlyArray<ServerProviderModel> = [
+  { slug: "gpt", name: "GPT", isCustom: false, isDefault: true, capabilities: null },
+  { slug: "gpt-alt", name: "GPT Alt", isCustom: false, capabilities: null },
+];
+
+const draftCapsuleEntries = deriveProviderInstanceEntries([
+  {
+    instanceId: codex,
+    driver: ProviderDriverKind.make("codex"),
+    enabled: true,
+    installed: true,
+    version: "1.0.0",
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    models: draftCapsuleModels,
+    slashCommands: [],
+    skills: [],
+  },
+]);
+
+const draftCapsuleModelOptions = new Map([
+  [
+    codex,
+    [
+      { slug: "gpt", name: "GPT", isCustom: false, isDefault: true },
+      { slug: "gpt-alt", name: "GPT Alt", isCustom: false },
+    ],
+  ],
+]);
+
+function DraftCapsuleHarness({
+  onModelPickerOpenChange,
+  ...overrides
+}: Partial<ComponentProps<typeof ComposerControlsBar>>) {
+  const [open, setOpen] = useState(false);
+  return (
+    <ComposerControlsBar
+      {...props}
+      draftId={DraftId.make("draft-model-capsule")}
+      selectedProviderModels={draftCapsuleModels}
+      providerInstanceEntries={draftCapsuleEntries}
+      modelOptionsByInstance={draftCapsuleModelOptions}
+      multipleModelsEnabled
+      multipleModelSelections={null}
+      modelPickerOpen={open}
+      onModelPickerOpenChange={(next) => {
+        onModelPickerOpenChange?.(next);
+        setOpen(next);
+      }}
+      handleRuntimeModeChange={noop}
+      {...overrides}
+    />
+  );
+}
+
+it("renders ModelCapsule on draft threads in web and desktop modes while falling back for multi-model", async () => {
+  {
+    await using screen = await render(<DraftCapsuleHarness />);
+    const trigger = screen.container.querySelector<HTMLButtonElement>(
+      '[data-chat-provider-model-picker="true"].t3c-trigger',
+    );
+    expect(trigger).not.toBeNull();
+
+    await userEvent.click(trigger!);
+    const openNativeButton = page.getByRole("button", { name: "Open native model picker" });
+    await expect.element(openNativeButton).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(openNativeButton).not.toBeInTheDocument();
+
+    await screen.rerender(
+      <DraftCapsuleHarness
+        multipleModelSelections={[model, { instanceId: codex, model: "gpt-alt" }]}
+      />,
+    );
+    expect(screen.container.querySelector(".t3c-trigger")).toBeNull();
+    expect(
+      screen.container.querySelector('[data-chat-provider-model-picker="true"]'),
+    ).not.toBeNull();
+  }
+
+  {
+    using _bridge = stubGlobal("desktopBridge", { getClientSettings: async () => null });
+    const onOpenChange = vi.fn();
+    await using screen = await render(
+      <DraftCapsuleHarness onModelPickerOpenChange={onOpenChange} />,
+    );
+
+    let capsuleHost: HTMLElement | null = null;
+    await vi.waitFor(() => {
+      capsuleHost = screen.container.querySelector<HTMLElement>(
+        '[data-t3-model-capsule-host="true"]',
+      );
+      expect(capsuleHost).not.toBeNull();
+      expect(capsuleHost?.shadowRoot?.querySelector(".dk-model-options") ?? null).not.toBeNull();
+    });
+
+    const nativeTrigger = screen.container.querySelector<HTMLButtonElement>(
+      '[data-chat-provider-model-picker="true"]',
+    );
+    expect(nativeTrigger).not.toBeNull();
+    await userEvent.click(nativeTrigger!);
+
+    await vi.waitFor(() => {
+      expect(
+        capsuleHost?.shadowRoot?.querySelector(".dk-model-options:popover-open") ?? null,
+      ).not.toBeNull();
+    });
+    expect(onOpenChange).not.toHaveBeenCalledWith(true);
+  }
 });
