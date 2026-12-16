@@ -1067,6 +1067,20 @@ export function editBotConfig(
   return { ...state, config };
 }
 
+export function reconcileBotConfig(
+  current: WorkbenchState,
+  bot: Bot,
+  submitted: Partial<BotConfig>,
+  avatarConfirmed = true,
+) {
+  const config = { ...current.config };
+  for (const key of Object.keys(submitted) as (keyof BotConfig)[]) {
+    if (key === "avatar" && !avatarConfirmed) continue;
+    if (current.config[key] === submitted[key]) delete config[key];
+  }
+  return editBotConfig({ ...current, config }, bot, {});
+}
+
 function refreshBotConfig(registry: AtomRegistry.AtomRegistry, id: EnvironmentId, bot: Bot) {
   registry.refresh(botDirectory(id));
   registry.refresh(botDetail(id, bot.id));
@@ -1104,7 +1118,10 @@ export function useSaveBotConfig(id: EnvironmentId, bot: Bot, workbench: BotWork
       )
         return undefined;
       const input = configChanges(bot, patch);
-      if (Object.keys(input).length === 1) return true as const;
+      if (Object.keys(input).length === 1) {
+        registry.update(workbench, (current) => reconcileBotConfig(current, bot, patch));
+        return true as const;
+      }
       const result = await guard.run(bot.id, () => {
         if (input.avatar && !acceptsAvatar(registry, id)) return Promise.resolve(undefined);
         return execute({ environmentId: id, input });
@@ -1114,14 +1131,9 @@ export function useSaveBotConfig(id: EnvironmentId, bot: Bot, workbench: BotWork
           !input.avatar ||
           !patch.avatar ||
           sameAvatar(botAvatarOrDefault(result.value), avatarReceipt(patch.avatar));
-        registry.update(workbench, (current) => {
-          const config = { ...current.config };
-          for (const key of Object.keys(patch) as (keyof BotConfig)[]) {
-            if (key === "avatar" && !confirmed) continue;
-            if (current.config[key] === patch[key]) delete config[key];
-          }
-          return editBotConfig({ ...current, config }, result.value, {});
-        });
+        registry.update(workbench, (current) =>
+          reconcileBotConfig(current, result.value, patch, confirmed),
+        );
         refreshBotConfig(registry, id, result.value);
         if (!confirmed) return false as const;
       }

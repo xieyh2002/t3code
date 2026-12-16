@@ -838,6 +838,7 @@ const fixture = Effect.fnUntraced(function* ({
     updateRequests,
     ensureRequests,
     assetRequests,
+    publishBot,
     peer,
     firstFrame: firstFrame.resolve,
     previousFrame: previousFrame.resolve,
@@ -1046,6 +1047,17 @@ it.live("侧栏和命令面板使用相同审批深链，审批只发裁决并�
         name: "Manage Bots, 1 deletion request pending",
       });
       expect(manage.element().parentElement?.querySelector(".bg-destructive")).not.toBeNull();
+      const sidebar = screen.getByRole("region", { name: "Bots" });
+      const search = screen.getByRole("combobox", { name: "Search threads" });
+      const collapse = sidebar.getByRole("button", { name: /^Bots/ });
+      await expect.element(collapse).toHaveAttribute("aria-expanded", "true");
+      expect(getComputedStyle(sidebar.element()).borderBottomWidth).toBe("0px");
+      await expect.element(search).toBeVisible();
+      await collapse.click();
+      await expect.element(collapse).toHaveAttribute("aria-expanded", "false");
+      expect(getComputedStyle(sidebar.element()).borderBottomWidth).toBe("0px");
+      await expect.element(search).toBeVisible();
+      await collapse.click();
       await expect
         .element(screen.getByRole("button", { name: "Bots, 1 deletion request pending" }))
         .not.toBeInTheDocument();
@@ -2131,6 +2143,36 @@ it.live("只改头像可保存，混改随离开提交，恢复默认与撤销�
   }),
 );
 
+it.live("远端已保存相同配置时，保存并离开会清除草稿且不重复写入", () =>
+  Effect.gen(function* () {
+    using h = yield* fixture({ pending: false });
+    yield* Effect.promise(async () => {
+      const { router, ui } = routed(h.registry, `/bots?env=${env}&bot=${specialist.id}`);
+      // 使用真实 Bot 文件路由及内存历史。
+      await using screen = await render(ui, { router: false });
+      const name = "Renamed remotely";
+      const save = screen.getByRole("button", { name: "Save configuration" });
+      await screen.getByRole("textbox", { name: "Name", exact: true }).fill(` ${name} `);
+      await expect.element(save).toBeEnabled();
+      await act(() => h.publishBot({ ...specialist, name }));
+      await expect.element(screen.getByRole("heading", { name })).toBeVisible();
+      await expect.element(save).toBeDisabled();
+
+      await act(() => {
+        void router.navigate({ to: "/bots", search: { env, bot: secretary.id } });
+      });
+      const guard = page.getByRole("alertdialog", { name: "Unsaved Bot changes" });
+      await guard.getByRole("button", { name: "Save and leave" }).click();
+      await vi.waitFor(() =>
+        expect(router.state.location.search).toMatchObject({ bot: secretary.id }),
+      );
+      await expect.element(screen.getByRole("heading", { name: secretary.name })).toBeVisible();
+      await expect.element(guard).not.toBeInTheDocument();
+      expect(h.updateRequests).toEqual([]);
+    });
+  }),
+);
+
 it.live("抽屉保留头像草稿，非法文件不覆盖已选图片，保存后共用已签名头像", () =>
   Effect.gen(function* () {
     using h = yield* fixture({ pending: false, tasks: true, avatarAssets: true });
@@ -2307,15 +2349,20 @@ it.live("签名头像按身份、环境和版本缓存，慢图保留已解码�
       const view = (environmentId: EnvironmentId, revision: string | null, names = "Notebook") => (
         <RegistryContext.Provider value={h.registry}>
           <div data-testid="avatar-fixture">
-            <BotAvatar
-              bot={{ ...specialist, name: names } as Bot}
-              avatar={
-                revision ? { kind: "custom", revision, mimeType: "image/png" } : BOT_AVATAR_DEFAULT
-              }
-              environmentId={environmentId}
-              size="preview"
-              editable
-            />
+            {(["sidebar", "header", "preview"] as const).map((size) => (
+              <BotAvatar
+                key={size}
+                bot={{ ...specialist, name: names } as Bot}
+                avatar={
+                  revision
+                    ? { kind: "custom", revision, mimeType: "image/png" }
+                    : BOT_AVATAR_DEFAULT
+                }
+                environmentId={environmentId}
+                size={size}
+                editable={size === "preview"}
+              />
+            ))}
           </div>
         </RegistryContext.Provider>
       );
@@ -2329,35 +2376,43 @@ it.live("签名头像按身份、环境和版本缓存，慢图保留已解码�
       });
       await using screen = await render(view(env, initial));
       const picture = screen.getByTestId("avatar-fixture");
-      const image = () => picture.element().querySelector("img");
+      const images = () =>
+        Array.from(picture.element().querySelectorAll("img"), (image) => image.src);
+      const allShowing = (url: string) => [url, url, url];
       await vi.waitFor(() =>
-        expect(image()?.src).toBe(`http://bot.example.test/avatars/${initial}`),
+        expect(images()).toEqual(allShowing(`http://bot.example.test/avatars/${initial}`)),
       );
       await screen.rerender(view(env, initial, "Renamed"));
       expect(h.assetRequests).toHaveLength(1);
 
       await screen.rerender(view(env, next));
       await vi.waitFor(() => expect(h.assetRequests).toHaveLength(2));
-      expect(image()?.src).toBe(`http://bot.example.test/avatars/${initial}`);
+      expect(images()).toEqual(allShowing(`http://bot.example.test/avatars/${initial}`));
       old.resolve(`/avatars/${next}`);
       await expect
         .element(screen.getByText("Could not load the avatar. Showing the default avatar."))
         .toBeVisible();
-      expect(image()).toBeNull();
+      expect(images()).toEqual([]);
+      expect(h.assetRequests).toHaveLength(2);
       refused = false;
       await screen.getByRole("button", { name: "Retry", exact: true }).click();
-      expect(image()).toBeNull();
+      expect(images()).toEqual([]);
       decoded.resolve();
-      await vi.waitFor(() => expect(image()?.src).toBe(`http://bot.example.test/avatars/${next}`));
+      await vi.waitFor(() =>
+        expect(images()).toEqual(allShowing(`http://bot.example.test/avatars/${next}`)),
+      );
+      expect(h.assetRequests).toHaveLength(3);
 
       await act(() => h.setIdentity("other-session", true));
       await vi.waitFor(() => expect(h.assetRequests).toHaveLength(4));
-      expect(image()).toBeNull();
+      expect(images()).toEqual([]);
       await screen.rerender(view(h.peer, next));
-      await vi.waitFor(() => expect(image()?.src).toBe(`http://peer.example.test/avatars/${next}`));
+      await vi.waitFor(() =>
+        expect(images()).toEqual(allShowing(`http://peer.example.test/avatars/${next}`)),
+      );
       await screen.rerender(view(h.peer, null));
       await act(() => late.resolve("/avatars/late"));
-      expect(image()).toBeNull();
+      expect(images()).toEqual([]);
     });
   }),
 );

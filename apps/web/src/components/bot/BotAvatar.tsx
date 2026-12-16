@@ -324,7 +324,7 @@ function RemoteAvatar({
   editable,
   frame,
 }: RemoteAvatarProps & { identity: string }) {
-  const { state, refresh } = useBotAvatarAsset(environmentId, identity, {
+  const { state, retrySequence, retry } = useBotAvatarAsset(environmentId, identity, {
     _tag: "bot-avatar",
     botId,
     revision: avatar.revision,
@@ -332,10 +332,10 @@ function RemoteAvatar({
   });
   const host = useRef<HTMLSpanElement>(null);
   const [shown, setShown] = useState<string | null>(null);
-  const [failure, setFailure] = useState<{ url: string; retry: number } | null>(null);
-  const [retry, setRetry] = useState(0);
+  const [failure, setFailure] = useState<{ url: string; retrySequence: number } | null>(null);
   const url = state._tag === "Success" ? state.url : null;
-  const failed = state._tag === "Failure" || (failure?.url === url && failure.retry === retry);
+  const failed =
+    state._tag === "Failure" || (failure?.url === url && failure.retrySequence === retrySequence);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Decode the signed image before replacing the visible frame.
   useLayoutEffect(() => {
@@ -348,14 +348,14 @@ function RemoteAvatar({
         if (active) setShown(url);
       },
       () => {
-        if (active) setFailure({ url, retry });
+        if (active) setFailure({ url, retrySequence });
       },
     );
     return () => {
       active = false;
       image.removeAttribute("src");
     };
-  }, [url, retry]);
+  }, [url, retrySequence]);
 
   if (failed && shown !== null) setShown(null);
 
@@ -371,16 +371,7 @@ function RemoteAvatar({
           <p role="alert">
             <T>Could not load the avatar. Showing the default avatar.</T>
           </p>
-          <Button
-            type="button"
-            size="sm-touch"
-            variant="ghost"
-            onClick={() => {
-              setFailure(null);
-              setRetry((previous) => previous + 1);
-              refresh();
-            }}
-          >
+          <Button type="button" size="sm-touch" variant="ghost" onClick={retry}>
             <T>Retry</T>
           </Button>
         </div>

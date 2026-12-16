@@ -119,16 +119,25 @@ const resolvedAvatar = Atom.family((key: string) => {
 });
 type BotAvatarResourceMime = AvatarResource["mimeType"];
 
+const avatarRetry = Atom.family((_key: string) => Atom.make(0).pipe(Atom.setIdleTTL(urlLifetime)));
+
 export function useBotAvatarAsset(
   environmentId: EnvironmentId,
   identity: string,
   resource: AvatarResource,
 ) {
   const registry = useContext(RegistryContext);
-  const { query, resolved } = resolvedAvatar(
-    JSON.stringify([environmentId, identity, resource.botId, resource.revision, resource.mimeType]),
-  );
-  return { state: useAtomValue(resolved), refresh: () => registry.refresh(query) };
+  const key = [environmentId, identity, resource.botId, resource.revision];
+  const { query, resolved } = resolvedAvatar(JSON.stringify([...key, resource.mimeType]));
+  const sequence = avatarRetry(JSON.stringify(key));
+  return {
+    state: useAtomValue(resolved),
+    retrySequence: useAtomValue(sequence),
+    retry() {
+      registry.update(sequence, (previous) => previous + 1);
+      registry.refresh(query);
+    },
+  };
 }
 
 export function useBotAvatarCapability(environmentId: EnvironmentId, identity: string | null) {

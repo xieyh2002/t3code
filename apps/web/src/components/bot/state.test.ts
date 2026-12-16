@@ -39,6 +39,7 @@ import {
   mountedMcp,
   partitionBotThreads,
   projectBotSidebar,
+  reconcileBotConfig,
   reduceBotEvent,
   removeDeletedBot,
   verifiedBinding,
@@ -397,4 +398,24 @@ it("头像草稿识别 Blob 身份，只有返回已保存来源时才清除改�
   });
   expect(editBotConfig(clean, specialist, { avatar: { kind: "default" } }).config).toEqual({});
   registry.dispose();
+});
+
+it("协调已匹配远端的配置草稿时保留新增和改写的字段", () => {
+  const registry = AtomRegistry.make();
+  const clean = registry.get(createBotWorkbench());
+  registry.dispose();
+  const avatar = { kind: "preset", mascot: "owl", accent: "info" } as const;
+  const remote = { ...specialist, name: "Renamed", avatar };
+  const submitted = editBotConfig(clean, specialist, { name: " Renamed ", avatar });
+  expect(configChanges(remote, submitted.config)).toEqual({ botId: specialist.id });
+  expect(reconcileBotConfig(submitted, remote, submitted.config).config).toEqual({});
+
+  const concurrent = editBotConfig(submitted, specialist, {
+    avatar: { ...avatar, accent: "guest" },
+    description: "New description",
+  });
+  expect(reconcileBotConfig(concurrent, remote, submitted.config).config).toEqual({
+    avatar: { ...avatar, accent: "guest" },
+    description: "New description",
+  });
 });
