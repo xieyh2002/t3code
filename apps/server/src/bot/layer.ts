@@ -1,3 +1,4 @@
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -29,7 +30,7 @@ export const layerRuntime = Layer.mergeAll(layerPromptBuilder, layerFilter).pipe
 
 /** 服务端编排控制面层：消费上游 `layerRuntime` 提供的同一套存储与注册表，切勿重复实例化。 */
 export const layerService = Layer.mergeAll(
-  BotService.layer,
+  BotService.layer.pipe(Layer.provide(IdAllocator.layer)),
   Layer.effectDiscard(Effect.flatMap(BotReactor.BotReactor, (reactor) => reactor.start())),
 ).pipe(Layer.provideMerge(BotReactor.layer));
 
