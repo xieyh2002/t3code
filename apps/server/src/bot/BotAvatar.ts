@@ -40,7 +40,7 @@ export type ParseBotAvatarResult =
 const isSupportedMimeType = (value: string | null): value is BotAvatarMimeType =>
   value === "image/png" || value === "image/jpeg" || value === "image/webp";
 
-export const botAvatarExtension = (mimeType: BotAvatarMimeType): "png" | "jpg" | "webp" =>
+const botAvatarExtension = (mimeType: BotAvatarMimeType): "png" | "jpg" | "webp" =>
   MIME_EXTENSION[mimeType];
 
 export const botAvatarFileName = (
@@ -122,7 +122,7 @@ export const writeBotAvatarFile = (input: {
   readonly revision: BotAvatarRevision;
   readonly mimeType: BotAvatarMimeType;
   readonly bytes: Uint8Array;
-}): Effect.Effect<void, BotFailure> => {
+}): Effect.Effect<{ readonly wroteNewFile: boolean }, BotFailure> => {
   const target = botAvatarPath(input);
   if (target === null) {
     return Effect.fail(new BotFailure({ code: "path_invalid", message: "头像保存路径不合法。" }));
@@ -136,7 +136,7 @@ export const writeBotAvatarFile = (input: {
         () => true,
         () => false,
       );
-      if (exists) return;
+      if (exists) return { wroteNewFile: false };
       const temp = `${target}.tmp-${NodeCrypto.randomUUID()}`;
       let renamed = false;
       try {
@@ -154,6 +154,7 @@ export const writeBotAvatarFile = (input: {
           await NodeFSP.unlink(temp).catch(() => undefined);
         }
       }
+      return { wroteNewFile: true };
     },
     catch: (cause) =>
       new BotFailure({

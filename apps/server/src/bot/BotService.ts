@@ -37,6 +37,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
@@ -289,7 +290,6 @@ const make = Effect.gen(function* () {
 
   // 原子写只防撕裂，不防丢更新；删除与写入并发还会让目录复活。
   const botLocks = new Map<BotId, Semaphore.Semaphore>();
-  const homeLocks = new Map<BotId, Semaphore.Semaphore>();
   const lockFor = (locks: Map<BotId, Semaphore.Semaphore>, botId: BotId) => {
     const existing = locks.get(botId);
     if (existing !== undefined) return existing;
@@ -429,6 +429,12 @@ const make = Effect.gen(function* () {
 
   const requireBot = Effect.fn("BotService.requireBot")(function* (botId: BotId) {
     const bot = registry.botById(botId) ?? (yield* store.getBot(botId));
+    if (bot === null) return yield* notFound("Bot 不存在。");
+    return bot;
+  });
+
+  const requireStoredBot = Effect.fn("BotService.requireStoredBot")(function* (botId: BotId) {
+    const bot = yield* store.getBot(botId);
     if (bot === null) return yield* notFound("Bot 不存在。");
     return bot;
   });
@@ -613,26 +619,28 @@ const make = Effect.gen(function* () {
     }
     const now = yield* DateTime.now;
     const botId = BotId.make(yield* randomUuidV4);
+    let wroteNewAvatarFile = false;
     if (customAvatar !== undefined) {
-      yield* BotAvatar.writeBotAvatarFile({
+      const written = yield* BotAvatar.writeBotAvatarFile({
         stateDir: config.stateDir,
         botId,
         revision: customAvatar.revision,
         mimeType: customAvatar.mimeType,
         bytes: customAvatar.bytes,
       });
+      wroteNewAvatarFile = written.wroteNewFile;
     }
     const bot = buildBot(botId, input, createdBy, now, customAvatar);
     yield* store.insertBot(bot).pipe(
-      Effect.tapError(() =>
-        customAvatar === undefined
-          ? Effect.void
-          : BotAvatar.removeBotAvatarFile({
+      Effect.onExit((exit) =>
+        Exit.isFailure(exit) && wroteNewAvatarFile && customAvatar !== undefined
+          ? BotAvatar.removeBotAvatarFile({
               stateDir: config.stateDir,
               botId,
               revision: customAvatar.revision,
               mimeType: customAvatar.mimeType,
-            }),
+            })
+          : Effect.void,
       ),
     );
     registry.trackBot(bot);
@@ -643,88 +651,109 @@ const make = Effect.gen(function* () {
   const create: BotService["Service"]["create"] = (input) => createBot(input, "user");
 
   const update: BotService["Service"]["update"] = Effect.fn("BotService.update")(function* (input) {
-    const current = yield* requireBot(input.botId);
     if (input.name !== undefined && input.name.trim().length === 0) {
       return yield* invalid("Bot 名称不能为空。");
     }
-    yield* validateBotConfiguration({
-      role: current.role,
-      mcpServers: input.mcpServers ?? current.mcpServers,
-      exclusiveMcpServers: input.exclusiveMcpServers ?? current.exclusiveMcpServers,
-    });
-    let avatar = current.avatar;
-    let uploadedAvatar: BotAvatar.ParsedBotAvatar | null = null;
-    if (input.avatar !== undefined) {
-      switch (input.avatar.kind) {
-        case "default":
-          avatar = { kind: "default" };
-          break;
-        case "preset":
-          avatar = {
-            kind: "preset",
-            mascot: input.avatar.mascot,
-            accent: input.avatar.accent,
-          };
-          break;
-        case "custom": {
-          const parsed = BotAvatar.parseBotAvatarDataUrl(input.avatar.dataUrl);
-          if (!parsed.ok) return yield* invalid(parsed.message);
-          uploadedAvatar = parsed.avatar;
-          avatar = {
-            kind: "custom",
-            revision: parsed.avatar.revision,
-            mimeType: parsed.avatar.mimeType,
-          };
-          break;
+    return yield* withLock(
+      botLocks,
+      input.botId,
+      Effect.gen(function* () {
+        const current = yield* requireStoredBot(input.botId);
+        yield* validateBotConfiguration({
+          role: current.role,
+          mcpServers: input.mcpServers ?? current.mcpServers,
+          exclusiveMcpServers: input.exclusiveMcpServers ?? current.exclusiveMcpServers,
+        });
+        let avatar = current.avatar;
+        let uploadedAvatar: BotAvatar.ParsedBotAvatar | null = null;
+        if (input.avatar !== undefined) {
+          switch (input.avatar.kind) {
+            case "default":
+              avatar = { kind: "default" };
+              break;
+            case "preset":
+              avatar = {
+                kind: "preset",
+                mascot: input.avatar.mascot,
+                accent: input.avatar.accent,
+              };
+              break;
+            case "custom": {
+              const parsed = BotAvatar.parseBotAvatarDataUrl(input.avatar.dataUrl);
+              if (!parsed.ok) return yield* invalid(parsed.message);
+              uploadedAvatar = parsed.avatar;
+              avatar = {
+                kind: "custom",
+                revision: parsed.avatar.revision,
+                mimeType: parsed.avatar.mimeType,
+              };
+              break;
+            }
+          }
         }
-      }
-    }
-    if (uploadedAvatar !== null) {
-      yield* BotAvatar.writeBotAvatarFile({
-        stateDir: config.stateDir,
-        botId: current.id,
-        revision: uploadedAvatar.revision,
-        mimeType: uploadedAvatar.mimeType,
-        bytes: uploadedAvatar.bytes,
-      });
-    }
-    const bot: Bot = {
-      ...current,
-      ...(input.name === undefined ? {} : { name: input.name.trim() }),
-      ...(input.description === undefined ? {} : { description: input.description }),
-      ...(input.enabled === undefined ? {} : { enabled: input.enabled }),
-      ...(input.providerInstanceId === undefined
-        ? {}
-        : { providerInstanceId: input.providerInstanceId }),
-      ...(input.model === undefined ? {} : { model: input.model }),
-      ...(input.options === undefined ? {} : { options: [...input.options] }),
-      ...(input.runtimeMode === undefined ? {} : { runtimeMode: input.runtimeMode }),
-      ...(input.interactionMode === undefined ? {} : { interactionMode: input.interactionMode }),
-      ...(input.mcpServers === undefined ? {} : { mcpServers: [...input.mcpServers] }),
-      ...(input.exclusiveMcpServers === undefined
-        ? {}
-        : { exclusiveMcpServers: [...input.exclusiveMcpServers] }),
-      ...(input.avatar === undefined ? {} : { avatar }),
-      updatedAt: yield* DateTime.now,
-    };
-    yield* store.updateBot(bot);
-    registry.updateBot(bot);
-    yield* publish({ type: "bot.updated", bot });
-    if (
-      input.avatar !== undefined &&
-      current.avatar.kind === "custom" &&
-      (avatar.kind !== "custom" ||
-        avatar.revision !== current.avatar.revision ||
-        avatar.mimeType !== current.avatar.mimeType)
-    ) {
-      yield* BotAvatar.removeBotAvatarFile({
-        stateDir: config.stateDir,
-        botId: current.id,
-        revision: current.avatar.revision,
-        mimeType: current.avatar.mimeType,
-      });
-    }
-    return bot;
+        let wroteNewAvatarFile = false;
+        if (uploadedAvatar !== null) {
+          const written = yield* BotAvatar.writeBotAvatarFile({
+            stateDir: config.stateDir,
+            botId: current.id,
+            revision: uploadedAvatar.revision,
+            mimeType: uploadedAvatar.mimeType,
+            bytes: uploadedAvatar.bytes,
+          });
+          wroteNewAvatarFile = written.wroteNewFile;
+        }
+        const bot: Bot = {
+          ...current,
+          ...(input.name === undefined ? {} : { name: input.name.trim() }),
+          ...(input.description === undefined ? {} : { description: input.description }),
+          ...(input.enabled === undefined ? {} : { enabled: input.enabled }),
+          ...(input.providerInstanceId === undefined
+            ? {}
+            : { providerInstanceId: input.providerInstanceId }),
+          ...(input.model === undefined ? {} : { model: input.model }),
+          ...(input.options === undefined ? {} : { options: [...input.options] }),
+          ...(input.runtimeMode === undefined ? {} : { runtimeMode: input.runtimeMode }),
+          ...(input.interactionMode === undefined
+            ? {}
+            : { interactionMode: input.interactionMode }),
+          ...(input.mcpServers === undefined ? {} : { mcpServers: [...input.mcpServers] }),
+          ...(input.exclusiveMcpServers === undefined
+            ? {}
+            : { exclusiveMcpServers: [...input.exclusiveMcpServers] }),
+          ...(input.avatar === undefined ? {} : { avatar }),
+          updatedAt: yield* DateTime.now,
+        };
+        yield* store.updateBot(bot).pipe(
+          Effect.onExit((exit) =>
+            Exit.isFailure(exit) && wroteNewAvatarFile && uploadedAvatar !== null
+              ? BotAvatar.removeBotAvatarFile({
+                  stateDir: config.stateDir,
+                  botId: current.id,
+                  revision: uploadedAvatar.revision,
+                  mimeType: uploadedAvatar.mimeType,
+                })
+              : Effect.void,
+          ),
+        );
+        registry.updateBot(bot);
+        yield* publish({ type: "bot.updated", bot });
+        if (
+          input.avatar !== undefined &&
+          current.avatar.kind === "custom" &&
+          (avatar.kind !== "custom" ||
+            avatar.revision !== current.avatar.revision ||
+            avatar.mimeType !== current.avatar.mimeType)
+        ) {
+          yield* BotAvatar.removeBotAvatarFile({
+            stateDir: config.stateDir,
+            botId: current.id,
+            revision: current.avatar.revision,
+            mimeType: current.avatar.mimeType,
+          });
+        }
+        return bot;
+      }),
+    );
   });
 
   const fallbackProviderSelection = Effect.fn("BotService.fallbackProviderSelection")(function* () {
@@ -785,7 +814,7 @@ const make = Effect.gen(function* () {
     } else if (input.initialAvatar !== undefined) {
       createAvatar = input.initialAvatar;
     }
-    return yield* createBot(
+    const created = yield* createBot(
       {
         role: "secretary",
         slug: BotSlug.make("secretary"),
@@ -800,7 +829,23 @@ const make = Effect.gen(function* () {
       },
       "user",
       customAvatar,
+    ).pipe(
+      Effect.match({
+        onFailure: (failure) => ({ kind: "failed" as const, failure }),
+        onSuccess: (bot) => ({ kind: "created" as const, bot }),
+      }),
     );
+    if (created.kind === "created") return created.bot;
+    // 并发初始化时唯一约束败者已由 createBot 清理本次新建头像文件，这里复用胜者。
+    const uniqueConflict =
+      created.failure.code === "secretary_exists" ||
+      created.failure.code === "slug_taken" ||
+      (created.failure.code === "invalid_request" &&
+        /UNIQUE constraint failed|UniqueViolation/i.test(String(created.failure.cause ?? "")));
+    if (!uniqueConflict) return yield* created.failure;
+    const winner = (yield* store.listBots({ role: "secretary", includeDisabled: true }))[0];
+    if (winner !== undefined) return winner;
+    return yield* created.failure;
   });
 
   const purgeBot = Effect.fn("BotService.purgeBot")(function* (bot: Bot) {
@@ -895,10 +940,10 @@ const make = Effect.gen(function* () {
   )(function* (botId) {
     // 并发点击会各开一条 Home 线程；按 Bot 互斥后第二个人直接复用第一条。
     return yield* withLock(
-      homeLocks,
+      botLocks,
       botId,
       Effect.gen(function* () {
-        const bot = yield* requireBot(botId);
+        let bot = yield* requireStoredBot(botId);
         const existing = registry
           .bindings()
           .find((binding) => binding.botId === bot.id && binding.bindingKind === "home");
@@ -926,14 +971,16 @@ const make = Effect.gen(function* () {
             binding: null,
           });
           if (bot.homeThreadId === existing.threadId) {
-            const cleared: Bot = {
-              ...bot,
+            const clearedAt = yield* DateTime.now;
+            yield* store.updateBotHomeThread({
+              botId: bot.id,
               homeThreadId: null,
-              updatedAt: yield* DateTime.now,
-            };
-            yield* store.updateBot(cleared);
+              updatedAt: clearedAt,
+            });
+            const cleared: Bot = { ...bot, homeThreadId: null, updatedAt: clearedAt };
             registry.updateBot(cleared);
             yield* publish({ type: "bot.updated", bot: cleared });
+            bot = cleared;
           }
         }
         const projectId = yield* homeProjectFor(bot);
@@ -952,8 +999,12 @@ const make = Effect.gen(function* () {
         yield* store.upsertBinding(binding);
         registry.trackBinding(binding);
         yield* publish({ type: "binding.updated", threadId, binding });
+        yield* store.updateBotHomeThread({
+          botId: bot.id,
+          homeThreadId: threadId,
+          updatedAt: now,
+        });
         const withHome: Bot = { ...bot, homeThreadId: threadId, updatedAt: now };
-        yield* store.updateBot(withHome);
         registry.updateBot(withHome);
         yield* publish({ type: "bot.updated", bot: withHome });
 
@@ -961,8 +1012,13 @@ const make = Effect.gen(function* () {
           yield* store.deleteBinding(threadId).pipe(Effect.orDie);
           registry.untrackBinding(threadId);
           yield* publish({ type: "binding.updated", threadId, binding: null });
-          const cleared: Bot = { ...withHome, homeThreadId: null, updatedAt: yield* DateTime.now };
-          yield* store.updateBot(cleared);
+          const clearedAt = yield* DateTime.now;
+          yield* store.updateBotHomeThread({
+            botId: bot.id,
+            homeThreadId: null,
+            updatedAt: clearedAt,
+          });
+          const cleared: Bot = { ...bot, homeThreadId: null, updatedAt: clearedAt };
           registry.updateBot(cleared);
           yield* publish({ type: "bot.updated", bot: cleared });
         });

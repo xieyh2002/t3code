@@ -9,6 +9,7 @@ import {
   Bot as BotSchema,
   BotApprovalId,
   type BotDeleteApproval,
+  BotAvatarRevision,
   BotId,
   type BotRun,
   BotRunId,
@@ -350,6 +351,58 @@ it.effect("v1 数据库平滑升级到 v2，缺 avatar 键与损坏 avatar_json 
 
 const decodeBotSchema = Schema.decodeUnknownEffect(BotSchema);
 const encodeBotSchema = Schema.encodeEffect(BotSchema);
+
+it.effect("updateBotHomeThread 只更新 home_thread_id 与 updated_at，不回写覆盖其他列", () =>
+  Effect.gen(function* () {
+    const filename = yield* tempDb;
+    const result = yield* withStore(
+      filename,
+      Effect.gen(function* () {
+        const store = yield* BotStore.BotStore;
+        const existing = bot("bot-home", "home", "specialist");
+        yield* store.insertBot(existing);
+        yield* store.updateBot({
+          ...existing,
+          name: "并发改名",
+          avatar: {
+            kind: "custom",
+            revision: BotAvatarRevision.make("0123456789abcdef"),
+            mimeType: "image/png",
+          },
+          updatedAt: DateTime.makeUnsafe("2026-12-16T00:01:00.000Z"),
+        });
+        const threadId = ThreadId.make("home-thread");
+        yield* store.updateBotHomeThread({
+          botId: existing.id,
+          homeThreadId: threadId,
+          updatedAt: DateTime.makeUnsafe("2026-12-16T00:02:00.000Z"),
+        });
+        const afterBind = yield* store.getBot(existing.id);
+        yield* store.updateBotHomeThread({
+          botId: existing.id,
+          homeThreadId: null,
+          updatedAt: DateTime.makeUnsafe("2026-12-16T00:03:00.000Z"),
+        });
+        const afterClear = yield* store.getBot(existing.id);
+        return { afterBind, afterClear };
+      }),
+    ).pipe(Effect.scoped);
+
+    const expectedAvatar = {
+      kind: "custom" as const,
+      revision: BotAvatarRevision.make("0123456789abcdef"),
+      mimeType: "image/png" as const,
+    };
+    expect(result.afterBind?.homeThreadId).toBe(ThreadId.make("home-thread"));
+    expect(result.afterBind?.name).toBe("并发改名");
+    expect(result.afterBind?.avatar).toEqual(expectedAvatar);
+    expect(DateTime.formatIso(result.afterBind!.updatedAt)).toBe("2026-12-16T00:02:00.000Z");
+    expect(result.afterClear?.homeThreadId).toBeNull();
+    expect(result.afterClear?.name).toBe("并发改名");
+    expect(result.afterClear?.avatar).toEqual(expectedAvatar);
+    expect(DateTime.formatIso(result.afterClear!.updatedAt)).toBe("2026-12-16T00:03:00.000Z");
+  }).pipe(Effect.scoped),
+);
 
 it.effect("Bot 契约中缺 avatar 键解码为默认态，编码结果包含 avatar", () =>
   Effect.gen(function* () {

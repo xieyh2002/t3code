@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -89,6 +90,18 @@ const pathExists = (filePath: string): Effect.Effect<boolean> =>
       () => false,
     ),
   );
+
+const listAvatarFiles = (stateDir: string): Effect.Effect<ReadonlyArray<string>> =>
+  Effect.promise(async () => {
+    const botsDir = NodePath.join(stateDir, "bots");
+    const dirs = await NodeFSP.readdir(botsDir).catch(() => []);
+    const files: Array<string> = [];
+    for (const dir of dirs) {
+      const entries = await NodeFSP.readdir(NodePath.join(botsDir, dir)).catch(() => []);
+      for (const name of entries) files.push(`${dir}/${name}`);
+    }
+    return files;
+  });
 
 it.effect("openHomeThread 预绑定后再 launch，幂等返回同一线程", () =>
   withHarness((h) =>
@@ -1332,3 +1345,185 @@ it.effect("ensureSecretary 新建秘书带自定义头像，已存在秘书再�
     }),
   ),
 );
+
+it.effect("P1-1：并发更新头像与绑定 Home 时两者都保留", () =>
+  withHarness((h) =>
+    Effect.gen(function* () {
+      for (const index of [0, 1, 2]) {
+        const bot = yield* createSpecialist(h.service, `avatar-home-race-${index}`);
+        const [updated, home] = yield* Effect.all(
+          [
+            h.service.update({
+              botId: bot.id,
+              avatar: {
+                kind: "custom",
+                dataUrl: dataUrl("image/png", pngBytes(40 + index, 40, 256 + index * 8)),
+              },
+            }),
+            h.service.openHomeThread(bot.id),
+          ],
+          { concurrency: "unbounded" },
+        );
+        expect(updated.avatar.kind).toBe("custom");
+        if (updated.avatar.kind !== "custom") continue;
+        const stored = yield* h.store.getBot(bot.id);
+        expect(stored?.avatar).toEqual(updated.avatar);
+        expect(stored?.homeThreadId).toBe(home.threadId);
+        expect(h.registry.botById(bot.id)?.avatar).toEqual(updated.avatar);
+        expect(h.registry.botById(bot.id)?.homeThreadId).toBe(home.threadId);
+        expect(yield* pathExists(avatarFilePath(h.stateDir, bot.id, updated.avatar))).toBe(true);
+      }
+    }),
+  ),
+);
+
+it.effect("P2-2：update 写库失败清理本次新建头像文件且不误删既有文件", () => {
+  let failUpdate = false;
+  return withHarness(
+    (h) =>
+      Effect.gen(function* () {
+        const bot = yield* createSpecialist(h.service, "avatar-db-fail");
+        const originalBytes = pngBytes(40, 40, 256);
+        const original = yield* h.service.update({
+          botId: bot.id,
+          avatar: { kind: "custom", dataUrl: dataUrl("image/png", originalBytes) },
+        });
+        if (original.avatar.kind !== "custom") throw new Error("Expected custom avatar");
+        const originalPath = avatarFilePath(h.stateDir, bot.id, original.avatar);
+        const expectedFiles = [`${bot.id}/${NodePath.basename(originalPath)}`];
+        expect(yield* pathExists(originalPath)).toBe(true);
+
+        failUpdate = true;
+        const failedNew = yield* Effect.exit(
+          h.service.update({
+            botId: bot.id,
+            avatar: {
+              kind: "custom",
+              dataUrl: dataUrl("image/png", pngBytes(48, 48, 320)),
+            },
+          }),
+        );
+        expect(Exit.isFailure(failedNew)).toBe(true);
+        expect(yield* pathExists(originalPath)).toBe(true);
+        expect(yield* listAvatarFiles(h.stateDir)).toEqual(expectedFiles);
+        expect((yield* h.store.getBot(bot.id))?.avatar).toEqual(original.avatar);
+        expect(h.registry.botById(bot.id)?.avatar).toEqual(original.avatar);
+
+        const failedSameRevision = yield* Effect.exit(
+          h.service.update({
+            botId: bot.id,
+            avatar: { kind: "custom", dataUrl: dataUrl("image/png", originalBytes) },
+          }),
+        );
+        expect(Exit.isFailure(failedSameRevision)).toBe(true);
+        expect(yield* pathExists(originalPath)).toBe(true);
+        expect(yield* listAvatarFiles(h.stateDir)).toEqual(expectedFiles);
+      }),
+    {
+      decorateStore: (store) => ({
+        ...store,
+        updateBot: (bot) =>
+          failUpdate ? Effect.die(new Error("模拟更新写库失败")) : store.updateBot(bot),
+      }),
+    },
+  );
+});
+
+it.effect("P2-2：ensureSecretary 写库异常清理本次新建头像文件", () => {
+  let failInsert = false;
+  return withHarness(
+    (h) =>
+      Effect.gen(function* () {
+        failInsert = true;
+        const failed = yield* Effect.exit(
+          h.service.ensureSecretary({
+            initialAvatar: {
+              kind: "custom",
+              dataUrl: dataUrl("image/png", pngBytes(24, 24, 384)),
+            },
+          }),
+        );
+        expect(Exit.isFailure(failed)).toBe(true);
+        expect(yield* listAvatarFiles(h.stateDir)).toEqual([]);
+        failInsert = false;
+        const secretary = yield* h.service.ensureSecretary();
+        expect(secretary.role).toBe("secretary");
+      }),
+    {
+      decorateStore: (store) => ({
+        ...store,
+        insertBot: (bot) =>
+          failInsert ? Effect.die(new Error("模拟插入失败")) : store.insertBot(bot),
+      }),
+    },
+  );
+});
+
+it.effect("P2-3：并发 ensureSecretary 唯一冲突后复用已有秘书并清理败者临时头像", () => {
+  const topGate = Deferred.makeUnsafe<void>();
+  const createGate = Deferred.makeUnsafe<void>();
+  const slugGate = Deferred.makeUnsafe<void>();
+  let secretaryChecks = 0;
+  let slugChecks = 0;
+  return withHarness(
+    (h) =>
+      Effect.gen(function* () {
+        const [first, second] = yield* Effect.all(
+          [
+            h.service.ensureSecretary({
+              initialAvatar: {
+                kind: "custom",
+                dataUrl: dataUrl("image/png", pngBytes(24, 24, 512)),
+              },
+            }),
+            h.service.ensureSecretary({
+              initialAvatar: {
+                kind: "custom",
+                dataUrl: dataUrl("image/png", pngBytes(32, 32, 640)),
+              },
+            }),
+          ],
+          { concurrency: "unbounded" },
+        );
+        expect(first.id).toBe(second.id);
+        expect(first.avatar).toEqual(second.avatar);
+        expect(first.avatar.kind).toBe("custom");
+        if (first.avatar.kind !== "custom") return;
+        expect((yield* h.store.getBot(first.id))?.avatar).toEqual(first.avatar);
+        const expectedPath = avatarFilePath(h.stateDir, first.id, first.avatar);
+        expect(yield* pathExists(expectedPath)).toBe(true);
+        expect(yield* listAvatarFiles(h.stateDir)).toEqual([
+          `${first.id}/${NodePath.basename(expectedPath)}`,
+        ]);
+        expect(h.registry.botById(first.id)?.avatar).toEqual(first.avatar);
+        expect(h.registry.bots()).toHaveLength(1);
+      }),
+    {
+      decorateStore: (store) => ({
+        ...store,
+        listBots: (input) => {
+          if (input.role === "secretary") {
+            secretaryChecks += 1;
+            if (secretaryChecks <= 2) {
+              if (secretaryChecks === 2) Deferred.doneUnsafe(topGate, Effect.void);
+              return Deferred.await(topGate).pipe(Effect.andThen(store.listBots(input)));
+            }
+            if (secretaryChecks <= 4) {
+              if (secretaryChecks === 4) Deferred.doneUnsafe(createGate, Effect.void);
+              return Deferred.await(createGate).pipe(Effect.andThen(store.listBots(input)));
+            }
+          }
+          return store.listBots(input);
+        },
+        getBotBySlug: (slug) => {
+          slugChecks += 1;
+          if (slugChecks <= 2) {
+            if (slugChecks === 2) Deferred.doneUnsafe(slugGate, Effect.void);
+            return Deferred.await(slugGate).pipe(Effect.andThen(store.getBotBySlug(slug)));
+          }
+          return store.getBotBySlug(slug);
+        },
+      }),
+    },
+  );
+});

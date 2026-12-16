@@ -76,6 +76,9 @@ export interface BotHarness {
 export interface BotHarnessOptions {
   readonly defaultModelSelection?: ModelSelection | null | undefined;
   readonly providers?: ReadonlyArray<ServerProvider> | undefined;
+  readonly decorateStore?:
+    | ((store: BotStore.BotStore["Service"]) => BotStore.BotStore["Service"])
+    | undefined;
 }
 
 export const withHarness = <A, E>(
@@ -108,7 +111,18 @@ export const withHarness = <A, E>(
       const threadModes = yield* Ref.make<ReadonlyMap<string, TestThreadModes>>(new Map());
       const agentTriggeredThreads = yield* Ref.make<ReadonlySet<string>>(new Set());
 
-      const storeLayer = BotStore.layerWithSqlite(path.join(baseDir, "bot.sqlite"));
+      const baseStoreLayer = BotStore.layerWithSqlite(path.join(baseDir, "bot.sqlite"));
+      const decorateStore = options?.decorateStore;
+      const storeLayer =
+        decorateStore === undefined
+          ? baseStoreLayer
+          : Layer.effect(
+              BotStore.BotStore,
+              Effect.gen(function* () {
+                const store = yield* BotStore.BotStore;
+                return decorateStore(store);
+              }),
+            ).pipe(Layer.provide(baseStoreLayer));
       const registryLayer = BotRegistry.layer.pipe(Layer.provide(storeLayer));
       const configLayer = ServerConfig.layerTest(process.cwd(), baseDir);
       const memoryLayer = BotMemory.layer.pipe(Layer.provide(configLayer));

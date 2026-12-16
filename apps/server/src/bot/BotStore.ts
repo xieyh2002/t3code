@@ -387,6 +387,11 @@ export class BotStore extends Context.Service<
     readonly migrate: Effect.Effect<void>;
     readonly insertBot: (bot: Bot) => Effect.Effect<void, BotFailure>;
     readonly updateBot: (bot: Bot) => Effect.Effect<void>;
+    readonly updateBotHomeThread: (input: {
+      readonly botId: BotId;
+      readonly homeThreadId: ThreadId | null;
+      readonly updatedAt: DateTime.Utc;
+    }) => Effect.Effect<void>;
     readonly getBot: (botId: BotId) => Effect.Effect<Bot | null>;
     readonly getBotBySlug: (slug: BotSlug) => Effect.Effect<Bot | null>;
     readonly listBots: (input: {
@@ -517,6 +522,15 @@ const make = Effect.gen(function* () {
       Effect.asVoid,
       Effect.orDie,
       Effect.withSpan("BotStore.updateBot"),
+    );
+
+  const updateBotHomeThread: BotStore["Service"]["updateBotHomeThread"] = (input) =>
+    sql`UPDATE bots
+        SET home_thread_id = ${input.homeThreadId}, updated_at = ${iso(input.updatedAt)}
+        WHERE bot_id = ${input.botId}`.pipe(
+      Effect.asVoid,
+      Effect.orDie,
+      Effect.withSpan("BotStore.updateBotHomeThread"),
     );
 
   const getBot: BotStore["Service"]["getBot"] = (botId) =>
@@ -940,6 +954,7 @@ const make = Effect.gen(function* () {
     migrate,
     insertBot,
     updateBot,
+    updateBotHomeThread,
     getBot,
     getBotBySlug,
     listBots,
