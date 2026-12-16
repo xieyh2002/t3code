@@ -17,6 +17,8 @@ import { ChatHeader } from "../chat/ChatHeader";
 import { GuestShareIndicator } from "../chat/GuestShareControls";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { Badge } from "../ui/badge";
+import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
+import { toastManager } from "../ui/toast";
 import { Button } from "../ui/button";
 import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { BotAvatar } from "./BotAvatar";
@@ -94,7 +96,9 @@ function Workspace({
   const { activeThreadTitle, rightPanelOpen, onFindInThread } = props;
   const m = useMessages();
   const gt = useGT();
-  const home = useBotHomeNavigation(refKey.environmentId, bot);
+  const home = useBotHomeNavigation(refKey.environmentId, bot, () => {
+    toastManager.add({ type: "error", title: gt`Could not open Home Chat. Try again.` });
+  });
   const direct = binding.bindingKind === "home";
   const context = direct
     ? gt`Direct chat · Core memory is writable`
@@ -149,20 +153,27 @@ function Workspace({
                 </Badge>
               </div>
               <span
-                className="flex min-w-3.5 max-w-48 items-center gap-1 text-xs text-muted-foreground"
+                className="flex min-w-3.5 max-w-48 items-center gap-1 text-xs text-muted-foreground @min-[440px]/bot-header:hidden @min-[680px]/bot-header:flex"
                 aria-label={context}
               >
                 <Lock aria-hidden="true" className="size-3.5 shrink-0" />
                 <span className="hidden truncate @min-[680px]/bot-header:inline">{context}</span>
               </span>
+              <div className="hidden shrink-0 @min-[440px]/bot-header:block @min-[680px]/bot-header:hidden [-webkit-app-region:no-drag]">
+                <Popover>
+                  <PopoverTrigger
+                    render={<Button variant="ghost" size="icon-xs" aria-label={context} />}
+                  >
+                    <Lock />
+                  </PopoverTrigger>
+                  <PopoverPopup align="start" padding="compact">
+                    <PopoverTitle>{context}</PopoverTitle>
+                  </PopoverPopup>
+                </Popover>
+              </div>
               {!direct && (
                 <span className="hidden min-w-0 truncate text-xs text-muted-foreground @min-[840px]/bot-header:inline">
                   {activeThreadTitle}
-                </span>
-              )}
-              {home.error && (
-                <span role="alert" className="sr-only">
-                  <T>Could not open Home Chat. Try again.</T>
                 </span>
               )}
             </div>

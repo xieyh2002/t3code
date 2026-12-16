@@ -1,5 +1,5 @@
 import { useNavigate, useRouter } from "@tanstack/react-router";
-import type { Bot, EnvironmentId } from "@t3tools/contracts";
+import type { Bot, BotId, EnvironmentId } from "@t3tools/contracts";
 import { part, plural, T, useGT, useMessages } from "gt-react";
 import {
   ChevronDownIcon,
@@ -11,7 +11,7 @@ import {
 import { lazy, Suspense, useId, useRef, useState } from "react";
 import { cn } from "~/lib/utils";
 import { useProjects } from "~/state/entities";
-import { useEnvironments } from "~/state/environments";
+import { useEnvironmentIdentities, useEnvironments } from "~/state/environments";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "~/state/query";
 import type { SidebarProviderEntry } from "../sidebar/SidebarThreadRow";
 import { Button } from "../ui/button";
@@ -29,6 +29,7 @@ import {
   useBotSidebarFeeds,
   type useBotSidebarPartition,
   useInitializeBot,
+  useBotSidebarHistory,
 } from "./state";
 
 const Create = lazy(() =>
@@ -54,6 +55,7 @@ export function BotSidebarSection({
   const { setOpenMobile, isMobile } = useSidebarMobile();
   const { search: manageTarget, count: pendingCount } = useBotEntry();
   const { environments: metadata } = useEnvironments();
+  const identities = useEnvironmentIdentities();
   const { environments, retry } = useBotSidebarFeeds(data.ids);
   const projects = useProjects();
   const listId = useId();
@@ -63,24 +65,47 @@ export function BotSidebarSection({
   const [collapsed, setCollapsed] = useState(false);
   const [searchVisible, setSearchVisible] = useState(false);
   const [query, setQuery] = useState("");
-  const [creating, setCreating] = useState<EnvironmentId | null>(null);
+  const [creating, setCreating] = useState<{
+    environmentId: EnvironmentId;
+    identity: string;
+  } | null>(null);
   const [revealed, setRevealed] = useState<string | null>(null);
   const term = query.trim().toLocaleLowerCase();
   const labels = new Map(metadata.map(({ environmentId, label }) => [environmentId, label]));
   const visible = environments.filter(({ status }) => status !== "hidden" && status !== "unknown");
-  const createEnvironments = visible.filter(({ canCreate }) => canCreate);
+  const catalogIds = new Set(identities.map(({ environmentId }) => environmentId));
+  const createEnvironments = visible.filter(({ id, canCreate }) => canCreate && catalogIds.has(id));
+  const creationEnvironment = visible.find(
+    ({ id, identity }) =>
+      creating?.environmentId === id && creating.identity === identity && catalogIds.has(id),
+  );
+  if (creating && !creationEnvironment) setCreating(null);
+
+  function openCreate(environmentId: EnvironmentId) {
+    const target = createEnvironments.find(({ id }) => id === environmentId);
+    if (target?.identity) setCreating({ environmentId, identity: target.identity });
+  }
+
+  const history = useBotSidebarHistory(environments);
   const shellGroups = new Map<EnvironmentId, (typeof data.shells)[number][]>();
   for (const shell of data.shells) {
     const group = shellGroups.get(shell.environmentId) ?? [];
     group.push(shell);
     shellGroups.set(shell.environmentId, group);
   }
-  const groups = visible.map(({ id, feed, status, canCreate }) => ({
+  const groups = visible.map(({ id, identity, feed, status, canCreate }) => ({
+    identity,
     id,
     status,
     canCreate,
     cards: feed
-      ? projectBotSidebar(id, feed, shellGroups.get(id) ?? [], status === "ready").sort(
+      ? projectBotSidebar(
+          id,
+          feed,
+          shellGroups.get(id) ?? [],
+          status === "ready",
+          history.records(id),
+        ).sort(
           (a, b) =>
             roleOrder[a.bot.role] - roleOrder[b.bot.role] ||
             a.bot.name.localeCompare(b.bot.name) ||
@@ -225,7 +250,7 @@ export function BotSidebarSection({
               </MenuTrigger>
               <MenuPopup align="end">
                 {createEnvironments.map(({ id }, index) => (
-                  <MenuItem key={id} onClick={() => setCreating(id)}>
+                  <MenuItem key={id} onClick={() => openCreate(id)}>
                     {index === 0
                       ? gt`Create in ${{ environment: labels.get(id) ?? id }} (default)`
                       : gt`Create in ${{ environment: labels.get(id) ?? id }}`}
@@ -244,7 +269,10 @@ export function BotSidebarSection({
                   : gt`Bot creation requires a writable environment`
               }
               disabled={createEnvironments.length === 0}
-              onClick={() => setCreating(createEnvironments[0]?.id ?? null)}
+              onClick={() => {
+                const target = createEnvironments[0];
+                if (target) openCreate(target.id);
+              }}
             >
               <PlusIcon />
             </Button>
@@ -276,7 +304,7 @@ export function BotSidebarSection({
             />
           </div>
         )}
-        {groups.map(({ id, cards, status, canCreate }) => {
+        {groups.map(({ id, identity, cards, status, canCreate }) => {
           const projectNames = new Map(
             projects
               .filter((project) => project.environmentId === id)
@@ -290,12 +318,12 @@ export function BotSidebarSection({
                 bot.slug,
                 bot.description,
                 bot.boundProjectId ? projectNames.get(bot.boundProjectId) : undefined,
-                ...tasks.map(({ shell, run }) => shell?.title ?? run?.task),
+                ...tasks.map(({ title }) => title),
               ].some((value) => value?.toLocaleLowerCase().includes(term));
             }),
           );
           return (
-            <div key={id} className="grid gap-0.5">
+            <div key={JSON.stringify([id, identity])} className="grid gap-0.5">
               {groups.length > 1 && (
                 <p className="truncate px-2 pt-1 text-xs font-medium text-sidebar-muted-foreground">
                   {labels.get(id) ?? id}
@@ -324,10 +352,10 @@ export function BotSidebarSection({
               <BotSidebarInitialize
                 environmentId={id}
                 show={!term && status === "ready"}
-                hasSecretary={cards.some(({ bot }) => bot.role === "secretary")}
+                secretary={cards.find(({ bot }) => bot.role === "secretary")?.bot ?? null}
                 empty={cards.length === 0}
                 canCreate={canCreate}
-                onCreate={() => setCreating(id)}
+                onCreate={() => openCreate(id)}
                 onInitialize={(bot) => setRevealed(JSON.stringify([id, bot.id]))}
               />
               {term && status === "ready" && matches.size === 0 && (
@@ -351,13 +379,14 @@ export function BotSidebarSection({
                       environmentId={id}
                       route={data.route}
                       visible={matches.has(card)}
+                      search={term}
                       focusTask={
                         term
-                          ? tasks.find(({ shell, run }) =>
-                              (shell?.title ?? run?.task)?.toLocaleLowerCase().includes(term),
-                            )?.binding.threadId
+                          ? tasks.find(({ title }) => title?.toLocaleLowerCase().includes(term))
+                              ?.binding.threadId
                           : undefined
                       }
+                      history={history.controls(id, bot.id)}
                       revealed={revealed === key}
                       providers={providers.get(id) ?? noProviders}
                       onFocus={(node) => {
@@ -374,13 +403,13 @@ export function BotSidebarSection({
           );
         })}
       </div>
-      {creating && (
+      {creating && creationEnvironment && (
         <Suspense fallback={null}>
           <SidebarCreate
-            key={creating}
-            environmentId={creating}
+            key={JSON.stringify(creating)}
+            environmentId={creating.environmentId}
             onClose={() => setCreating(null)}
-            onPick={(bot) => pick(creating, bot)}
+            onPick={(bot) => pick(creating.environmentId, bot)}
           />
         </Suspense>
       )}
@@ -420,7 +449,7 @@ function SidebarCreate({
 
 function BotSidebarInitialize({
   environmentId,
-  hasSecretary,
+  secretary,
   show,
   empty,
   canCreate,
@@ -428,7 +457,7 @@ function BotSidebarInitialize({
   onInitialize,
 }: {
   environmentId: EnvironmentId;
-  hasSecretary: boolean;
+  secretary: Bot | null;
   show: boolean;
   empty: boolean;
   canCreate: boolean;
@@ -440,11 +469,16 @@ function BotSidebarInitialize({
   const gt = useGT();
   const { setOpenMobile, isMobile } = useSidebarMobile();
   const ensure = useInitializeBot(environmentId);
-  const [created, setCreated] = useState<Bot | null>(null);
+  const [createdId, setCreatedId] = useState<BotId | null>(null);
   const [initializing, setInitializing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const created = secretary?.id === createdId ? secretary : null;
+  if (show && createdId && !created && !initializing) {
+    setCreatedId(null);
+    setError(null);
+  }
   const home = useBotHomeNavigation(environmentId, created);
-  if (!show || (hasSecretary && !created && !initializing)) return null;
+  if (!show || (secretary && !created && !initializing)) return null;
   return (
     <div className="grid justify-items-start gap-1 px-2 py-2 text-sm">
       {empty && (
@@ -473,11 +507,11 @@ function BotSidebarInitialize({
                   setError(formatEnvironmentQueryError(result.cause, m));
                 return;
               }
-              setCreated(bot);
+              setCreatedId(bot.id);
               onInitialize(bot);
               const didOpen = await home.open(bot, () => router.state.location === location);
               if (didOpen) {
-                setCreated(null);
+                setCreatedId(null);
                 if (isMobile) setOpenMobile(false);
               }
             };

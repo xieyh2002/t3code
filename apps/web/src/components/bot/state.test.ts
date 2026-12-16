@@ -329,7 +329,7 @@ describe("Bot 分区投影", () => {
     expect(card?.tasks.map(({ binding, state }) => [binding.threadId, state])).toEqual([
       [older.threadId, "needs_you"],
       [projectTask.threadId, "needs_you"],
-      [unknown.threadId, "idle"],
+      [unknown.threadId, "unknown"],
     ]);
     const completed = reduceBotEvent(initial, {
       type: "run.updated",
@@ -339,4 +339,26 @@ describe("Bot 分区投影", () => {
     expect(projectBotSidebar(env, completed, shells, true)[0]?.workingCount).toBe(2);
     expect(projectBotSidebar(env, completed, shells, false)[0]?.workingCount).toBe(0);
   });
+});
+
+it("历史运行仅关联对应 Bot 和线程，迟到活动页不覆盖已核实的终态", () => {
+  const finished = {
+    ...run,
+    status: "failed" as const,
+    task: "Confirmed terminal status",
+    startedAt: snapshot.snapshot.bots[0]!.bot.createdAt,
+    finishedAt: snapshot.snapshot.bots[0]!.bot.updatedAt,
+  };
+  const initial = reduceBotEvent(null, {
+    ...snapshot,
+    snapshot: { ...snapshot.snapshot, bindings: [binding, projectTask], runs: [finished] },
+  })!;
+  const history = new Map([[specialist.id, [[run, { ...run, threadId: binding.threadId }]]]]);
+  const [card] = projectBotSidebar(env, initial, [], true, history).filter(
+    ({ bot }) => bot.id === specialist.id,
+  );
+  expect(card?.tasks).toMatchObject([
+    { title: "Confirmed terminal status", state: "failed", working: false },
+  ]);
+  expect(card?.home?.run).toBeUndefined();
 });

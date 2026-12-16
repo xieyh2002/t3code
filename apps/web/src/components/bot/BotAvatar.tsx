@@ -25,6 +25,15 @@ export function BotActivityMark({ kind }: { kind: "needs_you" | "working" }) {
             fill="currentColor"
             fillOpacity={0.35}
           />
+          <circle
+            cx="8"
+            cy="8"
+            r="6"
+            className="text-warning-foreground"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+          />
         </>
       ) : (
         <path
@@ -134,15 +143,25 @@ function Owl() {
   );
 }
 
+const avatarSurfaces = {
+  sidebar: "bg-sidebar",
+  selected: "bg-sidebar-row-selected",
+  background: "bg-background",
+  popover: "bg-popover",
+} as const;
+
 export function BotAvatar({
   bot,
   state,
   size = "sidebar",
+  surface,
 }: {
   bot: Bot;
   state?: "needs_you" | "working" | undefined;
   size?: "sidebar" | "header";
+  surface?: keyof typeof avatarSurfaces;
 }) {
+  const surfaceClass = avatarSurfaces[surface ?? (size === "sidebar" ? "sidebar" : "background")];
   return (
     <span
       aria-hidden="true"
@@ -167,7 +186,12 @@ export function BotAvatar({
         </svg>
       </span>
       {state && (
-        <span className="absolute -right-0.5 -bottom-0.5 grid size-4 place-items-center rounded-full bg-sidebar">
+        <span
+          className={cn(
+            "absolute -right-0.5 -bottom-0.5 grid size-4 place-items-center rounded-full",
+            surfaceClass,
+          )}
+        >
           <BotActivityMark kind={state} />
         </span>
       )}

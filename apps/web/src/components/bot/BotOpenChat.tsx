@@ -20,7 +20,11 @@ export function useOpenBotThread() {
     });
 }
 
-export function useBotHomeNavigation(environmentId: EnvironmentId, bot: Bot | null) {
+export function useBotHomeNavigation(
+  environmentId: EnvironmentId,
+  bot: Bot | null,
+  onError?: () => void,
+) {
   const router = useRouter();
   const navigate = useOpenBotThread();
   const [error, setError] = useState(false);
@@ -48,6 +52,7 @@ export function useBotHomeNavigation(environmentId: EnvironmentId, bot: Bot | nu
         return true;
       } else if (result?._tag === "Failure") {
         setError(true);
+        onError?.();
       }
     },
   };

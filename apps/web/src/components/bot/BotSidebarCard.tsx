@@ -1,7 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
-import { useAtomValue } from "@effect/atom-react";
 import { msg, part, plural, T, useGT, useMessages } from "gt-react";
 import {
   CheckCircle2Icon,
@@ -25,12 +23,7 @@ import { useSidebarMobile } from "../ui/sidebar";
 import { BotActivityMark, BotAvatar } from "./BotAvatar";
 import { useBotHomeNavigation, useOpenBotThread } from "./BotOpenChat";
 import { roleCopy } from "./copy";
-import {
-  botRunPages,
-  mergeRunPages,
-  type BotSidebarCardData,
-  type BotSidebarThread,
-} from "./state";
+import type { BotSidebarCardData, BotSidebarThread } from "./state";
 
 const focusRing =
   "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
@@ -46,6 +39,7 @@ const stateLabels = {
   limited: msg("Usage limit reached"),
   cancelled: msg("Cancelled"),
   idle: msg("Idle"),
+  unknown: msg("Task details unavailable"),
 };
 const taskKinds = {
   project_task: msg("Project task"),
@@ -113,6 +107,8 @@ export function BotSidebarCard({
   visible,
   revealed,
   focusTask,
+  search,
+  history,
   providers,
   onFocus,
 }: {
@@ -122,6 +118,8 @@ export function BotSidebarCard({
   visible: boolean;
   revealed: boolean;
   focusTask: ScopedThreadRef["threadId"] | undefined;
+  search: string;
+  history: { loading: boolean; retry: (() => void) | undefined; load: (() => void) | undefined };
   providers: Providers;
   onFocus: (node: HTMLButtonElement | null) => void;
 }) {
@@ -144,21 +142,13 @@ export function BotSidebarCard({
     revealed: boolean;
   } | null>(null);
   const [limit, setLimit] = useState(3);
-  const [cursors, setCursors] = useState<readonly string[] | null>(null);
-  const pages = useAtomValue(
-    botRunPages(environmentId, bot.id, cursors ?? [], cursors !== null && visible),
-  );
-  const results = pages.map((page) => AsyncResult.getOrElse(page, () => null));
-  const history = new Map(
-    mergeRunPages(
-      results.map((result) => result?.runs ?? []),
-      [],
-    ).map((run) => [run.id, run]),
-  );
-  const expanded =
-    !!focusTask ||
+  const [searchFold, setSearchFold] = useState<{ query: string; expanded: boolean } | null>(null);
+  if (searchFold && searchFold.query !== search) setSearchFold(null);
+  const normallyExpanded =
     fold?.expanded === true ||
     (!(fold?.route === routeKey && fold.revealed === revealed) && (active || revealed));
+  const expanded =
+    searchFold?.query === search ? searchFold.expanded : Boolean(focusTask) || normallyExpanded;
   const summary = approvals.length
     ? gt`Deletion approval pending`
     : needsYouCount
@@ -173,7 +163,8 @@ export function BotSidebarCard({
             m(roleCopy[bot.role]);
 
   function setExpanded(open: boolean) {
-    setFold({ route: routeKey, expanded: open, revealed });
+    if (search) setSearchFold({ query: search, expanded: open });
+    else setFold({ route: routeKey, expanded: open, revealed });
   }
 
   async function openHome() {
@@ -198,11 +189,12 @@ export function BotSidebarCard({
       return;
     }
     setLimit(limit + 10);
-    if (tasks.slice(limit, limit + 10).some(({ run, shell }) => !run && !shell)) {
-      const next = results.at(-1)?.nextBefore;
-      if (!cursors) setCursors([]);
-      else if (next) setCursors([...cursors, next]);
-    }
+    if (
+      !history.loading &&
+      !history.retry &&
+      tasks.slice(limit, limit + 10).some(({ state }) => state === "unknown")
+    )
+      history.load?.();
   };
   return (
     <li hidden={!visible} className="min-w-0">
@@ -227,6 +219,7 @@ export function BotSidebarCard({
         >
           <BotAvatar
             bot={bot}
+            surface={expanded || active ? "selected" : "sidebar"}
             state={needsYouCount ? "needs_you" : workingCount ? "working" : undefined}
           />
           <span className="grid min-w-0 flex-1 gap-0.5">
@@ -335,27 +328,42 @@ export function BotSidebarCard({
             </li>
             {tasks
               .filter(({ binding }, i) => i < limit || pinned.has(binding.threadId))
-              .map((task) => {
-                const cached = task.binding.runId ? history.get(task.binding.runId) : undefined;
-                const run =
-                  task.run ??
-                  (cached?.botId === bot.id && cached.threadId === task.binding.threadId
-                    ? cached
-                    : undefined);
-                return (
-                  <BotTask
-                    key={task.binding.threadId}
-                    task={task}
-                    title={task.shell?.title || firstLine(run?.task)}
-                    active={activeId === task.binding.threadId}
-                    provider={providers.get(task.instanceId)}
-                    onOpen={async () => {
-                      await openThread({ environmentId, threadId: task.binding.threadId });
-                      if (isMobile) setOpenMobile(false);
-                    }}
-                  />
-                );
-              })}
+              .map((task) => (
+                <BotTask
+                  key={task.binding.threadId}
+                  task={task}
+                  active={activeId === task.binding.threadId}
+                  provider={providers.get(task.instanceId)}
+                  onOpen={async () => {
+                    await openThread({ environmentId, threadId: task.binding.threadId });
+                    if (isMobile) setOpenMobile(false);
+                  }}
+                />
+              ))}
+            {history.loading && (
+              <li role="status" className="ps-8 text-xs text-sidebar-muted-foreground">
+                <T>Loading runs…</T>
+              </li>
+            )}
+            {history.retry && (
+              <li className="flex items-center gap-1 ps-8 text-xs text-sidebar-muted-foreground">
+                <T>Could not load runs.</T>
+                <Button size="xs" variant="ghost" onClick={history.retry}>
+                  <T>Retry</T>
+                </Button>
+              </li>
+            )}
+            {!history.loading &&
+              !history.retry &&
+              history.load &&
+              (limit > 3 || unshown === 0) &&
+              tasks.some(({ state }, index) => index < limit && state === "unknown") && (
+                <li className="ps-8">
+                  <Button size="xs" variant="ghost" onClick={history.load}>
+                    <T>Load earlier runs</T>
+                  </Button>
+                </li>
+              )}
             {canPaginate && (
               <li className="flex flex-wrap gap-1 ps-8">
                 <Button ref={showMoreRef} size="xs" variant="ghost" onClick={showMore}>
@@ -412,13 +420,11 @@ export function BotSidebarCard({
 
 function BotTask({
   task,
-  title,
   active,
   provider,
   onOpen,
 }: {
   task: BotSidebarThread;
-  title: string;
   active: boolean;
   provider?: SidebarProviderEntry | undefined;
   onOpen: () => void;
@@ -428,7 +434,7 @@ function BotTask({
   const gt = useGT();
   const kind = m(taskKinds[task.binding.bindingKind]);
   const status = m(stateLabels[task.state]);
-  const name = title || kind;
+  const name = task.title ?? kind;
   return (
     <li>
       <SharedTooltipTrigger
@@ -467,6 +473,9 @@ function BotTask({
           />
         )}
         <span className="min-w-0 flex-1 truncate">{name}</span>
+        {task.state === "unknown" && (
+          <span className="shrink-0 text-xs text-sidebar-muted-foreground">{status}</span>
+        )}
         <BotTime
           id={timeId}
           activity={task.activity}

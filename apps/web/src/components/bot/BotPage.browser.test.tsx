@@ -23,6 +23,10 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthSessionId,
+  BotApprovalId,
+  BotId,
+  EnvironmentId,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
@@ -37,6 +41,9 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -56,8 +63,10 @@ import { environmentThreadShells } from "~/state/threads";
 import { environmentProjects } from "~/state/projects";
 import { serverEnvironment } from "~/state/server";
 import { environmentSession } from "~/state/session";
+import { useUiStateStore } from "~/uiStateStore";
 import { act, render } from "../../../test/render";
 import Sidebar from "../Sidebar";
+import { ToastProvider } from "../ui/toast";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { Sidebar as SidebarFrame, SidebarProvider } from "../ui/sidebar";
 import {
@@ -109,6 +118,46 @@ const restrictedProvider = {
   supportedRuntimeModes: ["full-access"],
 } satisfies ServerProvider;
 
+const peer = EnvironmentId.make("bot-peer");
+const generalId = ProjectId.make("general");
+const restrictedId = ProjectId.make("restricted");
+const ordinaryId = ThreadId.make("ordinary");
+const thirdBot = {
+  ...specialist,
+  id: BotId.make("archive-bot"),
+  name: "Archive expert",
+  slug: "archive-expert",
+};
+const secondApproval = {
+  ...approval,
+  id: BotApprovalId.make("delete-2"),
+  targetBotId: thirdBot.id,
+};
+const secretaryBinding = { ...binding, threadId: secretary.homeThreadId!, botId: secretary.id };
+const archivedRun: BotRun = {
+  ...run,
+  id: BotRunId.make("late-found-run"),
+  threadId: ThreadId.make("task-archived"),
+  task: "Forensic notebook review",
+  status: "failed",
+  startedAt: now,
+  finishedAt: DateTime.makeUnsafe("2026-10-01T12:02:41Z"),
+};
+const archivedBinding = {
+  ...projectTask,
+  threadId: archivedRun.threadId,
+  runId: archivedRun.id,
+};
+const projectFixture = (id: ProjectId, title: string) => ({
+  id,
+  environmentId: env,
+  title,
+  workspaceRoot: "/fixtures/" + id,
+  defaultModelSelection: null,
+  scripts: [],
+  createdAt: DateTime.formatIso(now),
+  updatedAt: DateTime.formatIso(now),
+});
 const fixture = Effect.fnUntraced(function* ({
   pending = true,
   writable = true,
@@ -118,7 +167,29 @@ const fixture = Effect.fnUntraced(function* ({
   streamDeletion = true,
   empty = false,
   tasks = false,
+  secondEnvironment = false,
+  controlledClock = false,
+  history = false,
+  scoped = false,
+  severalApprovals = false,
+  failFirstOpen = false,
 } = {}) {
+  const deadline = Promise.withResolvers<() => void>();
+  const liveClock = yield* Clock.clockWith(Effect.succeed);
+  const clock: Clock.Clock = {
+    ...liveClock,
+    currentTimeMillisUnsafe: () => liveClock.currentTimeMillisUnsafe(),
+    currentTimeNanosUnsafe: () => liveClock.currentTimeNanosUnsafe(),
+    monotonicTimeNanosUnsafe: () => liveClock.monotonicTimeNanosUnsafe(),
+    sleep: (duration) =>
+      Duration.toMillis(duration) === 5_000
+        ? Effect.suspend(() => {
+            const elapsed = Promise.withResolvers<void>();
+            deadline.resolve(elapsed.resolve);
+            return Effect.promise(() => elapsed.promise);
+          })
+        : liveClock.sleep(duration),
+  };
   const target = new PrimaryConnectionTarget({
     environmentId: env,
     label: "Bot workbench test",
@@ -131,7 +202,7 @@ const fixture = Effect.fnUntraced(function* ({
     network: "online",
     phase: "connected",
   });
-  const events = yield* Queue.unbounded<BotStreamEvent>();
+  const events = yield* Queue.unbounded<BotStreamEvent | null>();
   const stopped = Promise.withResolvers<void>();
   const firstFrame = Promise.withResolvers<void>();
   let preflight: {
@@ -140,7 +211,15 @@ const fixture = Effect.fnUntraced(function* ({
     resume: PromiseWithResolvers<void>;
   } | null = null;
   let revision = 1;
-  let rows = empty ? [] : snapshot.snapshot.bots;
+  let rows = empty
+    ? []
+    : severalApprovals
+      ? [...snapshot.snapshot.bots, { bot: thirdBot, activeRunCount: 0, pendingApprovalCount: 1 }]
+      : snapshot.snapshot.bots;
+  let deleteApprovals = pending ? (severalApprovals ? [approval, secondApproval] : [approval]) : [];
+  let failHistory = history;
+  const repairs = Promise.withResolvers<void>();
+  const initialSubscription = Promise.withResolvers<void>();
   const taskBindings = [
     projectTask,
     ...[1, 2, 3, 4].map((index): BotThreadBinding => ({
@@ -150,11 +229,49 @@ const fixture = Effect.fnUntraced(function* ({
       runId: null,
     })),
   ];
-  let bindings = empty ? [] : tasks ? [binding, ...taskBindings] : snapshot.snapshot.bindings;
+  let bindings = empty
+    ? []
+    : [
+        ...snapshot.snapshot.bindings,
+        ...(tasks ? taskBindings : []),
+        ...(history ? [archivedBinding] : []),
+        ...(severalApprovals ? [secretaryBinding] : []),
+      ];
   const visibleShells = tasks
     ? [
-        threadShell(binding.threadId, { title: "Notebook Home" }),
-        threadShell(ThreadId.make("ordinary"), { title: "Regular thread" }),
+        threadShell(binding.threadId, {
+          title: "Notebook Home",
+          ...(scoped
+            ? {
+                projectId: restrictedId,
+                pinnedAt: DateTime.formatIso(now),
+                group: { id: "shared-group", name: "Fixture shared group" },
+                lineage: {
+                  parentThreadId: ordinaryId,
+                  rootThreadId: ordinaryId,
+                  relationshipToParent: "subagent",
+                },
+              }
+            : {}),
+        }),
+        threadShell(ordinaryId, {
+          title: "Regular thread",
+          ...(scoped
+            ? {
+                projectId: generalId,
+                pinnedAt: DateTime.formatIso(now),
+                group: { id: "shared-group", name: "Fixture shared group" },
+              }
+            : {}),
+        }),
+        ...(scoped
+          ? [
+              threadShell(ThreadId.make("outside-scope"), {
+                projectId: restrictedId,
+                title: "Outside scope",
+              }),
+            ]
+          : []),
         ...taskBindings.map(({ threadId }, index) =>
           threadShell(threadId, { title: "Notebook task " + (index + 1) }),
         ),
@@ -163,7 +280,7 @@ const fixture = Effect.fnUntraced(function* ({
   const opened: string[] = [];
   let ensured = 0;
   let approvalReads = 0;
-  let pendingApproval = pending;
+
   let reads = 0;
   let peak = 0;
   let subscriptions = 0;
@@ -219,13 +336,18 @@ const fixture = Effect.fnUntraced(function* ({
             }
             const bot = rows.find(({ bot }) => bot.id === input.botId)?.bot;
             if (!bot) throw new Error("Missing test Bot");
-            return detail(bot, pendingApproval && bot.id === specialist.id ? 1 : 0);
+            return detail(
+              bot,
+              deleteApprovals.some(({ targetBotId }) => targetBotId === bot.id) ? 1 : 0,
+            );
           }),
         ),
       ),
     "bot.subscribe": () =>
       Stream.suspend(() => {
         attempts++;
+        if (attempts === 1) initialSubscription.resolve();
+        if (attempts === 2) repairs.resolve();
         if (unsupported) return Stream.die("Unknown request tag: bot.subscribe");
         subscriptions++;
         peak = Math.max(peak, subscriptions);
@@ -242,13 +364,24 @@ const fixture = Effect.fnUntraced(function* ({
                       revision,
                       bots: rows,
                       bindings,
-                      deleteApprovals: pendingApproval ? [approval] : [],
+                      deleteApprovals,
+                      runs: history
+                        ? [
+                            run,
+                            ...Array.from({ length: 19 }, (_, index) => ({
+                              ...run,
+                              botId: secretary.id,
+                              id: BotRunId.make("recent-" + index),
+                              threadId: ThreadId.make("recent-thread-" + index),
+                            })),
+                          ]
+                        : snapshot.snapshot.runs,
                     },
                   }) satisfies BotStreamEvent,
               ),
             ),
           ),
-          Stream.fromQueue(events),
+          Stream.fromQueue(events).pipe(Stream.takeWhile((event) => event !== null)),
         ).pipe(
           Stream.ensuring(
             Effect.sync(() => {
@@ -259,10 +392,17 @@ const fixture = Effect.fnUntraced(function* ({
         );
       }),
     "bot.listRuns": (input) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         runRequests.push(input);
+        if (history && failHistory) {
+          failHistory = false;
+          return yield* new BotFailure({
+            code: "not_available",
+            message: "Fixture history unavailable",
+          });
+        }
         return input.before
-          ? { runs: [earlier, run], nextBefore: null }
+          ? { runs: history ? [archivedRun] : [earlier, run], nextBefore: null }
           : { runs: [run], nextBefore: "server-cursor" };
       }),
     "bot.listDeleteApprovals": () =>
@@ -271,9 +411,10 @@ const fixture = Effect.fnUntraced(function* ({
       }).pipe(
         Effect.andThen(waitPreflight("approval")),
         Effect.map(() =>
-          pendingApproval
-            ? [{ approval, targetBot: specialist, impact: detail(specialist).deleteImpact }]
-            : [],
+          deleteApprovals.map((request) => {
+            const targetBot = request.targetBotId === thirdBot.id ? thirdBot : specialist;
+            return { approval: request, targetBot, impact: detail(targetBot).deleteImpact };
+          }),
         ),
       ),
     "bot.ensureSecretary": () =>
@@ -284,8 +425,11 @@ const fixture = Effect.fnUntraced(function* ({
         return secretary;
       }),
     "bot.openHomeThread": ({ botId }) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         opened.push(botId);
+        if (failFirstOpen && opened.length === 1) {
+          return yield* new BotFailure({ code: "launch_failed", message: "Fixture Home failure" });
+        }
         const bot = botId === secretary.id ? secretary : specialist;
         const home = { ...binding, botId, threadId: bot.homeThreadId! };
         if (!bindings.some(({ threadId }) => threadId === home.threadId)) {
@@ -312,10 +456,11 @@ const fixture = Effect.fnUntraced(function* ({
     "bot.resolveDeleteApproval": (input) =>
       Effect.sync(() => {
         resolveRequests.push(input);
-        pendingApproval = false;
+        const original = deleteApprovals.find(({ id }) => id === input.approvalId) ?? approval;
+        deleteApprovals = deleteApprovals.filter(({ id }) => id !== input.approvalId);
         const accepted = input.decision === "approve";
         const result = {
-          ...approval,
+          ...original,
           status: accepted ? ("approved" as const) : ("rejected" as const),
           resolvedAt: now,
         };
@@ -325,16 +470,16 @@ const fixture = Effect.fnUntraced(function* ({
           revision: ++revision,
         });
         if (accepted) {
-          rows = rows.filter(({ bot }) => bot.id !== specialist.id);
+          rows = rows.filter(({ bot }) => bot.id !== original.targetBotId);
           Queue.offerUnsafe(events, {
             type: "bot.deleted",
-            botId: specialist.id,
+            botId: original.targetBotId,
             revision: ++revision,
           });
         }
         return {
           approval: result,
-          deletedBotId: accepted ? specialist.id : null,
+          deletedBotId: accepted ? original.targetBotId : null,
           directoryCleaned: accepted ? false : null,
         };
       }),
@@ -342,7 +487,7 @@ const fixture = Effect.fnUntraced(function* ({
       Effect.sync(() => {
         directRequests.push(input);
         rows = rows.filter(({ bot }) => bot.id !== input.botId);
-        if (input.botId === secretary.id) pendingApproval = false;
+        if (input.botId === secretary.id) deleteApprovals = [];
         if (streamDeletion) {
           Queue.offerUnsafe(events, {
             type: "bot.deleted",
@@ -385,11 +530,55 @@ const fixture = Effect.fnUntraced(function* ({
     disconnect: Effect.void,
     retryNow: Effect.void,
   });
+  const peerTarget = new PrimaryConnectionTarget({
+    environmentId: peer,
+    label: "Peer environment",
+    httpBaseUrl: "http://peer.example.test",
+    wsBaseUrl: "ws://peer.example.test",
+  });
+  const peerTransport = {
+    ...transport,
+    client: {
+      ...transport.client,
+      "bot.subscribe": () =>
+        Stream.concat(
+          Stream.succeed({
+            ...snapshot,
+            snapshot: {
+              ...snapshot.snapshot,
+              bots: [],
+              bindings: [],
+              runs: [],
+              deleteApprovals: [],
+            },
+          }),
+          Stream.never,
+        ),
+    },
+  } as RpcSession;
+  const peerSupervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+    ...supervisor,
+    target: peerTarget,
+    session: yield* SubscriptionRef.make(Option.some(peerTransport)),
+  });
+  const selectSupervisor = (id: EnvironmentId) => (id === peer ? peerSupervisor : supervisor);
   const service = {
-    run: (_id, effect) =>
-      Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-    followStream: (_id, stream) =>
-      Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+    run: (id, effect) =>
+      Effect.provideService(
+        effect,
+        EnvironmentSupervisor.EnvironmentSupervisor,
+        selectSupervisor(id),
+      ),
+    followStream: (id, stream) => {
+      const provided = Stream.provideService(
+        stream,
+        EnvironmentSupervisor.EnvironmentSupervisor,
+        selectSupervisor(id),
+      );
+      return controlledClock && id === env
+        ? Stream.provideService(provided, Clock.Clock, clock)
+        : provided;
+    },
     stateChanges: () => SubscriptionRef.changes(state),
   } satisfies Pick<
     EnvironmentRegistry.EnvironmentRegistry["Service"],
@@ -422,10 +611,24 @@ const fixture = Effect.fnUntraced(function* ({
         environmentCatalog.catalogValueAtom,
         {
           isReady: true,
-          entries: new Map([[env, { target, enabled: true, profile: Option.none() }]]),
+          entries: new Map([
+            [env, { target, enabled: true, profile: Option.none() }],
+            ...(secondEnvironment
+              ? ([[peer, { target: peerTarget, enabled: true, profile: Option.none() }]] as const)
+              : []),
+          ]),
         },
         { skipInitialRun: true },
       ],
+      ...(secondEnvironment
+        ? ([
+            [
+              environmentSummaries.connectedEnvironmentIdsAtom,
+              [env, peer],
+              { skipInitialRun: true },
+            ],
+          ] as const)
+        : []),
       [environmentPresentations.connectionPhaseAtom(env), "connected", { skipInitialRun: true }],
       [
         environmentSession.sessionStateAtom(env),
@@ -435,11 +638,35 @@ const fixture = Effect.fnUntraced(function* ({
       [environmentThreadShells.quietThreadShellsAtom, visibleShells, { skipInitialRun: true }],
       [environmentThreadShells.threadShellsAtom, visibleShells, { skipInitialRun: true }],
       [environmentThreadShells.visibleThreadShellsAtom, visibleShells, { skipInitialRun: true }],
-      [environmentProjects.projectsAtom, [], { skipInitialRun: true }],
+      [
+        environmentProjects.projectsAtom,
+        scoped
+          ? [
+              projectFixture(generalId, "General project"),
+              projectFixture(restrictedId, "Restricted project"),
+            ]
+          : [],
+        { skipInitialRun: true },
+      ],
+      ...(secondEnvironment
+        ? ([
+            [
+              environmentPresentations.connectionPhaseAtom(peer),
+              "connected",
+              { skipInitialRun: true },
+            ],
+            [
+              environmentSession.sessionStateAtom(peer),
+              AsyncResult.success(auth),
+              { skipInitialRun: true },
+            ],
+          ] as const)
+        : []),
       [
         serverEnvironment.settingsValueAtom(env),
         {
           ...DEFAULT_SERVER_SETTINGS,
+          threadGroupsEnabled: scoped,
           providerInstances: {
             ...DEFAULT_SERVER_SETTINGS.providerInstances,
             [provider.instanceId]: { driver: provider.driver, enabled: true, config: {} },
@@ -465,6 +692,11 @@ const fixture = Effect.fnUntraced(function* ({
   registry.mount(environmentPresentations.connectionPhaseAtom(env));
   registry.mount(environmentPresentations.providersByEnvironmentAtom);
   registry.mount(serverEnvironment.settingsValueAtom(env));
+  if (secondEnvironment) {
+    registry.mount(environmentSession.sessionStateAtom(peer));
+    registry.mount(environmentPresentations.connectionPhaseAtom(peer));
+    registry.mount(environmentSummaries.connectedEnvironmentIdsAtom);
+  }
   return {
     registry,
     resolveRequests,
@@ -474,6 +706,44 @@ const fixture = Effect.fnUntraced(function* ({
     createRequests,
     updateRequests,
     firstFrame: firstFrame.resolve,
+    firstDeadline: deadline.promise,
+    initialSubscription: initialSubscription.promise,
+    repairs: repairs.promise,
+    endFeed: () => Queue.offerUnsafe(events, null),
+    setOnline(online: boolean) {
+      registry
+        .ensureNode(environmentSummaries.connectedEnvironmentIdsAtom)
+        .setInitialValue(
+          online ? (secondEnvironment ? [env, peer] : [env]) : secondEnvironment ? [peer] : [],
+        );
+      registry
+        .ensureNode(environmentSession.transportSessionAtom(env))
+        .setInitialValue(AsyncResult.success(online ? Option.some(transport) : Option.none()));
+    },
+    setIdentity(identity: string, readable: boolean) {
+      registry.ensureNode(environmentSession.sessionStateAtom(env)).setInitialValue(
+        AsyncResult.success({
+          ...auth,
+          sessionId: AuthSessionId.make(identity),
+          permissions: readable ? (auth.permissions ?? []) : [],
+        }),
+      );
+    },
+    remoteDecision(approvalId: typeof approval.id) {
+      const chosen = deleteApprovals.find(({ id }) => id === approvalId);
+      if (!chosen) return;
+      deleteApprovals = deleteApprovals.filter(({ id }) => id !== approvalId);
+      Queue.offerUnsafe(events, {
+        type: "deleteApproval.updated",
+        approval: { ...chosen, status: "rejected", resolvedAt: now },
+        revision: ++revision,
+      });
+    },
+    remoteDeleteSecretary() {
+      rows = rows.filter(({ bot }) => bot.id !== secretary.id);
+      bindings = bindings.filter(({ botId }) => botId !== secretary.id);
+      Queue.offerUnsafe(events, { type: "bot.deleted", botId: secretary.id, revision: ++revision });
+    },
     holdDeletePreflight(kind: "detail" | "approval") {
       const started = Promise.withResolvers<void>();
       const resume = Promise.withResolvers<void>();
@@ -509,13 +779,13 @@ function PaletteEntry() {
   ) : null;
 }
 
-function PlacedThread() {
+function PlacedThread({ compact = false }: { compact?: boolean }) {
   const params = useParams({ strict: false });
   const refKey = { environmentId: env, threadId: ThreadId.make(params.threadId ?? "ordinary") };
   const { threads, botSection, canRevealRoute } = useBotSidebarPartition(false, refKey);
   return (
     <SharedTooltipProvider>
-      <div className="flex w-300 shrink-0 gap-2">
+      <div className={compact ? "flex w-240 shrink-0 gap-2" : "flex w-300 shrink-0 gap-2"}>
         <div className="flex w-[335px] shrink-0 flex-col">
           <BotSidebarSection data={botSection} providers={new Map()} />
           <ul aria-label="普通线程测试列表">
@@ -559,12 +829,14 @@ function FullSidebar() {
 function routed(
   registry: AtomRegistry.AtomRegistry,
   path: string,
-  workspace: boolean | "sidebar" = false,
+  workspace: boolean | "sidebar" | "compact" = false,
 ) {
   const root = createRootRoute({
     component: () => (
       <SidebarProvider>
-        <Outlet />
+        <ToastProvider>
+          <Outlet />
+        </ToastProvider>
       </SidebarProvider>
     ),
   });
@@ -580,20 +852,22 @@ function routed(
     component:
       workspace === "sidebar"
         ? FullSidebar
-        : workspace
-          ? PlacedThread
-          : () => (
-              <>
-                <BotSidebarUtilityItem
-                  Item={({ label, onClick, icon }) => (
-                    <button type="button" onClick={onClick} aria-label={label}>
-                      {icon}
-                    </button>
-                  )}
-                />
-                <PaletteEntry />
-              </>
-            ),
+        : workspace === "compact"
+          ? () => <PlacedThread compact />
+          : workspace
+            ? PlacedThread
+            : () => (
+                <>
+                  <BotSidebarUtilityItem
+                    Item={({ label, onClick, icon }) => (
+                      <button type="button" onClick={onClick} aria-label={label}>
+                        {icon}
+                      </button>
+                    )}
+                  />
+                  <PaletteEntry />
+                </>
+              ),
   });
   const router = createRouter({
     routeTree: root.addChildren([shell.addChildren([bots, thread])]),
@@ -1173,6 +1447,319 @@ it.live("宿主侧栏的普通搜索排除 Bot 绑定，撤绑后可再次找到
         h.updateBinding(null);
       });
       await expect.element(screen.getByRole("option", { name: /Notebook Home/ })).toBeVisible();
+    });
+  }),
+);
+
+it.live("首帧超时只降级当前环境，重试后的迟到快照恢复去重和范围保护", () =>
+  Effect.gen(function* () {
+    using h = yield* fixture({
+      tasks: true,
+      pending: false,
+      delayedSnapshot: true,
+      secondEnvironment: true,
+      controlledClock: true,
+    });
+    yield* Effect.promise(async () => {
+      const { ui } = routed(h.registry, `/${env}/${binding.threadId}`, true);
+      // 使用真实 Bot 文件路由及内存历史。
+      await using screen = await render(ui, { router: false });
+      const sidebar = screen.getByRole("region", { name: "Bots" });
+      const ordinary = screen.getByRole("list", { name: "普通线程测试列表" });
+      await h.initialSubscription;
+      await expect.element(sidebar.getByText("No Bots yet")).toBeVisible();
+      await expect.element(ordinary.getByText("Regular thread")).not.toBeInTheDocument();
+      const expire = await h.firstDeadline;
+      await act(() => {
+        expire();
+      });
+      await h.repairs;
+      await expect.element(sidebar.getByText("Bot status is unavailable.")).toBeVisible();
+      await expect
+        .element(sidebar.getByRole("button", { name: "Retry", exact: true }))
+        .toBeVisible();
+      await expect.element(ordinary.getByText("Regular thread")).toBeVisible();
+      await expect.element(screen.getByTestId("scope-reveal")).toHaveTextContent("false");
+      await expect.element(sidebar.getByText("No Bots yet")).toBeVisible();
+      h.firstFrame();
+      await expect.element(sidebar.getByText("Bot status is unavailable.")).not.toBeInTheDocument();
+      await expect.element(screen.getByRole("heading", { name: specialist.name })).toBeVisible();
+      await expect.element(ordinary.getByText("Notebook Home")).not.toBeInTheDocument();
+      expect(h.stats().attempts).toBe(2);
+      expect(h.stats().peak).toBe(1);
+    });
+  }),
+);
+
+it.live("短时离线保留绑定键，撤销读权限或切换身份后立即丢弃旧索引", () =>
+  Effect.gen(function* () {
+    using h = yield* fixture({ tasks: true, pending: false, secondEnvironment: true });
+    yield* Effect.promise(async () => {
+      const { ui } = routed(h.registry, `/${env}/ordinary`, true);
+      // 使用真实 Bot 文件路由及内存历史。
+      await using screen = await render(ui, { router: false });
+      const ordinary = screen.getByRole("list", { name: "普通线程测试列表" });
+      await expect
+        .element(screen.getByRole("button", { name: `Open Home Chat for ${specialist.name}` }))
+        .toBeVisible();
+      await act(() => {
+        h.endFeed();
+      });
+      await h.repairs;
+      await act(() => {
+        h.endFeed();
+      });
+      await expect.element(screen.getByText("Bot status is unavailable.")).toBeVisible();
+      await expect.element(ordinary.getByText("Regular thread")).toBeVisible();
+      await expect.element(ordinary.getByText("Notebook Home")).not.toBeInTheDocument();
+      await screen.getByRole("button", { name: "Retry", exact: true }).click();
+      await expect
+        .element(screen.getByRole("button", { name: `Open Home Chat for ${specialist.name}` }))
+        .toBeVisible();
+      await act(() => h.setOnline(false));
+      await expect.element(screen.getByText("Bots are offline")).toBeVisible();
+      await expect.element(ordinary.getByText("Regular thread")).toBeVisible();
+      await expect.element(ordinary.getByText("Notebook Home")).not.toBeInTheDocument();
+      await act(() => h.setOnline(true));
+      await expect
+        .element(screen.getByRole("button", { name: `Open Home Chat for ${specialist.name}` }))
+        .toBeVisible();
+      await act(() => h.setOnline(false));
+      await act(() => {
+        h.setIdentity("bot-fixture", false);
+      });
+      await expect.element(ordinary.getByText("Notebook Home")).toBeVisible();
+      await act(() => {
+        h.setIdentity("bot-fixture-new", true);
+      });
+      await expect.element(ordinary.getByText("Notebook Home")).toBeVisible();
+      await act(() => h.setOnline(true));
+      await expect.element(ordinary.getByText("Notebook Home")).not.toBeInTheDocument();
+    });
+  }),
+);
+
+it.live("补页失败可重试，首帧 20 条之外的任务按历史状态、时间和标题排序及搜索", () =>
+  Effect.gen(function* () {
+    using h = yield* fixture({ tasks: true, history: true, pending: false });
+    yield* Effect.promise(async () => {
+      const { ui } = routed(h.registry, `/${env}/ordinary`, true);
+      // 使用真实 Bot 文件路由及内存历史。
+      await using screen = await render(ui, { router: false });
+      const sidebar = screen.getByRole("region", { name: "Bots" });
+      const tree = sidebar.getByRole("list", { name: `Chats for ${specialist.name}` });
+      await sidebar.getByRole("button", { name: `Expand ${specialist.name}` }).click();
+      await tree.getByRole("button", { name: /Show more/ }).click();
+      await expect.element(tree.getByText("Task details unavailable")).toBeVisible();
+      await tree.getByRole("button", { name: "Retry", exact: true }).click();
+      await tree.getByRole("button", { name: "Load earlier runs" }).click();
+      const historical = tree.getByRole("button", { name: /Forensic notebook review.*Failed/ });
+      await expect.element(historical).toBeVisible();
+      await expect.element(historical.getByText("2m 41s")).toBeVisible();
+      await expect
+        .element(tree.getByRole("button", { name: /task:/ }).nth(1))
+        .toHaveAccessibleName(/Forensic notebook review.*Failed/);
+      expect(h.runRequests.at(-1)?.before).toBe("server-cursor");
+      await tree.getByRole("button", { name: "Show less" }).click();
+      await sidebar.getByRole("button", { name: `Collapse ${specialist.name}` }).click();
+      await sidebar.getByRole("button", { name: "Search Bots" }).click();
+      const search = sidebar.getByRole("searchbox");
+      await search.fill("Forensic notebook review");
+      await expect.element(historical).toBeVisible();
+      await sidebar.getByRole("button", { name: `Collapse ${specialist.name}` }).click();
+      await expect.element(historical).not.toBeInTheDocument();
+      await search.fill("Forensic notebook");
+      await expect.element(historical).toBeVisible();
+      await search.fill("");
+      await expect.element(historical).not.toBeInTheDocument();
+    });
+  }),
+);
+
+it.live("双环境创建草稿仅在同身份断线时保留，撤权后重新进入得到空表单", () =>
+  Effect.gen(function* () {
+    using h = yield* fixture({ secondEnvironment: true, pending: false });
+    yield* Effect.promise(async () => {
+      const { ui } = routed(h.registry, `/${env}/ordinary`, true);
+      // 使用真实 Bot 文件路由及内存历史。
+      await using screen = await render(ui, { router: false });
+      await expect.element(screen.getByText("Peer environment")).toBeVisible();
+      const sidebar = screen.getByRole("region", { name: "Bots" });
+      async function createInMain() {
+        await sidebar.getByRole("button", { name: "New Bot", exact: true }).first().click();
+        await page.getByRole("menuitem", { name: /Create in Bot workbench test/ }).click();
+      }
+      await expect.element(sidebar.getByText("No Bots yet")).toBeVisible();
+      await createInMain();
+      const dialog = page.getByRole("dialog");
+      const name = dialog.getByRole("textbox", { name: "Name" });
+      await name.fill("Previous identity draft");
+      await act(() => h.setOnline(false));
+      await expect.element(name).toHaveValue("Previous identity draft");
+      await expect
+        .element(dialog.getByRole("button", { name: "Create Bot", exact: true }))
+        .toBeDisabled();
+      await act(() => {
+        h.setIdentity("bot-fixture", false);
+      });
+      await expect.element(dialog).not.toBeInTheDocument();
+      await expect.element(sidebar.getByText("No Bots yet")).toBeVisible();
+      await act(() => {
+        h.setIdentity("bot-fixture-new", true);
+      });
+      await act(() => h.setOnline(true));
+      await expect.element(dialog).not.toBeInTheDocument();
+      await expect
+        .element(sidebar.getByRole("button", { name: `Open Home Chat for ${specialist.name}` }))
+        .toBeVisible();
+      await createInMain();
+      await expect.element(name).toHaveValue("");
+      expect(h.createRequests).toEqual([]);
+    });
+  }),
+);
+
+it.live("秘书 Home 打开失败保留重试，远端删除后改为重新初始化", () =>
+  Effect.gen(function* () {
+    using h = yield* fixture({ empty: true, pending: false, failFirstOpen: true });
+    yield* Effect.promise(async () => {
+      const { ui } = routed(h.registry, `/${env}/ordinary`, true);
+      // 使用真实 Bot 文件路由及内存历史。
+      await using screen = await render(ui, { router: false });
+      const initialize = screen.getByRole("button", { name: "Initialize secretary" });
+      await initialize.click();
+      await expect
+        .element(screen.getByRole("button", { name: "Retry opening Home Chat" }))
+        .toBeEnabled();
+      await act(() => {
+        h.remoteDeleteSecretary();
+      });
+      await expect.element(initialize).toBeEnabled();
+      expect(h.stats().ensured).toBe(1);
+      expect(h.opened).toEqual([secretary.id]);
+      await initialize.click();
+      await expect.element(screen.getByRole("heading", { name: secretary.name })).toBeVisible();
+      expect(h.stats().ensured).toBe(2);
+      expect(h.opened).toEqual([secretary.id, secretary.id]);
+    });
+  }),
+);
+
+it.live("真实侧栏保留持久项目范围，Bot 父链和置顶组成员不回流普通列表", () =>
+  Effect.gen(function* () {
+    using h = yield* fixture({ tasks: true, scoped: true, delayedSnapshot: true, pending: false });
+    yield* Effect.promise(async () => {
+      const { router, ui } = routed(h.registry, `/${env}/${binding.threadId}`, "sidebar");
+      const store = useUiStateStore.getState();
+      const old = store.sidebarProjectScopeKeys;
+      using _scope = { [Symbol.dispose]: () => store.setSidebarProjectScopeKeys(old) };
+      store.setSidebarProjectScopeKeys([`${env}:/fixtures/general`]);
+      // 使用真实 Bot 文件路由及内存历史。
+      await using screen = await render(ui, { router: false });
+      await expect.element(screen.getByText("Synchronizing Bots…")).toBeVisible();
+      const scopeBefore = useUiStateStore.getState().sidebarProjectScopeKeys;
+      expect(scopeBefore).toEqual([`${env}:/fixtures/general`]);
+      h.firstFrame();
+      await expect.element(screen.getByRole("button", { name: /^Home Chat/ })).toBeVisible();
+      await expect
+        .element(screen.getByText("Notebook Home", { exact: true }))
+        .not.toBeInTheDocument();
+      const parent = screen.getByText("Regular thread", { exact: true });
+      await expect.element(parent).toBeVisible();
+      const pinnedParent = parent.element().closest("[data-thread-item]");
+      expect(pinnedParent).not.toBeNull();
+      expect(pinnedParent?.querySelector('[aria-current="page"]')).toBeNull();
+      expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual(scopeBefore);
+      await act(() => {
+        void router.navigate({
+          to: "/$environmentId/$threadId",
+          params: { environmentId: env, threadId: "outside-scope" },
+        });
+      });
+      await expect.element(screen.getByText("Outside scope", { exact: true })).toBeVisible();
+      expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([]);
+      await expect
+        .element(screen.getByText("Notebook Home", { exact: true }))
+        .not.toBeInTheDocument();
+    });
+  }),
+);
+
+it.live("秘书仅查看所属环境审批，远端先裁决时作废确认并提示另一条清理失败", () =>
+  Effect.gen(function* () {
+    using h = yield* fixture({ severalApprovals: true });
+    yield* Effect.promise(async () => {
+      const { router, ui } = routed(h.registry, `/${env}/ordinary`, true);
+      // 使用真实 Bot 文件路由及内存历史。
+      await using screen = await render(ui, { router: false });
+      await expect
+        .element(screen.getByRole("navigation", { name: "Thread breadcrumb" }))
+        .toBeVisible();
+      expect(h.stats().found).toBe(0);
+      expect(h.stats().approvalReads).toBe(0);
+      await act(() => {
+        void router.navigate({
+          to: "/$environmentId/$threadId",
+          params: { environmentId: env, threadId: secretaryBinding.threadId },
+        });
+      });
+      const banner = screen.getByRole("region", { name: "Pending Bot deletions" });
+      const confirm = "Confirm deletion (including memory)";
+      await expect.element(banner.getByText("Request 1 of 2")).toBeVisible();
+      await banner.getByRole("button", { name: confirm }).click();
+      const dialog = page.getByRole("alertdialog");
+      const held = h.holdDeletePreflight("approval");
+      await dialog.getByRole("button", { name: confirm }).click();
+      await held.started;
+      await act(() => {
+        h.remoteDecision(approval.id);
+      });
+      await expect
+        .element(dialog.getByText("This confirmation has expired.", { exact: false }))
+        .toBeVisible();
+      held.resume();
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      expect(h.resolveRequests).toEqual([]);
+      await expect.element(banner.getByText("Request 1 of 1")).toBeVisible();
+      await banner.getByRole("button", { name: confirm }).click();
+      await dialog.getByRole("button", { name: confirm }).click();
+      await expect
+        .element(
+          page.getByText("Memory directory cleanup could not be confirmed.", { exact: false }),
+        )
+        .toBeVisible();
+      expect(h.resolveRequests).toEqual([{ approvalId: secondApproval.id, decision: "approve" }]);
+      expect(h.stats().found).toBe(0);
+    });
+  }),
+);
+
+it.live("窄顶栏用键盘展开子任务身份，返回 Home 失败时显示通知", () =>
+  Effect.gen(function* () {
+    using h = yield* fixture({ tasks: true, pending: false, failFirstOpen: true });
+    yield* Effect.promise(async () => {
+      const { ui } = routed(h.registry, `/${env}/${projectTask.threadId}`, "compact");
+      // 使用真实 Bot 文件路由及内存历史。
+      await using screen = await render(ui, { router: false });
+      const identity = screen.getByRole("button", {
+        name: "Project task · Core memory is read-only",
+      });
+      await identity.click();
+      await expect
+        .element(page.getByRole("heading", { name: "Project task · Core memory is read-only" }))
+        .toBeVisible();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(identity).toHaveFocus();
+      await userEvent.keyboard("{Enter}");
+      await expect
+        .element(page.getByRole("heading", { name: "Project task · Core memory is read-only" }))
+        .toBeVisible();
+      await userEvent.keyboard("{Escape}");
+      await screen.getByRole("button", { name: "Back to Home Chat" }).click();
+      await expect
+        .element(page.getByText("Could not open Home Chat. Try again.", { exact: true }))
+        .toBeVisible();
+      expect(h.opened).toEqual([specialist.id]);
     });
   }),
 );

@@ -23918,5 +23918,8 @@
   "f20504e56ec0c837": "Bots are offline",
   "f784a349f7740587": "Loading Bot details…",
   "f845f3b52ef36197": "Project task · Core memory is read-only",
-  "fd347e202d7cafbb": "Manage Bots"
+  "fd347e202d7cafbb": "Manage Bots",
+  "a0dda476a7027bc8": "Task details unavailable",
+  "959aac8d652e5254": "Could not load runs.",
+  "26edd71efc4a2e91": "Could not open Home Chat. Try again."
 }

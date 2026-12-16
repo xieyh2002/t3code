@@ -101,7 +101,7 @@ export default function BotInspectorSheet({
         >
           <SheetHeader>
             <div className="flex min-w-0 items-center gap-2 pe-7">
-              <BotAvatar bot={bot} size="header" />
+              <BotAvatar bot={bot} size="header" surface="popover" />
               <SheetTitle>
                 <span className="break-words">{bot.name}</span>
               </SheetTitle>

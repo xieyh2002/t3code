@@ -43,6 +43,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Deferred from "effect/Deferred";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Semaphore from "effect/Semaphore";
@@ -321,9 +322,6 @@ const feedState = Atom.family((_id: EnvironmentId) =>
     Atom.setIdleTTL(0),
   ),
 );
-const retainedBindings = Atom.family((_id: EnvironmentId) =>
-  Atom.make<{ identity: string; bindings: Feed["bindings"] } | null>(null).pipe(Atom.setIdleTTL(0)),
-);
 const failedBotSession = Atom.family((_id: EnvironmentId) =>
   Atom.make<BotSession | null>(null).pipe(Atom.setIdleTTL(0)),
 );
@@ -371,24 +369,30 @@ const subscription = createEnvironmentSubscriptionAtomFamily(connectionAtomRunti
           Effect.sync(() => registry.mount(failedBotSession(id))),
           (release) => Effect.sync(release),
         );
+        const scope = yield* Effect.scope;
         const repairs = yield* Queue.unbounded<void>();
         const repaired = new WeakSet<RpcSession>();
-        let activeTransport: RpcSession | null = null;
+        let attempt: { transport: RpcSession; snapshot: Deferred.Deferred<void> } | null = null;
+        const requestRepair = (transport: RpcSession) => {
+          if (repaired.has(transport)) return false;
+          repaired.add(transport);
+          Queue.offerUnsafe(repairs, undefined);
+          return true;
+        };
         const clear = () => registry.set(feedState(id), null);
         const broken = (transport: RpcSession, cause?: Cause.Cause<unknown>) =>
           Effect.sync(() => {
             const session = registry.get(botSession(id));
             if (session.transport !== transport || !session.readable) return;
+            if (attempt?.transport === transport)
+              Deferred.doneUnsafe(attempt.snapshot, Effect.void);
             clear();
             if (
               cause &&
               Cause.pretty(cause).includes(`Unknown request tag: ${methods.subscribe}`)
             ) {
               markBotUnsupported(registry, id, session);
-            } else if (!repaired.has(transport)) {
-              repaired.add(transport);
-              Queue.offerUnsafe(repairs, undefined);
-            } else {
+            } else if (!requestRepair(transport)) {
               registry.set(failedBotSession(id), session);
             }
           });
@@ -396,13 +400,36 @@ const subscription = createEnvironmentSubscriptionAtomFamily(connectionAtomRunti
           .subscribeBot(
             methods.subscribe,
             (transport) =>
-              Effect.sync(() => {
-                activeTransport = transport;
+              Effect.gen(function* () {
+                if (attempt) Deferred.doneUnsafe(attempt.snapshot, Effect.void);
+                const current = { transport, snapshot: Deferred.makeUnsafe<void>() };
+                attempt = current;
                 clear();
+                yield* Effect.forkIn(
+                  Deferred.await(current.snapshot).pipe(
+                    Effect.timeoutOption("5 seconds"),
+                    Effect.flatMap((result) =>
+                      Effect.sync(() => {
+                        const session = registry.get(botSession(id));
+                        if (
+                          Option.isSome(result) ||
+                          attempt !== current ||
+                          session.transport !== transport ||
+                          !session.readable
+                        )
+                          return;
+                        registry.set(failedBotSession(id), session);
+                        requestRepair(transport);
+                      }),
+                    ),
+                  ),
+                  scope,
+                  { startImmediately: true },
+                );
                 return input;
               }),
             {
-              onDefect: (cause) => (activeTransport ? broken(activeTransport, cause) : Effect.void),
+              onDefect: (cause) => (attempt ? broken(attempt.transport, cause) : Effect.void),
               onComplete: (transport) => broken(transport),
               resubscribe: Stream.fromQueue(repairs),
             },
@@ -420,11 +447,8 @@ const subscription = createEnvironmentSubscriptionAtomFamily(connectionAtomRunti
                 if (next && next !== feed) {
                   registry.set(failedBotSession(id), null);
                   registry.set(feedState(id), { session, feed: next });
-                  if (session.identity && feed?.bindings !== next.bindings) {
-                    registry.set(retainedBindings(id), {
-                      identity: session.identity,
-                      bindings: next.bindings,
-                    });
+                  if (event.type === "snapshot" && attempt?.transport === transport) {
+                    Deferred.doneUnsafe(attempt.snapshot, Effect.void);
                   }
                 }
               }),
@@ -1098,19 +1122,24 @@ export function botRunPage(id: EnvironmentId, botId: BotId, before: string) {
     input: { botId, limit: 20, ...(before ? { before } : {}) },
   });
 }
-const noRunPages = Atom.make([]);
 const runPages = Atom.family((key: string) => {
   const [id, botId, ...cursors] = JSON.parse(key) as [EnvironmentId, BotId, ...string[]];
   return Atom.make((get) =>
     [firstRunCursor, ...cursors].map((cursor) => get(botRunPage(id, botId, cursor))),
   ).pipe(Atom.setIdleTTL(0));
 });
-export const botRunPages = (
-  id: EnvironmentId,
-  botId: BotId,
-  cursors: readonly string[],
-  enabled = true,
-) => (enabled ? runPages(JSON.stringify([id, botId, ...cursors])) : noRunPages);
+export const botRunPages = (id: EnvironmentId, botId: BotId, cursors: readonly string[]) =>
+  runPages(JSON.stringify([id, botId, ...cursors]));
+
+type SidebarRunRequest = { environmentId: EnvironmentId; botId: BotId; cursors: readonly string[] };
+const sidebarRunPages = Atom.family((key: string) => {
+  const requests = JSON.parse(key) as SidebarRunRequest[];
+  return Atom.make((get) =>
+    requests.map(({ environmentId, botId, cursors }) =>
+      get(botRunPages(environmentId, botId, cursors)),
+    ),
+  ).pipe(Atom.setIdleTTL(0));
+});
 
 export function mergeRunPages(pages: readonly (readonly BotRun[])[], events: Iterable<BotRun>) {
   const byId = new Map<BotRunId, BotRun>();
@@ -1221,12 +1250,6 @@ export function useBotDeleteDecision(
           registry.update(feedState(environmentId), (frame) => {
             if (!frame) return frame;
             const feed = removeDeletedBot(frame.feed, bot.id);
-            if (frame.session.identity) {
-              registry.set(retainedBindings(environmentId), {
-                identity: frame.session.identity,
-                bindings: feed.bindings,
-              });
-            }
             return { ...frame, feed };
           });
         }
@@ -1300,24 +1323,41 @@ const sidebarFeedStatus = Atom.family((id: EnvironmentId) =>
   }).pipe(Atom.setIdleTTL(0)),
 );
 
+const botBindings = Atom.family((id: EnvironmentId) =>
+  Atom.make((get) => get(botFeed(id))?.bindings).pipe(Atom.setIdleTTL(0)),
+);
+const botBindingKeys = Atom.family((id: EnvironmentId) =>
+  Atom.make((get) => {
+    const bindings = get(botBindings(id));
+    return bindings && new Set(bindings.keys());
+  }).pipe(Atom.setIdleTTL(0)),
+);
+const retainedBindings = Atom.family((id: EnvironmentId) =>
+  Atom.make((get): { identity: string; keys: ReadonlySet<ThreadId> } | null => {
+    const session = get(botSession(id));
+    const bindings = get(botBindingKeys(id));
+    const previous = Option.getOrNull(
+      get.self<{
+        identity: string;
+        keys: ReadonlySet<ThreadId>;
+      } | null>(),
+    );
+    if (!session.readable || !session.identity) return null;
+    const sameIdentity = previous?.identity === session.identity ? previous : null;
+    return bindings ? { identity: session.identity, keys: bindings } : sameIdentity;
+  }).pipe(Atom.setIdleTTL(0)),
+);
+
 interface SidebarBindingIndex {
   status: SidebarFeedStatus;
-  bindings: Feed["bindings"] | undefined;
+  bindings: Pick<ReadonlySet<ThreadId>, "has"> | undefined;
 }
 
 const sidebarBindingIndex = Atom.family((id: EnvironmentId) =>
   Atom.make((get): SidebarBindingIndex => {
     const status = get(sidebarFeedStatus(id));
-    const live = get(botFeed(id));
-    if (live) return { status, bindings: live.bindings };
     const cached = get(retainedBindings(id));
-    return {
-      status,
-      bindings:
-        status !== "hidden" && cached?.identity === get(botSession(id)).identity
-          ? cached?.bindings
-          : undefined,
-    };
+    return { status, bindings: status === "hidden" ? undefined : cached?.keys };
   }).pipe(
     Atom.withEquality<SidebarBindingIndex>(
       (a, b) => a.status === b.status && a.bindings === b.bindings,
@@ -1345,7 +1385,10 @@ export function partitionBotThreads(
   return {
     threads: shells.filter((shell) => {
       const source = index.get(shell.environmentId);
-      return source?.status !== "syncing" && !source?.bindings?.has(shell.id);
+      return (
+        (source?.status !== "syncing" || source.bindings !== undefined) &&
+        !source?.bindings?.has(shell.id)
+      );
     }),
     canRevealRoute,
   };
@@ -1374,6 +1417,7 @@ interface SidebarEnvironmentFeed {
   status: SidebarFeedStatus;
   feed: Feed | null;
   canCreate: boolean;
+  identity: string | null;
 }
 
 const sidebarEnvironmentFeed = Atom.family((id: EnvironmentId) =>
@@ -1385,12 +1429,14 @@ const sidebarEnvironmentFeed = Atom.family((id: EnvironmentId) =>
       status,
       feed,
       canCreate: status === "ready" && get(botCommands.create.permissionAtom(id)),
+      identity: get(botSession(id)).identity,
     };
   }).pipe(
     Atom.withEquality<SidebarEnvironmentFeed>(
       (a, b) =>
         a.status === b.status &&
         a.canCreate === b.canCreate &&
+        a.identity === b.identity &&
         a.feed?.bots === b.feed?.bots &&
         a.feed?.bindings === b.feed?.bindings &&
         a.feed?.approvals === b.feed?.approvals &&
@@ -1418,6 +1464,89 @@ export function useBotSidebarFeeds(ids: readonly EnvironmentId[]) {
   };
 }
 
+type SidebarHistoryRequest = SidebarRunRequest & { identity: string };
+type SidebarHistoryPages = Atom.Type<ReturnType<typeof botRunPages>>;
+
+export function useBotSidebarHistory(environments: readonly SidebarEnvironmentFeed[]) {
+  const registry = useContext(RegistryContext);
+  const [requested, setRequested] = useState<readonly SidebarHistoryRequest[]>([]);
+  const byId = new Map(environments.map((environment) => [environment.id, environment]));
+  const retained = requested.filter(({ environmentId, identity, botId }) => {
+    const environment = byId.get(environmentId);
+    return (
+      environment?.identity === identity &&
+      environment.status !== "hidden" &&
+      environment.status !== "unknown" &&
+      (!environment.feed || environment.feed.bots.has(botId))
+    );
+  });
+  if (retained.length !== requested.length) setRequested(retained);
+  const live = retained.filter(({ environmentId }) => byId.get(environmentId)?.status === "ready");
+  const results = useAtomValue(
+    sidebarRunPages(
+      JSON.stringify(
+        live.map(({ environmentId, botId, cursors }) => ({ environmentId, botId, cursors })),
+      ),
+    ),
+  );
+  const byEnvironment = new Map<
+    EnvironmentId,
+    Map<BotId, { request: SidebarHistoryRequest; pages: SidebarHistoryPages }>
+  >();
+  for (const [index, request] of live.entries()) {
+    const pages = results[index];
+    if (!pages) continue;
+    const entries = byEnvironment.get(request.environmentId) ?? new Map();
+    entries.set(request.botId, { request, pages });
+    byEnvironment.set(request.environmentId, entries);
+  }
+
+  return {
+    records(id: EnvironmentId) {
+      return new Map(
+        [...(byEnvironment.get(id) ?? [])].map(([botId, { pages }]) => [
+          botId,
+          pages.map((page) => AsyncResult.getOrElse(page, () => null)?.runs ?? []),
+        ]),
+      );
+    },
+    controls(environmentId: EnvironmentId, botId: BotId) {
+      const environment = byId.get(environmentId);
+      const { request, pages } = byEnvironment.get(environmentId)?.get(botId) ?? {};
+      const last = pages?.at(-1);
+      const next = last?._tag === "Success" ? last.value.nextBefore : null;
+      const failed = pages?.findIndex((page) => page._tag === "Failure") ?? -1;
+      const identity = environment?.status === "ready" ? environment.identity : null;
+      return {
+        loading: pages?.some(({ waiting }) => waiting) ?? false,
+        retry:
+          failed >= 0
+            ? () =>
+                registry.refresh(
+                  botRunPage(environmentId, botId, request?.cursors[failed - 1] ?? ""),
+                )
+            : undefined,
+        load:
+          identity && (!request || (next && !request.cursors.includes(next)))
+            ? () => {
+                setRequested((current) => [
+                  ...current.filter(
+                    (row) => row.environmentId !== environmentId || row.botId !== botId,
+                  ),
+                  {
+                    environmentId,
+                    identity,
+                    botId,
+                    cursors: request && next ? [...request.cursors, next] : [],
+                  },
+                ]);
+              }
+            : undefined,
+      };
+    },
+  };
+}
+
 const sidebarStatusRank = {
   needs_you: 0,
   working: 1,
@@ -1426,6 +1555,7 @@ const sidebarStatusRank = {
   completed: 3,
   cancelled: 3,
   idle: 3,
+  unknown: 4,
 } as const;
 
 type BotSidebarThreadStatus = keyof typeof sidebarStatusRank;
@@ -1484,10 +1614,12 @@ function sidebarThread(
             ? "cancelled"
             : settled === "completed" || run?.status === "completed"
               ? "completed"
-              : "idle";
+              : shell
+                ? "idle"
+                : "unknown";
   return {
     binding,
-    shell,
+    title: shell?.title || run?.task.trim().split("\n", 1)[0] || null,
     run,
     state,
     working,
@@ -1515,6 +1647,7 @@ export function projectBotSidebar(
   feed: Feed,
   shells: readonly EnvironmentThreadShell[],
   online: boolean,
+  history?: ReadonlyMap<BotId, readonly (readonly BotRun[])[]>,
 ) {
   const shellById = new Map(
     shells
@@ -1529,10 +1662,25 @@ export function projectBotSidebar(
     own.push(request);
     pending.set(request.targetBotId, own);
   }
+  const historical = new Map<BotId, ReadonlyMap<BotRunId, BotRun>>();
+  for (const [botId, pages] of history ?? []) {
+    const matchesBinding = (run: BotRun) => {
+      const binding = feed.bindings.get(run.threadId);
+      return run.botId === botId && binding?.botId === botId && binding.runId === run.id;
+    };
+    const rows = mergeRunPages(
+      pages.map((page) => page.filter(matchesBinding)),
+      [...feed.runs.values()].filter(matchesBinding),
+    );
+    historical.set(botId, new Map(rows.map((run) => [run.id, run])));
+  }
+
   for (const binding of feed.bindings.values()) {
     const bot = feed.bots.get(binding.botId);
     if (!bot || !verifiedBinding(binding.threadId, binding, bot, null)) continue;
-    const run = binding.runId ? feed.runs.get(binding.runId) : undefined;
+    const run = binding.runId
+      ? (historical.get(bot.id)?.get(binding.runId) ?? feed.runs.get(binding.runId))
+      : undefined;
     const thread = sidebarThread(
       binding,
       bot,
@@ -1560,9 +1708,18 @@ export function projectBotSidebar(
           a.binding.threadId.localeCompare(b.binding.threadId),
       );
     const knownWorking = tasks.filter((task) => task.working).length;
-    const knownActiveRuns = tasks.filter(({ run }) => run && isActiveRun(run)).length;
+    const knownActiveRuns = tasks.filter(
+      ({ run }) => run && isActiveRun(run) && feed.runs.has(run.id),
+    ).length;
+    const knownHistoricalRuns = tasks.filter(
+      ({ run }) => run && isActiveRun(run) && feed.unobservedRunIds.has(run.id),
+    ).length;
     const tasksWorking = online
-      ? Math.max(knownWorking, knownActiveRuns + (feed.unobservedActiveRuns.get(bot.id) ?? 0))
+      ? Math.max(
+          knownWorking,
+          knownActiveRuns +
+            Math.max(knownHistoricalRuns, feed.unobservedActiveRuns.get(bot.id) ?? 0),
+        )
       : 0;
     const latest = [...tasks]
       .sort((a, b) => (b.activity ?? 0) - (a.activity ?? 0))
