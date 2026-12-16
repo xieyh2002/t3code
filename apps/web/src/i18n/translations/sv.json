@@ -23893,7 +23893,10 @@
     [
       "count",
       "plural",
-      { "one": [["count"], " aktiv uppgift"], "other": [["count"], " aktiva uppgifter"] }
+      {
+        "one": [["count"], " aktiv uppgift"],
+        "other": [["count"], " aktiva uppgifter"]
+      }
     ]
   ],
   "e7cd4f9c4976a802": "Spara eller ignorera konfigurationsändringarna först.",
@@ -23987,5 +23990,66 @@
       }
     ]
   ],
-  "6dba696075e8a226": "Öppna arbetsytan för bottar"
+  "6dba696075e8a226": "Öppna arbetsytan för bottar",
+  "137bdeba9d9fb504": "Inga botar ännu",
+  "180ce4718fceeb8e": ["Granska begäranden om borttagning (", ["count"], ")"],
+  "184ef2c4573aad26": "Delegerad uppgift",
+  "18d7740a12596ace": "Borttagning väntar på godkännande",
+  "1f5ca55fda725e70": "Home Chat",
+  "1fe71d82136f0b6e": "Sök i tråden",
+  "2bb7bdedcbc8d3c8": "nyss",
+  "34cec66b58643d7e": ["Öppna Home Chat för ", ["name"]],
+  "34dbe7fceafd5fd5": "Botarnas status är inte tillgänglig.",
+  "3bed6fb7a3a4ad03": "Du behöver skrivbehörighet för att starta sekreteraren.",
+  "4a96c3d7e0bb929e": "Mindre än en minut",
+  "599b90e5444cf345": [["count"], " behöver åtgärdas"],
+  "5d526bddf09bbda3": ["Skapa i ", ["environment"]],
+  "611b0f5436cd039f": "Home Chat",
+  "68c388bbacab5e44": "Det krävs skrivbehörighet i miljön för att skapa en bot",
+  "6a33d2aaaa5f535e": "Direktchatt · Kärnminnet kan ändras",
+  "781ab4cdbb674fea": "Tillbaka till Home Chat",
+  "781ee6dd55b0891b": "Öppna hela arbetsytan",
+  "7a87339a48c5e9da": ["Skapa i ", ["environment"], " (standard)"],
+  "7b114f4229ced457": [["kind"], ": ", ["name"], ", ", ["status"]],
+  "7c7fded85908f84d": "Åtgärder i botens arbetsyta",
+  "899395fe51587689": "Försök öppna Home Chat igen",
+  "8a8c2279c3133b4d": "Det gick inte att starta sekreteraren.",
+  "93f592164eef2534": "Synkroniserar botar…",
+  "9b0286d2c51dc255": "Sök botnamn och uppgifter",
+  "b0dd7bd9f9c3adeb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Hantera botar, ", ["count"], " väntande begäran om borttagning"],
+        "other": ["Hantera botar, ", ["count"], " väntande begäranden om borttagning"]
+      }
+    ]
+  ],
+  "c02bf49c7805d4dd": "Lägg till ett projekt för att skapa en projektbot. Du kan fortfarande skapa en specialist eller sekreterare.",
+  "c6ea9238b97e2bc4": "Projektuppgift",
+  "cd70769307d63a93": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " behöver din uppmärksamhet"],
+        "other": [["count"], " behöver din uppmärksamhet"]
+      }
+    ]
+  ],
+  "d061694362d3d135": "Inga matchande botar",
+  "dc578ce2dd4f7f2c": ["Visa fler (", ["count"], ")"],
+  "dc5f41347904e192": "Miljön är offline. Ändringarna kan inte sparas.",
+  "e5d11939e8e67ec9": "Behöver din uppmärksamhet",
+  "e5d2126d5060da72": "Delegerad uppgift · Kärnminnet är skrivskyddat",
+  "e68abcc91aa7034f": ["Chattar med ", ["name"]],
+  "e8f8a8b21e34e9c0": "Granska begäran om borttagning",
+  "f20504e56ec0c837": "Botarna är offline",
+  "f784a349f7740587": "Läser in botinformation…",
+  "f845f3b52ef36197": "Projektuppgift · Kärnminnet är skrivskyddat",
+  "fd347e202d7cafbb": "Hantera botar",
+  "a0dda476a7027bc8": "Uppgiftsdetaljer saknas",
+  "959aac8d652e5254": "Det gick inte att läsa in körningarna.",
+  "26edd71efc4a2e91": "Det gick inte att öppna Home Chat. Försök igen."
 }

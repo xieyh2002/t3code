@@ -16,3 +16,14 @@ export const tabCopy = {
   memory: { title: msg("Memory and personality"), short: msg("Memory") },
   runs: { title: msg("Run and invocation audit"), short: msg("Audit") },
 };
+
+export function deleteNoticeCopy({ result, name }: import("./state").DeleteNotice) {
+  switch (result) {
+    case "rejected":
+      return msg("Rejected. The Bot and its memory were kept.");
+    case "deleted":
+      return msg`Deleted “${{ name }}” and its memory.`;
+    case "cleanup-unknown":
+      return msg`Deleted “${{ name }}”. Memory directory cleanup could not be confirmed.`;
+  }
+}

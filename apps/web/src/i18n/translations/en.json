@@ -23762,7 +23762,10 @@
     [
       "count",
       "plural",
-      { "one": [["count"], " active task"], "other": [["count"], " active tasks"] }
+      {
+        "one": [["count"], " active task"],
+        "other": [["count"], " active tasks"]
+      }
     ]
   ],
   "e7cd4f9c4976a802": "Save or discard the configuration changes first.",
@@ -23856,5 +23859,67 @@
       }
     ]
   ],
-  "6dba696075e8a226": "Open Bots workbench"
+  "6dba696075e8a226": "Open Bots workbench",
+  "137bdeba9d9fb504": "No Bots yet",
+  "180ce4718fceeb8e": ["Review deletion requests (", ["count"], ")"],
+  "184ef2c4573aad26": "Delegated task",
+  "18d7740a12596ace": "Deletion approval pending",
+  "1f5ca55fda725e70": "Home Chat",
+  "1fe71d82136f0b6e": "Find in thread",
+  "2bb7bdedcbc8d3c8": "now",
+  "34cec66b58643d7e": ["Open Home Chat for ", ["name"]],
+  "34dbe7fceafd5fd5": "Bot status is unavailable.",
+  "3bed6fb7a3a4ad03": "You need write access to initialize a secretary.",
+  "4a96c3d7e0bb929e": "Less than a minute",
+  "599b90e5444cf345": [["count"], " need attention"],
+  "5d526bddf09bbda3": ["Create in ", ["environment"]],
+  "611b0f5436cd039f": "Home Chat",
+  "68c388bbacab5e44": "Bot creation requires a writable environment",
+  "6a33d2aaaa5f535e": "Direct chat · Core memory is writable",
+  "781ab4cdbb674fea": "Back to Home Chat",
+  "781ee6dd55b0891b": "Open full workbench",
+  "7a87339a48c5e9da": ["Create in ", ["environment"], " (default)"],
+  "7b114f4229ced457": [["kind"], ": ", ["name"], ", ", ["status"]],
+  "7c7fded85908f84d": "Bot workspace actions",
+  "899395fe51587689": "Retry opening Home Chat",
+  "8a8c2279c3133b4d": "Could not initialize the secretary.",
+  "93f592164eef2534": "Synchronizing Bots…",
+  "9b0286d2c51dc255": "Search Bot names and tasks",
+  "b0dd7bd9f9c3adeb": [
+    "Manage Bots, ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " deletion request pending"],
+        "other": [["count"], " deletion requests pending"]
+      }
+    ]
+  ],
+  "c02bf49c7805d4dd": "Add a project to create a Project Bot. You can still create a specialist or secretary.",
+  "c6ea9238b97e2bc4": "Project task",
+  "cd70769307d63a93": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " needs your attention"],
+        "other": [["count"], " need your attention"]
+      }
+    ]
+  ],
+  "d061694362d3d135": "No matching Bots",
+  "dc578ce2dd4f7f2c": ["Show more (", ["count"], ")"],
+  "dc5f41347904e192": "This environment is offline. Changes cannot be saved.",
+  "e5d11939e8e67ec9": "Needs your attention",
+  "e5d2126d5060da72": "Delegated task · Core memory is read-only",
+  "e68abcc91aa7034f": ["Chats for ", ["name"]],
+  "e8f8a8b21e34e9c0": "Review deletion request",
+  "f20504e56ec0c837": "Bots are offline",
+  "f784a349f7740587": "Loading Bot details…",
+  "f845f3b52ef36197": "Project task · Core memory is read-only",
+  "fd347e202d7cafbb": "Manage Bots",
+  "a0dda476a7027bc8": "Task details unavailable",
+  "959aac8d652e5254": "Could not load runs.",
+  "26edd71efc4a2e91": "Could not open Home Chat. Try again."
 }

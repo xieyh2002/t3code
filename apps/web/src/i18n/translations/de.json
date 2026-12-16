@@ -24119,7 +24119,10 @@
     [
       "count",
       "plural",
-      { "one": [["count"], " aktive Aufgabe"], "other": [["count"], " aktive Aufgaben"] }
+      {
+        "one": [["count"], " aktive Aufgabe"],
+        "other": [["count"], " aktive Aufgaben"]
+      }
     ]
   ],
   "e7cd4f9c4976a802": "Speichern oder verwerfen Sie zunächst die Konfigurationsänderungen.",
@@ -24213,5 +24216,66 @@
       }
     ]
   ],
-  "6dba696075e8a226": "Bots-Arbeitsbereich öffnen"
+  "6dba696075e8a226": "Bots-Arbeitsbereich öffnen",
+  "137bdeba9d9fb504": "Noch keine Bots",
+  "180ce4718fceeb8e": ["Löschanfragen ansehen (", ["count"], ")"],
+  "184ef2c4573aad26": "Delegierte Aufgabe",
+  "18d7740a12596ace": "Löschung wartet auf Genehmigung",
+  "1f5ca55fda725e70": "Home Chat",
+  "1fe71d82136f0b6e": "Im Thread suchen",
+  "2bb7bdedcbc8d3c8": "jetzt",
+  "34cec66b58643d7e": ["Home Chat für ", ["name"], " öffnen"],
+  "34dbe7fceafd5fd5": "Der Bot-Status ist nicht verfügbar.",
+  "3bed6fb7a3a4ad03": "Zum Einrichten eines Assistenten ist Schreibzugriff erforderlich.",
+  "4a96c3d7e0bb929e": "Weniger als eine Minute",
+  "599b90e5444cf345": [["count"], " benötigen Aufmerksamkeit"],
+  "5d526bddf09bbda3": ["In ", ["environment"], " erstellen"],
+  "611b0f5436cd039f": "Home Chat",
+  "68c388bbacab5e44": "Zum Erstellen eines Bots ist Schreibzugriff erforderlich",
+  "6a33d2aaaa5f535e": "Direktchat · Kernspeicher beschreibbar",
+  "781ab4cdbb674fea": "Zurück zum Home Chat",
+  "781ee6dd55b0891b": "Vollständigen Arbeitsbereich öffnen",
+  "7a87339a48c5e9da": ["In ", ["environment"], " erstellen (Standard)"],
+  "7b114f4229ced457": [["kind"], ": ", ["name"], ", ", ["status"]],
+  "7c7fded85908f84d": "Aktionen im Bot-Arbeitsbereich",
+  "899395fe51587689": "Home Chat erneut öffnen",
+  "8a8c2279c3133b4d": "Der Assistent konnte nicht eingerichtet werden.",
+  "93f592164eef2534": "Bots werden synchronisiert …",
+  "9b0286d2c51dc255": "Bot-Namen und Aufgaben suchen",
+  "b0dd7bd9f9c3adeb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Bots verwalten, ", ["count"], " offene Löschanfrage"],
+        "other": ["Bots verwalten, ", ["count"], " offene Löschanfragen"]
+      }
+    ]
+  ],
+  "c02bf49c7805d4dd": "Füge zuerst ein Projekt hinzu, um einen Projekt-Bot zu erstellen. Spezialisten und Assistenten sind weiterhin verfügbar.",
+  "c6ea9238b97e2bc4": "Projektaufgabe",
+  "cd70769307d63a93": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " benötigt deine Aufmerksamkeit"],
+        "other": [["count"], " benötigen deine Aufmerksamkeit"]
+      }
+    ]
+  ],
+  "d061694362d3d135": "Keine passenden Bots",
+  "dc578ce2dd4f7f2c": ["Mehr anzeigen (", ["count"], ")"],
+  "dc5f41347904e192": "Diese Umgebung ist offline. Änderungen können nicht gespeichert werden.",
+  "e5d11939e8e67ec9": "Erfordert deine Aufmerksamkeit",
+  "e5d2126d5060da72": "Delegierte Aufgabe · Kernspeicher schreibgeschützt",
+  "e68abcc91aa7034f": ["Chats mit ", ["name"]],
+  "e8f8a8b21e34e9c0": "Löschanfrage ansehen",
+  "f20504e56ec0c837": "Bots sind offline",
+  "f784a349f7740587": "Bot-Details werden geladen …",
+  "f845f3b52ef36197": "Projektaufgabe · Kernspeicher schreibgeschützt",
+  "fd347e202d7cafbb": "Bots verwalten",
+  "a0dda476a7027bc8": "Aufgabendetails sind nicht verfügbar",
+  "959aac8d652e5254": "Ausführungen konnten nicht geladen werden.",
+  "26edd71efc4a2e91": "Home Chat konnte nicht geöffnet werden. Versuche es erneut."
 }

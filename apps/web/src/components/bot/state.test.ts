@@ -8,7 +8,17 @@ import {
 } from "@t3tools/contracts";
 import { AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
-import { approval, binding, env, run, secretary, snapshot, specialist } from "./bot.test-fixtures";
+import {
+  approval,
+  binding,
+  env,
+  projectTask,
+  run,
+  secretary,
+  snapshot,
+  specialist,
+  threadShell,
+} from "./bot.test-fixtures";
 import {
   botEntryTarget,
   botFeed,
@@ -23,6 +33,8 @@ import {
   mergeRunPages,
   mergeTemplate,
   mountedMcp,
+  partitionBotThreads,
+  projectBotSidebar,
   reduceBotEvent,
   removeDeletedBot,
   verifiedBinding,
@@ -222,4 +234,131 @@ describe("Bot 线程与草稿", () => {
     ).toEqual({ env: " remote ", bot: " bot " });
     expect(botSearchFromUrl({ tab: "config", file: "core_memory" })).toEqual({ tab: "config" });
   });
+});
+
+describe("Bot 分区投影", () => {
+  it("按环境去重，首帧保护范围，撤绑后重新允许普通线程揭示", () => {
+    const other = EnvironmentId.make("remote");
+    const delegated = {
+      ...projectTask,
+      threadId: ThreadId.make("delegated"),
+      bindingKind: "delegated_run",
+    } as const;
+    const home = threadShell(binding.threadId);
+    const delegatedShell = threadShell(delegated.threadId);
+    const task = threadShell(projectTask.threadId);
+    const caller = threadShell(projectTask.callerThreadId!);
+    const remote = threadShell(home.id, { environmentId: other });
+    const shells = [home, task, delegatedShell, caller, remote];
+    const route = { environmentId: env, threadId: home.id };
+    const syncing = new Map([[env, { status: "syncing", bindings: undefined }]] as const);
+    expect(partitionBotThreads(shells, syncing, route)).toEqual({
+      threads: [remote],
+      canRevealRoute: false,
+    });
+    const initial = reduceBotEvent(null, {
+      ...snapshot,
+      snapshot: {
+        ...snapshot.snapshot,
+        bindings: [binding, projectTask, delegated],
+      },
+    })!;
+    const blocked = new Map([[env, { status: "ready", bindings: initial.bindings }]] as const);
+    expect(partitionBotThreads(shells, blocked, route)).toEqual({
+      threads: [caller, remote],
+      canRevealRoute: false,
+    });
+    const released = reduceBotEvent(initial, {
+      type: "binding.updated",
+      threadId: home.id,
+      binding: null,
+      revision: 2,
+    })!;
+    const free = new Map([[env, { status: "ready", bindings: released.bindings }]] as const);
+    expect(partitionBotThreads(shells, free, route)).toEqual({
+      threads: [home, caller, remote],
+      canRevealRoute: true,
+    });
+    const unsupported = new Map([[env, { status: "hidden", bindings: undefined }]] as const);
+    expect(partitionBotThreads(shells, unsupported, route)).toEqual({
+      threads: shells,
+      canRevealRoute: true,
+    });
+    const failed = new Map([[env, { status: "failed", bindings: undefined }]] as const);
+    expect(partitionBotThreads(shells, failed, route)).toEqual({
+      threads: shells,
+      canRevealRoute: false,
+    });
+  });
+
+  it("合并首帧聚合和实时线程，每个线程最多贡献一次工作和待处理计数", () => {
+    const older = {
+      ...projectTask,
+      threadId: ThreadId.make("older"),
+      runId: BotRunId.make("older-run"),
+    };
+    const unknown = { ...projectTask, threadId: ThreadId.make("unknown"), runId: null };
+    const initial = reduceBotEvent(null, {
+      ...snapshot,
+      snapshot: {
+        ...snapshot.snapshot,
+        bots: [{ bot: specialist, activeRunCount: 3, pendingApprovalCount: 1 }],
+        bindings: [binding, projectTask, older, unknown],
+        runs: [run, { ...run, id: BotRunId.make("same-thread") }],
+      },
+    })!;
+    const home = threadShell(binding.threadId, { hasPendingUserInput: true, remoteWorking: true });
+    const task = threadShell(run.threadId, { pendingGuestMessageCount: 1 });
+    const settled = threadShell(older.threadId, {
+      hasPendingApprovals: true,
+      updatedAt: "2026-10-01T13:00:00.000Z",
+    });
+    const shells = [
+      home,
+      settled,
+      task,
+      threadShell(run.threadId, { environmentId: EnvironmentId.make("remote") }),
+    ];
+    const [card] = projectBotSidebar(env, initial, shells, true);
+    expect(card).toMatchObject({
+      workingCount: 3,
+      needsYouCount: 3,
+      home: { needsYou: true },
+      approvals: [approval],
+    });
+    expect(card?.tasks.map(({ binding, state }) => [binding.threadId, state])).toEqual([
+      [older.threadId, "needs_you"],
+      [projectTask.threadId, "needs_you"],
+      [unknown.threadId, "unknown"],
+    ]);
+    const completed = reduceBotEvent(initial, {
+      type: "run.updated",
+      revision: 2,
+      run: { ...run, id: older.runId!, threadId: older.threadId, status: "completed" },
+    })!;
+    expect(projectBotSidebar(env, completed, shells, true)[0]?.workingCount).toBe(2);
+    expect(projectBotSidebar(env, completed, shells, false)[0]?.workingCount).toBe(0);
+  });
+});
+
+it("历史运行仅关联对应 Bot 和线程，迟到活动页不覆盖已核实的终态", () => {
+  const finished = {
+    ...run,
+    status: "failed" as const,
+    task: "Confirmed terminal status",
+    startedAt: snapshot.snapshot.bots[0]!.bot.createdAt,
+    finishedAt: snapshot.snapshot.bots[0]!.bot.updatedAt,
+  };
+  const initial = reduceBotEvent(null, {
+    ...snapshot,
+    snapshot: { ...snapshot.snapshot, bindings: [binding, projectTask], runs: [finished] },
+  })!;
+  const history = new Map([[specialist.id, [[run, { ...run, threadId: binding.threadId }]]]]);
+  const [card] = projectBotSidebar(env, initial, [], true, history).filter(
+    ({ bot }) => bot.id === specialist.id,
+  );
+  expect(card?.tasks).toMatchObject([
+    { title: "Confirmed terminal status", state: "failed", working: false },
+  ]);
+  expect(card?.home?.run).toBeUndefined();
 });

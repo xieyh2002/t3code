@@ -24073,7 +24073,10 @@
     [
       "count",
       "plural",
-      { "one": ["Tarefa ativa ", ["count"]], "other": ["Tarefas ativas ", ["count"]] }
+      {
+        "one": ["Tarefa ativa ", ["count"]],
+        "other": ["Tarefas ativas ", ["count"]]
+      }
     ]
   ],
   "e7cd4f9c4976a802": "Salve ou descarte as alterações de configuração primeiro.",
@@ -24167,5 +24170,66 @@
       }
     ]
   ],
-  "6dba696075e8a226": "Abrir o espaço de trabalho dos Bots"
+  "6dba696075e8a226": "Abrir o espaço de trabalho dos Bots",
+  "137bdeba9d9fb504": "Ainda não há bots",
+  "180ce4718fceeb8e": ["Revisar solicitações de exclusão (", ["count"], ")"],
+  "184ef2c4573aad26": "Tarefa delegada",
+  "18d7740a12596ace": "Exclusão aguardando aprovação",
+  "1f5ca55fda725e70": "Home Chat",
+  "1fe71d82136f0b6e": "Buscar na conversa",
+  "2bb7bdedcbc8d3c8": "agora",
+  "34cec66b58643d7e": ["Abrir o Home Chat de ", ["name"]],
+  "34dbe7fceafd5fd5": "O estado dos bots está indisponível.",
+  "3bed6fb7a3a4ad03": "Inicializar o secretário exige acesso de gravação.",
+  "4a96c3d7e0bb929e": "Menos de um minuto",
+  "599b90e5444cf345": [["count"], " precisam de atenção"],
+  "5d526bddf09bbda3": ["Criar em ", ["environment"]],
+  "611b0f5436cd039f": "Home Chat",
+  "68c388bbacab5e44": "Criar um bot exige acesso de gravação no ambiente",
+  "6a33d2aaaa5f535e": "Conversa direta · Memória central editável",
+  "781ab4cdbb674fea": "Voltar ao Home Chat",
+  "781ee6dd55b0891b": "Abrir a área de trabalho completa",
+  "7a87339a48c5e9da": ["Criar em ", ["environment"], " (padrão)"],
+  "7b114f4229ced457": [["kind"], ": ", ["name"], ", ", ["status"]],
+  "7c7fded85908f84d": "Ações da área de trabalho do bot",
+  "899395fe51587689": "Tentar abrir o Home Chat novamente",
+  "8a8c2279c3133b4d": "Não foi possível inicializar o secretário.",
+  "93f592164eef2534": "Sincronizando bots…",
+  "9b0286d2c51dc255": "Buscar nomes de bots e tarefas",
+  "b0dd7bd9f9c3adeb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Gerenciar bots, ", ["count"], " solicitação de exclusão pendente"],
+        "other": ["Gerenciar bots, ", ["count"], " solicitações de exclusão pendentes"]
+      }
+    ]
+  ],
+  "c02bf49c7805d4dd": "Adicione um projeto para criar um bot de projeto. Você ainda pode criar um especialista ou um secretário.",
+  "c6ea9238b97e2bc4": "Tarefa de projeto",
+  "cd70769307d63a93": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " precisa da sua atenção"],
+        "other": [["count"], " precisam da sua atenção"]
+      }
+    ]
+  ],
+  "d061694362d3d135": "Nenhum bot correspondente",
+  "dc578ce2dd4f7f2c": ["Mostrar mais (", ["count"], ")"],
+  "dc5f41347904e192": "Este ambiente está offline. Não é possível salvar as alterações.",
+  "e5d11939e8e67ec9": "Precisa da sua atenção",
+  "e5d2126d5060da72": "Tarefa delegada · Memória central somente leitura",
+  "e68abcc91aa7034f": ["Conversas de ", ["name"]],
+  "e8f8a8b21e34e9c0": "Revisar solicitação de exclusão",
+  "f20504e56ec0c837": "Os bots estão offline",
+  "f784a349f7740587": "Carregando detalhes do bot…",
+  "f845f3b52ef36197": "Tarefa de projeto · Memória central somente leitura",
+  "fd347e202d7cafbb": "Gerenciar bots",
+  "a0dda476a7027bc8": "Detalhes da tarefa indisponíveis",
+  "959aac8d652e5254": "Não foi possível carregar as execuções.",
+  "26edd71efc4a2e91": "Não foi possível abrir o Home Chat. Tente novamente."
 }

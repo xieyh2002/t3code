@@ -12,7 +12,7 @@ import { BotOverviewIcon } from "./BotIcons";
 import { botTitle } from "./copy";
 import { botEntryTarget, botThread, useBotEntries, useBotSession } from "./state";
 
-function useBotEntry() {
+export function useBotEntry() {
   const environments = useBotEntries();
   const primary = usePrimaryEnvironmentId();
   const current = useRouterState({
@@ -105,24 +105,41 @@ const Banner = lazy(() => {
   return load.catch(() => ({ default: () => null }));
 });
 
-function ConnectedBanner({ refKey }: { refKey: ScopedThreadRef }) {
+const ThreadApprovals = lazy(() => import("./BotThreadApprovals"));
+type BannerMode = "identity" | "approval" | "embedded";
+
+function ConnectedBanner({ refKey, mode }: { refKey: ScopedThreadRef; mode: BannerMode }) {
   const match = useAtomValue(botThread(refKey));
   const session = useBotSession(refKey.environmentId);
   if (!match || !session.online || !session.readable) return null;
   return (
     <RenderErrorBoundary resetKeys={[refKey.environmentId, refKey.threadId]} fallback={null}>
       <Suspense fallback={null}>
-        <Banner refKey={refKey} {...match} />
+        {mode !== "approval" && <Banner refKey={refKey} {...match} />}
+        {mode !== "identity" && (
+          <ThreadApprovals
+            key={JSON.stringify([session.identity, refKey.threadId, match.bot.id])}
+            environmentId={refKey.environmentId}
+            bot={match.bot}
+          />
+        )}
       </Suspense>
     </RenderErrorBoundary>
   );
 }
 
 export const BotThreadBannerSlot = memo(
-  function BotThreadBannerSlot({ refKey }: { refKey: ScopedThreadRef | null }) {
-    return refKey ? <ConnectedBanner refKey={refKey} /> : null;
+  function BotThreadBannerSlot({
+    refKey,
+    mode = "identity",
+  }: {
+    refKey: ScopedThreadRef | null;
+    mode?: BannerMode;
+  }) {
+    return refKey ? <ConnectedBanner refKey={refKey} mode={mode} /> : null;
   },
   (a, b) =>
+    a.mode === b.mode &&
     a.refKey?.environmentId === b.refKey?.environmentId &&
     a.refKey?.threadId === b.refKey?.threadId,
 );

@@ -14,7 +14,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import * as DateTime from "effect/DateTime";
 import { T, useGT, useMessages } from "gt-react";
 import { ArrowLeftIcon, ListIcon, PlusIcon, RefreshCwIcon } from "lucide-react";
-import { lazy, Suspense, useContext, useId, useRef, useState } from "react";
+import { lazy, Suspense, useContext, useRef, useState } from "react";
 import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
@@ -29,15 +29,6 @@ import {
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { useNavigateToMainApp } from "../sidebar/mainAppLocation";
-import {
-  AlertDialog,
-  AlertDialogClose,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogPopup,
-  AlertDialogTitle,
-} from "../ui/alert-dialog";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -47,17 +38,16 @@ import { BotDeleteApprovalBanner } from "./BotDeleteApprovalBanner";
 import { BotDeleteDialog } from "./BotDeleteDialog";
 import { BotOverviewIcon, roleColors, roleIcons } from "./BotIcons";
 import { BotNavigator } from "./BotNavigator";
-import { botTitle, roleCopy, tabCopy } from "./copy";
+import { BotWorkbenchTabs } from "./BotWorkbenchTabs";
+import { BotDraftGuard } from "./BotDraftGuard";
+import { botTitle, roleCopy } from "./copy";
 import {
   botCommands,
   botDetail,
   botDirectory,
   botFeed,
   botLive,
-  botTabs,
   createBotWorkbench,
-  memoryFiles,
-  memoryNames,
   pendingBotApprovals,
   type BotSearch,
   type DeleteNotice,
@@ -70,14 +60,9 @@ import {
   useBotSession,
   useInitializeBot,
   useBotWorkbench,
-  useSaveBotConfig,
-  useSaveBotMemory,
   validBotAddressId,
 } from "./state";
 
-const Config = lazy(() => import("./BotConfigTab"));
-const Memory = lazy(() => import("./BotMemoryTab"));
-const Runs = lazy(() => import("./BotRunsTab"));
 const Create = lazy(() =>
   import("./BotCreateDialog").then(({ BotCreateDialog }) => ({ default: BotCreateDialog })),
 );
@@ -638,18 +623,9 @@ function BotDetailView({
   titleRef: (node: HTMLHeadingElement | null) => void;
 }) {
   const m = useMessages();
-  const gt = useGT();
-  const prefix = useId();
   const { bot } = detail;
   const Icon = roleIcons[bot.role];
   const drafts = useBotDrafts(workbench);
-  const saveConfig = useSaveBotConfig(environmentId, bot, workbench);
-  const saveMemory = useSaveBotMemory(environmentId, bot.id, workbench);
-  const [saving, setSaving] = useState(false);
-  const [saveFailed, setSaveFailed] = useState(false);
-  const dirtyFiles = memoryFiles.filter((key) => drafts.state.memory[key] !== undefined);
-  const dirtyConfig = Object.keys(drafts.state.config).length > 0;
-  const incompatibleMode = dirtyConfig && !saveConfig.runtimeModeSupported;
   const blocker = useBlocker({
     withResolver: true,
     enableBeforeUnload: drafts.dirty,
@@ -664,31 +640,6 @@ function BotDetailView({
       );
     },
   });
-  async function persistPendingBeforeLeave() {
-    if (dirtyConfig) {
-      const result = await saveConfig.save();
-      if (result !== true && result?._tag !== "Success") {
-        setSaveFailed(true);
-        return;
-      }
-    }
-    for (const dirtyFile of dirtyFiles) {
-      const result = await saveMemory.save(dirtyFile);
-      if (result?._tag !== "Success") {
-        setSaveFailed(true);
-        return;
-      }
-    }
-    blocker.proceed?.();
-  }
-  function saveBeforeLeaving() {
-    if (incompatibleMode) return;
-    setSaving(true);
-    setSaveFailed(false);
-    return persistPendingBeforeLeave().finally(() => {
-      setSaving(false);
-    });
-  }
   return (
     <>
       <div className="grid min-w-0 shrink-0 gap-2 border-b px-3 pt-3 @min-[760px]/bots:px-4">
@@ -702,173 +653,29 @@ function BotDetailView({
             {bot.enabled ? <T>Enabled</T> : <T>Disabled</T>}
           </Badge>
         </div>
-        <div
-          role="tablist"
-          aria-label={gt`Bot details`}
-          className="flex min-w-0 flex-wrap gap-x-2"
-          onKeyDown={(event) => {
-            const tabs = [...event.currentTarget.querySelectorAll("button")];
-            const index = tabs.findIndex((node) => node === event.target);
-            const end = tabs.length - 1;
-            const next =
-              event.key === "Home"
-                ? 0
-                : event.key === "End"
-                  ? end
-                  : event.key === "ArrowRight"
-                    ? (index + 1) % tabs.length
-                    : event.key === "ArrowLeft"
-                      ? (index + end) % tabs.length
-                      : null;
-            if (next === null) return;
-            event.preventDefault();
-            tabs[next]?.focus();
-          }}
-        >
-          {botTabs.map((key) => (
-            <button
-              type="button"
-              role="tab"
-              key={key}
-              id={prefix + "-tab-" + key}
-              aria-controls={prefix + "-panel-" + key}
-              aria-selected={tab === key}
-              tabIndex={tab === key ? 0 : -1}
-              aria-label={m(tabCopy[key].title)}
-              className={cn(
-                "min-h-9 rounded-t-sm border-b-2 px-1 text-sm focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:min-h-11",
-                tab === key
-                  ? "border-primary font-medium"
-                  : "border-transparent text-muted-foreground",
-              )}
-              onClick={() => onTab(key, key === "memory" ? file : undefined)}
-            >
-              <span className="@min-[520px]/bots:hidden">{m(tabCopy[key].short)}</span>
-              <span className="hidden @min-[520px]/bots:inline">{m(tabCopy[key].title)}</span>
-              {((key === "memory" && dirtyFiles.length > 0) ||
-                (key === "config" && dirtyConfig)) && (
-                <span
-                  aria-label={gt`Unsaved`}
-                  className="ms-1 inline-block size-1.5 rounded-full bg-current"
-                />
-              )}
-            </button>
-          ))}
-        </div>
       </div>
-      {botTabs.map((key) => (
-        <section
-          role="tabpanel"
-          key={key}
-          id={prefix + "-panel-" + key}
-          aria-labelledby={prefix + "-tab-" + key}
-          hidden={tab !== key}
-          tabIndex={0}
-          className="min-h-0 min-w-0 flex-1 overflow-y-auto focus-visible:outline-2 focus-visible:outline-ring"
-        >
-          {tab === key && (
-            <Suspense
-              fallback={
-                <p role="status" className="p-4">
-                  <T>Loading Bot details…</T>
-                </p>
-              }
-            >
-              {key === "config" ? (
-                <Config
-                  environmentId={environmentId}
-                  detail={detail}
-                  entries={entries}
-                  projects={projects}
-                  workbench={workbench}
-                  onDelete={onDelete}
-                  onApproval={onApproval}
-                />
-              ) : key === "memory" ? (
-                <Memory
-                  environmentId={environmentId}
-                  bot={bot}
-                  file={file}
-                  workbench={workbench}
-                  onFile={(next) => onTab("memory", next)}
-                />
-              ) : (
-                <Runs
-                  environmentId={environmentId}
-                  bot={bot}
-                  entries={entries}
-                  workbench={workbench}
-                />
-              )}
-            </Suspense>
-          )}
-        </section>
-      ))}
-      <AlertDialog
-        open={blocker.status === "blocked"}
-        onOpenChange={(open) => {
-          if (!open && !saving) blocker.reset?.();
+      <BotWorkbenchTabs
+        {...{
+          environmentId,
+          detail,
+          entries,
+          projects,
+          tab,
+          file,
+          workbench,
+          onTab,
+          onDelete,
+          onApproval,
         }}
-      >
-        <AlertDialogPopup>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              <T>Unsaved Bot changes</T>
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              <T>Save or discard your changes before leaving.</T>
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <div className="grid gap-1 px-6 pb-4 text-sm">
-            {dirtyConfig && (
-              <p>
-                <T>Configuration</T>
-              </p>
-            )}
-            {incompatibleMode && (
-              <p role="alert" className="text-destructive">
-                <T>The selected provider does not support this runtime mode.</T>
-              </p>
-            )}
-            {dirtyFiles.map((key) => (
-              <p key={key} className="font-mono">
-                {memoryNames[key]}
-              </p>
-            ))}
-            {saveFailed && (
-              <p role="alert" className="text-destructive">
-                <T>Some changes could not be saved. Continue editing to review them.</T>
-              </p>
-            )}
-          </div>
-          <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="outline" disabled={saving} />}>
-              <T>Continue editing</T>
-            </AlertDialogClose>
-            <Button
-              variant="destructive-outline"
-              disabled={saving}
-              onClick={() => {
-                drafts.clear();
-                blocker.proceed?.();
-              }}
-            >
-              <T>Discard changes</T>
-            </Button>
-            <Button
-              disabled={
-                saving ||
-                incompatibleMode ||
-                (dirtyConfig && !saveConfig.allowed) ||
-                (dirtyFiles.length > 0 && !saveMemory.allowed)
-              }
-              onClick={() => void saveBeforeLeaving()}
-            >
-              {saving ? <T>Saving…</T> : <T>Save and leave</T>}
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogPopup>
-      </AlertDialog>
+      />
+      <BotDraftGuard
+        environmentId={environmentId}
+        bot={bot}
+        workbench={workbench}
+        open={blocker.status === "blocked"}
+        onLeave={() => blocker.proceed?.()}
+        onStay={() => blocker.reset?.()}
+      />
     </>
   );
 }

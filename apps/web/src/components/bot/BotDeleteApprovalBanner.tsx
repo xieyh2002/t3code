@@ -19,6 +19,7 @@ export function BotDeleteApprovalBanner({
   active,
   onPick,
   onConfirm,
+  onReview,
   onResult,
 }: {
   environmentId: EnvironmentId;
@@ -27,6 +28,7 @@ export function BotDeleteApprovalBanner({
   active: string | undefined;
   onPick: (id: BotApprovalId) => void;
   onConfirm: (target: PendingDelete) => void;
+  onReview?: (target: PendingDelete) => void;
   onResult: (target: PendingDelete, notice: DeleteNotice) => void;
 }) {
   const gt = useGT();
@@ -83,6 +85,11 @@ export function BotDeleteApprovalBanner({
                     <T>Next request</T>
                   </Button>
                 </>
+              )}
+              {onReview && (
+                <Button size="xs" variant="ghost" onClick={() => onReview(target)}>
+                  <T>Open full workbench</T>
+                </Button>
               )}
             </div>
             <details open>
