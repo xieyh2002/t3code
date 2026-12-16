@@ -252,3 +252,44 @@ it.effect("gatewayStillAllows 兼容可选 resolvedTools，专业 Bot 独占 HTT
     expect(gatewayStillAllows(disabledSettings, thread, upstream, resolvedTools)).toBe(true);
   }).pipe(Effect.provide(makeFilterLayer(bots, bindings)));
 });
+
+it.effect("无独占 MCP 时 Bot 会话仍补齐声明挂载，显式关闭不重新强加", () => {
+  const bots = [specialist("spec-notes", "notes-bot", [], ["colab"])];
+  const bindings = [bindingFor("bot-home", "spec-notes")];
+  const withoutColab = agentTools(
+    [
+      { name: NOTES, transport: httpTransport("https://notes.example/mcp") },
+      { name: OTHER, transport: httpTransport("https://other.example/mcp") },
+    ],
+    [],
+    [],
+  );
+  return Effect.gen(function* () {
+    const filter = yield* BotMcpFilter.BotMcpFilter;
+    const added = yield* filter.apply({
+      threadId: ThreadId.make("bot-home"),
+      settings,
+      projectId: PROJECT,
+      tools: withoutColab,
+    });
+    expect(added.servers.map((server) => server.name)).toContain("colab");
+
+    const explicitOff = yield* filter.apply({
+      threadId: ThreadId.make("bot-home"),
+      settings,
+      projectId: PROJECT,
+      toolOverrides: { mcpServers: { colab: false } },
+      tools: withoutColab,
+    });
+    expect(explicitOff.servers.map((server) => server.name)).not.toContain("colab");
+
+    const removedOwn = yield* filter.apply({
+      threadId: ThreadId.make("bot-home"),
+      settings,
+      projectId: PROJECT,
+      toolOverrides: { mcpServers: { colab: false } },
+      tools: baseTools,
+    });
+    expect(removedOwn.servers.map((server) => server.name)).not.toContain("colab");
+  }).pipe(Effect.provide(makeFilterLayer(bots, bindings)));
+});

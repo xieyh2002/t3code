@@ -8,6 +8,7 @@ import {
 import * as Effect from "effect/Effect";
 
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
+import { fencingLinkOrigin } from "../../mcp/linkOrigin.ts";
 import * as McpToolAccess from "../../mcp/McpToolAccess.ts";
 import * as BotService from "../BotService.ts";
 import { BotToolkit } from "./tools.ts";
@@ -23,6 +24,18 @@ const assertSecretaryCaller = (
         new BotFailure({
           code: "permission_denied",
           message: "该操作仅秘书 Bot 的直聊会话可执行。",
+        }),
+      );
+
+const assertUnfencedLink = (
+  scope: McpInvocationContext.McpInvocationScope,
+): Effect.Effect<void, BotFailure> =>
+  fencingLinkOrigin({ scope, caller: undefined }) === undefined
+    ? Effect.void
+    : Effect.fail(
+        new BotFailure({
+          code: "permission_denied",
+          message: "受限的跨环境链接会话不能管理 Bot。",
         }),
       );
 
@@ -155,6 +168,7 @@ export const dispatch = Effect.fn("BotMcp.dispatch")(function* (input: BotMcpInp
     }
     case "bot_create": {
       yield* assertSecretaryCaller(caller);
+      yield* assertUnfencedLink(scope);
       if (input.role === undefined) return yield* invalid("缺少 role。");
       if (input.slug === undefined) return yield* invalid("缺少 slug。");
       if (input.name === undefined) return yield* invalid("缺少 name。");
@@ -187,6 +201,7 @@ export const dispatch = Effect.fn("BotMcp.dispatch")(function* (input: BotMcpInp
     }
     case "bot_update": {
       yield* assertSecretaryCaller(caller);
+      yield* assertUnfencedLink(scope);
       if (input.bot === undefined) return yield* invalid("缺少 bot。");
       const patch: Omit<BotUpdateInput, "botId"> = {
         ...(input.name === undefined ? {} : { name: input.name }),
@@ -218,6 +233,7 @@ export const dispatch = Effect.fn("BotMcp.dispatch")(function* (input: BotMcpInp
     }
     case "bot_delete_request": {
       yield* assertSecretaryCaller(caller);
+      yield* assertUnfencedLink(scope);
       if (input.bot === undefined) return yield* invalid("缺少 bot。");
       const approval = yield* service.deleteRequestBySecretary({
         callerThreadId,

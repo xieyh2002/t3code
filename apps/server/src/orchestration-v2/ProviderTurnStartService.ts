@@ -3028,10 +3028,13 @@ export const layer: Layer.Layer<
             ),
             ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
           ];
-          const botPrompt = yield* BotPromptBuilder.buildOptional(botPromptBuilder, {
-            threadId: run.threadId,
-            providerThreadId: deliveryTarget.providerThread.id,
-          });
+          const botPrompt =
+            compact || slashCommand
+              ? ""
+              : yield* BotPromptBuilder.buildOptional(botPromptBuilder, {
+                  threadId: run.threadId,
+                  providerThreadId: deliveryTarget.providerThread.id,
+                });
           const context = [botPrompt, delivery.context, sideChatContext, restartNote]
             .filter((part) => part !== "")
             .join("\n\n");
@@ -3078,13 +3081,20 @@ export const layer: Layer.Layer<
             // Clear pending handoff markers for refused prompts so the next turn retains the native session.
             Effect.tapError((error) =>
               refusedBeforePrompt(error) || nativeSessionLoadFailed(error)
-                ? delivery.unsent.pipe(
-                    Effect.catchCause(() =>
-                      Effect.logWarning("Failed to restore unsent context handoffs", {
-                        runId: run.id,
-                      }),
-                    ),
-                  )
+                ? Effect.gen(function* () {
+                    // 本轮 Bot 提示若不是随编译/斜杠命令跳过，就是没被 provider 接受：失效摘要，下轮重注入。
+                    yield* BotPromptBuilder.invalidateOptional(
+                      botPromptBuilder,
+                      deliveryTarget.providerThread.id,
+                    );
+                    yield* delivery.unsent.pipe(
+                      Effect.catchCause(() =>
+                        Effect.logWarning("Failed to restore unsent context handoffs", {
+                          runId: run.id,
+                        }),
+                      ),
+                    );
+                  })
                 : Effect.void,
             ),
           );

@@ -191,10 +191,11 @@ const make = Effect.gen(function* () {
 
   const write: BotMemory["Service"]["write"] = Effect.fn("BotMemory.write")(
     function* (input) {
-      if (input.file !== "learnings" && input.trust === "delegated") {
+      // 委托运行只能 appendLearning：整篇覆写在并发任务间会互相覆盖，也绕过“只追加不可信参考”的边界。
+      if (input.trust === "delegated") {
         return yield* new BotFailure({
           code: "permission_denied",
-          message: "委托运行期间核心记忆与人格只读，禁止写入。",
+          message: "委托运行只能追加实用经验，不能整篇覆写记忆文件。",
         });
       }
       const bytes = byteLength(input.content);
@@ -227,7 +228,11 @@ const make = Effect.gen(function* () {
     "BotMemory.appendLearning",
   )(
     function* (input) {
-      const text = input.content.trim();
+      // 单次追加只对应一条记录：统一换行符并把正文压成单行，避免一条经验被拆成多行条目。
+      const text = input.content
+        .replace(/\r\n?/g, "\n")
+        .replace(/\s*\n+\s*/g, " ")
+        .trim();
       if (text.length === 0) {
         return yield* new BotFailure({
           code: "invalid_request",

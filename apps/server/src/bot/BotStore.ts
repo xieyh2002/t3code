@@ -51,6 +51,22 @@ export interface BotRunPage {
   readonly nextBefore: string | null;
 }
 
+export interface ResolveApprovalAtomicInput {
+  readonly approvalId: BotDeleteApproval["id"];
+  readonly decision: "approve" | "reject";
+  readonly resolvedAt: DateTime.Utc;
+}
+
+/** 单事务裁决结果：`resolved` 为 false 表示已被并发调用抢先裁决。 */
+export interface ResolveApprovalAtomicResult {
+  readonly resolved: boolean;
+  readonly approval: BotDeleteApproval | null;
+  /** 审批通过时被级联删除的 Bot 快照；拒绝或目标已不存在时为 null。 */
+  readonly deletedBot: Bot | null;
+  /** 被删除 Bot 在删除前的绑定，供提交后清理内存索引与广播。 */
+  readonly bindings: ReadonlyArray<BotThreadBinding>;
+}
+
 interface BotRow {
   readonly botId: string;
   readonly slug: string;
@@ -133,6 +149,15 @@ const parseCursor = (
   const index = cursor.indexOf("|");
   if (index <= 0 || index === cursor.length - 1) return null;
   return { createdAt: cursor.slice(0, index), runId: cursor.slice(index + 1) };
+};
+
+/**
+ * `bot.listRuns` 的 `before` 必须是服务端签发过的 ISO 时间与 run 标识；
+ * 否则 SQLite 的文本比较毫无意义，且非法值不该被当成空页静默吞掉。
+ */
+export const isValidRunCursor = (cursor: string): boolean => {
+  const parsed = parseCursor(cursor);
+  return parsed !== null && Number.isFinite(Date.parse(parsed.createdAt));
 };
 
 const toBot = (row: BotRow): Bot => ({
@@ -362,6 +387,8 @@ export class BotStore extends Context.Service<
     readonly listBindings: () => Effect.Effect<ReadonlyArray<BotThreadBinding>>;
     readonly deleteBinding: (threadId: ThreadId) => Effect.Effect<void>;
     readonly insertRun: (run: BotRun) => Effect.Effect<void>;
+    /** 启动补偿依赖一致性：不能只看到运行记录或只看到绑定。 */
+    readonly reserveRunAndBinding: (run: BotRun, binding: BotThreadBinding) => Effect.Effect<void>;
     readonly updateRun: (patch: BotRunPatch) => Effect.Effect<void>;
     readonly getRun: (runId: BotRun["id"]) => Effect.Effect<BotRun | null>;
     readonly latestRunForThread: (threadId: ThreadId) => Effect.Effect<BotRun | null>;
@@ -386,6 +413,13 @@ export class BotStore extends Context.Service<
       readonly status: BotDeleteApprovalStatus;
       readonly resolvedAt: DateTime.Utc;
     }) => Effect.Effect<void>;
+    /**
+     * 单事务裁决：只有把 `pending` 更新成功的那一次调用拿到裁决权，
+     * 通过时在同一事务内级联删除目标 Bot，提交后再由服务层清理目录与索引。
+     */
+    readonly resolveApprovalAtomic: (
+      input: ResolveApprovalAtomicInput,
+    ) => Effect.Effect<ResolveApprovalAtomicResult>;
     readonly listQueuedOrRunningRuns: () => Effect.Effect<ReadonlyArray<BotRun>>;
   }
 >()("t3/bot/BotStore") {}
@@ -569,7 +603,7 @@ const make = Effect.gen(function* () {
       Effect.withSpan("BotStore.deleteBinding"),
     );
 
-  const insertRun: BotStore["Service"]["insertRun"] = (run) =>
+  const runInsert = (run: BotRun) =>
     sql`INSERT INTO bot_runs ${sql.insert({
       run_id: run.id,
       bot_id: run.botId,
@@ -584,7 +618,39 @@ const make = Effect.gen(function* () {
       created_at: iso(run.createdAt),
       started_at: run.startedAt === null ? null : iso(run.startedAt),
       finished_at: run.finishedAt === null ? null : iso(run.finishedAt),
-    })}`.pipe(Effect.asVoid, Effect.orDie, Effect.withSpan("BotStore.insertRun"));
+    })}`;
+
+  const bindingUpsert = (
+    binding: BotThreadBinding,
+  ) => sql`INSERT INTO bot_thread_bindings ${sql.insert({
+    thread_id: binding.threadId,
+    bot_id: binding.botId,
+    binding_kind: binding.bindingKind,
+    caller_trust: binding.callerTrust,
+    caller_thread_id: binding.callerThreadId,
+    caller_bot_id: binding.callerBotId,
+    run_id: binding.runId,
+    created_at: iso(binding.createdAt),
+  })} ON CONFLICT(thread_id) DO UPDATE SET
+    bot_id = excluded.bot_id,
+    binding_kind = excluded.binding_kind,
+    caller_trust = excluded.caller_trust,
+    caller_thread_id = excluded.caller_thread_id,
+    caller_bot_id = excluded.caller_bot_id,
+    run_id = excluded.run_id`;
+
+  const insertRun: BotStore["Service"]["insertRun"] = (run) =>
+    runInsert(run).pipe(Effect.asVoid, Effect.orDie, Effect.withSpan("BotStore.insertRun"));
+
+  const reserveRunAndBinding: BotStore["Service"]["reserveRunAndBinding"] = (run, binding) =>
+    sql
+      .withTransaction(
+        Effect.gen(function* () {
+          yield* runInsert(run);
+          yield* bindingUpsert(binding);
+        }),
+      )
+      .pipe(Effect.asVoid, Effect.orDie, Effect.withSpan("BotStore.reserveRunAndBinding"));
 
   const updateRun: BotStore["Service"]["updateRun"] = Effect.fn("BotStore.updateRun")(
     function* (patch) {
@@ -779,6 +845,63 @@ const make = Effect.gen(function* () {
       Effect.withSpan("BotStore.resolveApproval"),
     );
 
+  const resolveApprovalAtomic: BotStore["Service"]["resolveApprovalAtomic"] = (input) =>
+    sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const status = input.decision === "approve" ? "approved" : "rejected";
+          const claimed = yield* sql.unsafe<ApprovalRow>(
+            `UPDATE bot_delete_approvals
+             SET status = ?, resolved_at = ?
+             WHERE approval_id = ? AND status = 'pending'
+             RETURNING ${APPROVAL_COLUMNS}`,
+            [status, iso(input.resolvedAt), input.approvalId],
+          );
+          const claimedRow = claimed[0];
+          if (claimedRow === undefined) {
+            return {
+              resolved: false,
+              approval: null,
+              deletedBot: null,
+              bindings: [],
+            } satisfies ResolveApprovalAtomicResult;
+          }
+          const approval = toApproval(claimedRow);
+          if (input.decision === "reject") {
+            return {
+              resolved: true,
+              approval,
+              deletedBot: null,
+              bindings: [],
+            } satisfies ResolveApprovalAtomicResult;
+          }
+          const botRows = yield* sql.unsafe<BotRow>(
+            `SELECT ${BOT_COLUMNS} FROM bots WHERE bot_id = ?`,
+            [approval.targetBotId],
+          );
+          const botRow = botRows[0];
+          const bindingRows = yield* sql.unsafe<BindingRow>(
+            `SELECT ${BINDING_COLUMNS} FROM bot_thread_bindings WHERE bot_id = ?`,
+            [approval.targetBotId],
+          );
+          if (botRow !== undefined) {
+            yield* sql`DELETE FROM bot_runs WHERE bot_id = ${approval.targetBotId}`;
+            yield* sql`DELETE FROM bot_thread_bindings WHERE bot_id = ${approval.targetBotId}`;
+            yield* sql`DELETE FROM bot_delete_approvals
+              WHERE target_bot_id = ${approval.targetBotId}
+                OR requested_by_bot_id = ${approval.targetBotId}`;
+            yield* sql`DELETE FROM bots WHERE bot_id = ${approval.targetBotId}`;
+          }
+          return {
+            resolved: true,
+            approval,
+            deletedBot: botRow === undefined ? null : toBot(botRow),
+            bindings: bindingRows.map(toBinding),
+          } satisfies ResolveApprovalAtomicResult;
+        }),
+      )
+      .pipe(Effect.orDie, Effect.withSpan("BotStore.resolveApprovalAtomic"));
+
   const listQueuedOrRunningRuns: BotStore["Service"]["listQueuedOrRunningRuns"] = () =>
     sql
       .unsafe<RunRow>(`SELECT ${RUN_COLUMNS} FROM bot_runs WHERE status IN ('queued','running')`)
@@ -802,6 +925,7 @@ const make = Effect.gen(function* () {
     listBindings,
     deleteBinding,
     insertRun,
+    reserveRunAndBinding,
     updateRun,
     getRun,
     latestRunForThread,
@@ -815,6 +939,7 @@ const make = Effect.gen(function* () {
     getApproval,
     listApprovals,
     resolveApproval,
+    resolveApprovalAtomic,
     listQueuedOrRunningRuns,
   });
 });

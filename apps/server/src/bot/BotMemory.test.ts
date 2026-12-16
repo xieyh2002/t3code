@@ -218,3 +218,30 @@ it.effect("委托运行写核心记忆与人格被硬拒绝，可追加实用经
     }),
   ),
 );
+
+it.effect("委托运行禁止整篇覆写 LEARNINGS，跨行追加仍只产生单条记录", () =>
+  runWithMemory(
+    Effect.gen(function* () {
+      const memory = yield* BotMemory.BotMemory;
+      const overwrite = yield* memory
+        .write({
+          botId: BOT_A,
+          file: "learnings",
+          content: "整篇覆盖",
+          trust: "delegated",
+        })
+        .pipe(Effect.result);
+      expect(overwrite._tag === "Failure" ? overwrite.failure.code : "ok").toBe(
+        "permission_denied",
+      );
+      const appended = yield* memory.appendLearning({
+        botId: BOT_A,
+        content: "第一行\r\n第二行\n第三行",
+        trust: "delegated",
+      });
+      const lines = appended.content.split("\n");
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain("第一行 第二行 第三行");
+    }),
+  ),
+);

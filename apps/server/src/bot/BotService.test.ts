@@ -548,3 +548,377 @@ it.effect("bot.subscribe 实时接收增量推送并在退订后清理队列", (
     }),
   ),
 );
+
+it.effect("P0-1：目标模式宽于调用方被拒，launch 透传 linkOrigin，受限链接不能管理 Bot", () =>
+  withHarness((h) =>
+    Effect.gen(function* () {
+      const secretary = yield* createSecretary(h.service);
+      const secretaryHome = yield* h.service.openHomeThread(secretary.id);
+      const callerSpec = yield* createSpecialist(h.service, "caller-spec");
+      const callerHome = yield* h.service.openHomeThread(callerSpec.id);
+      const broadSpec = yield* h.service.create({
+        role: "specialist",
+        slug: "broad-spec" as never,
+        name: "宽权限专家",
+        providerInstanceId: PROVIDER,
+        model: "claude-sonnet-5-5",
+        runtimeMode: "full-access",
+      });
+
+      const escalated = yield* h.service
+        .ask({
+          callerThreadId: callerHome.threadId,
+          targetSlug: broadSpec.slug,
+          task: "越权升级",
+          wait: false,
+        })
+        .pipe(Effect.result);
+      expect(escalated._tag).toBe("Failure");
+      if (escalated._tag === "Failure") {
+        expect(escalated.failure.code).toBe("permission_denied");
+      }
+
+      // 带链接来源的调用会把 linkOrigin 透传给新线程。
+      const linkOrigin = { sessionId: "link-1", label: "Laptop", access: "auto" as const };
+      yield* Ref.update(h.threadModes, (map) =>
+        new Map(map).set(callerHome.threadId, {
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          linkOrigin,
+        }),
+      );
+      const targetSpec = yield* createSpecialist(h.service, "link-target");
+      yield* h.service.ask({
+        callerThreadId: callerHome.threadId,
+        targetSlug: targetSpec.slug,
+        task: "带链接来源",
+        wait: false,
+      });
+      const launches = yield* Ref.get(h.launches);
+      expect(launches.at(-1)?.linkOrigin).toEqual(linkOrigin);
+
+      // 受限链接即便在秘书直聊里也不能管理 Bot。
+      yield* Ref.update(h.threadModes, (map) =>
+        new Map(map).set(secretaryHome.threadId, {
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          linkOrigin,
+        }),
+      );
+      const createDenied = yield* h.service
+        .createBySecretary({
+          callerThreadId: secretaryHome.threadId,
+          spec: {
+            role: "specialist",
+            slug: "linked-create" as never,
+            name: "链接创建",
+            providerInstanceId: PROVIDER,
+            model: "claude-sonnet-5-5",
+          },
+        })
+        .pipe(Effect.result);
+      expect(createDenied._tag).toBe("Failure");
+      if (createDenied._tag === "Failure") {
+        expect(createDenied.failure.code).toBe("permission_denied");
+      }
+      const deleteDenied = yield* h.service
+        .deleteRequestBySecretary({
+          callerThreadId: secretaryHome.threadId,
+          targetSlug: callerSpec.slug,
+          reason: "越权",
+        })
+        .pipe(Effect.result);
+      expect(deleteDenied._tag).toBe("Failure");
+      if (deleteDenied._tag === "Failure") {
+        expect(deleteDenied.failure.code).toBe("permission_denied");
+      }
+
+      // 恢复直聊后：秘书也不能配置比自身更宽的模式。
+      yield* Ref.update(h.threadModes, (map) => {
+        const next = new Map(map);
+        next.delete(secretaryHome.threadId);
+        return next;
+      });
+      const wideCreate = yield* h.service
+        .createBySecretary({
+          callerThreadId: secretaryHome.threadId,
+          spec: {
+            role: "specialist",
+            slug: "wide-create" as never,
+            name: "过宽配置",
+            providerInstanceId: PROVIDER,
+            model: "claude-sonnet-5-5",
+            runtimeMode: "full-access",
+          },
+        })
+        .pipe(Effect.result);
+      expect(wideCreate._tag).toBe("Failure");
+      if (wideCreate._tag === "Failure") {
+        expect(wideCreate.failure.code).toBe("permission_denied");
+      }
+    }),
+  ),
+);
+
+it.effect("P0-2：approve 与 reject 并发竞争只有一个赢家，已拒绝后绝不删 Bot", () =>
+  withHarness((h) =>
+    Effect.gen(function* () {
+      const secretary = yield* createSecretary(h.service);
+      const home = yield* h.service.openHomeThread(secretary.id);
+      const target = yield* createSpecialist(h.service, "spec-race");
+      const approval = yield* h.service.deleteRequestBySecretary({
+        callerThreadId: home.threadId,
+        targetSlug: target.slug,
+        reason: "并发",
+      });
+      const results = yield* Effect.forEach(
+        ["reject", "approve"] as const,
+        (decision) =>
+          h.service
+            .resolveDeleteApproval({ approvalId: approval.id, decision })
+            .pipe(Effect.result),
+        { concurrency: "unbounded" },
+      );
+      const successes = results.filter((result) => result._tag === "Success");
+      const failures = results.filter((result) => result._tag === "Failure");
+      expect(successes).toHaveLength(1);
+      expect(failures).toHaveLength(1);
+      if (failures[0]?._tag === "Failure") {
+        expect(failures[0].failure.code).toBe("invalid_request");
+      }
+      const rejectedWon =
+        results[0]?._tag === "Success" && results[0].success.approval.status === "rejected";
+      if (rejectedWon) {
+        expect(yield* h.store.getBot(target.id)).not.toBeNull();
+        const events = yield* Ref.get(h.captured);
+        expect(events.some((event) => event.type === "bot.deleted")).toBe(false);
+      } else {
+        expect(yield* h.store.getBot(target.id)).toBeNull();
+      }
+
+      // 顺序场景：先拒绝后再批准也必须被拒，Bot 保留。
+      const second = yield* createSpecialist(h.service, "spec-race-2");
+      const secondApproval = yield* h.service.deleteRequestBySecretary({
+        callerThreadId: home.threadId,
+        targetSlug: second.slug,
+        reason: "先拒后批",
+      });
+      yield* h.service.resolveDeleteApproval({
+        approvalId: secondApproval.id,
+        decision: "reject",
+      });
+      const lateApprove = yield* h.service
+        .resolveDeleteApproval({ approvalId: secondApproval.id, decision: "approve" })
+        .pipe(Effect.result);
+      expect(lateApprove._tag).toBe("Failure");
+      if (lateApprove._tag === "Failure") {
+        expect(lateApprove.failure.code).toBe("invalid_request");
+      }
+      expect(yield* h.store.getBot(second.id)).not.toBeNull();
+    }),
+  ),
+);
+
+it.effect("P1-1：Home Chat 被非用户消息触发时降权为 delegated", () =>
+  withHarness((h) =>
+    Effect.gen(function* () {
+      const secretary = yield* createSecretary(h.service);
+      const home = yield* h.service.openHomeThread(secretary.id);
+      const specialist = yield* createSpecialist(h.service, "spec-trigger");
+      const specHome = yield* h.service.openHomeThread(specialist.id);
+
+      yield* Ref.update(h.agentTriggeredThreads, (set) => new Set(set).add(specHome.threadId));
+
+      const caller = yield* h.service.resolveCaller(specHome.threadId);
+      expect(caller.trust).toBe("delegated");
+
+      const lookup = yield* h.service.get({
+        kind: "thread",
+        threadId: specHome.threadId,
+      });
+      expect(lookup.kind).toBe("thread");
+      if (lookup.kind === "thread") {
+        expect(lookup.permissions?.canWriteCoreMemory).toBe(false);
+      }
+
+      const deniedCore = yield* h.service
+        .memoryWriteCoreFor({ callerThreadId: specHome.threadId, content: "代理代写核心" })
+        .pipe(Effect.result);
+      expect(deniedCore._tag).toBe("Failure");
+      if (deniedCore._tag === "Failure") {
+        expect(deniedCore.failure.code).toBe("permission_denied");
+      }
+      const deniedSoul = yield* h.service
+        .soulUpdateFor({ callerThreadId: specHome.threadId, content: "代理改人格" })
+        .pipe(Effect.result);
+      expect(deniedSoul._tag).toBe("Failure");
+
+      // 普通人类直聊不受影响。
+      const direct = yield* h.service.memoryWriteCoreFor({
+        callerThreadId: home.threadId,
+        content: "用户直写",
+      });
+      expect(direct.find((doc) => doc.file === "core_memory")?.content).toBe("用户直写");
+    }),
+  ),
+);
+
+it.effect("P1-3：同 Bot 并发追加不丢更新，删除与写入并发不复活目录", () =>
+  withHarness((h) =>
+    Effect.gen(function* () {
+      const specialist = yield* createSpecialist(h.service, "spec-lock");
+      const home = yield* h.service.openHomeThread(specialist.id);
+
+      const writes = yield* Effect.all(
+        Array.from({ length: 5 }, (_, index) =>
+          h.service
+            .appendLearningFor({
+              callerThreadId: home.threadId,
+              content: `并发经验-${index}`,
+            })
+            .pipe(Effect.result),
+        ),
+        { concurrency: "unbounded" },
+      );
+      expect(writes.every((result) => result._tag === "Success")).toBe(true);
+      const learnings = yield* h.memory.read(specialist.id, "learnings", "owner_direct");
+      const lines = (learnings?.content ?? "").split("\n").filter((line) => line.length > 0);
+      expect(lines).toHaveLength(5);
+      for (let index = 0; index < 5; index += 1) {
+        expect(learnings?.content).toContain(`并发经验-${index}`);
+      }
+
+      // 删除与写入竞争：无论谁先拿到锁，删除完成后都不能留下记忆目录。
+      yield* Effect.all(
+        [
+          h.service.delete(specialist.id).pipe(Effect.result),
+          h.service
+            .memoryWriteCoreFor({
+              callerThreadId: home.threadId,
+              content: "删除竞争写入",
+            })
+            .pipe(Effect.result),
+        ],
+        { concurrency: "unbounded" },
+      );
+      expect(yield* h.store.getBot(specialist.id)).toBeNull();
+      expect(yield* h.memory.read(specialist.id, "core_memory", "owner_direct")).toBeNull();
+    }),
+  ),
+);
+
+it.effect("P1-4：project_task 线程禁止再开项目线程，权限投影也为 false", () =>
+  withHarness((h) =>
+    Effect.gen(function* () {
+      const secretary = yield* createSecretary(h.service);
+      const secretaryHome = yield* h.service.openHomeThread(secretary.id);
+      const projectBot = yield* createProjectBot(h.service, "project-nested");
+      const delegated = yield* h.service.ask({
+        callerThreadId: secretaryHome.threadId,
+        targetSlug: projectBot.slug,
+        task: "项目任务委派",
+        wait: false,
+      });
+      const taskThread = yield* h.service.projectLaunchThread({
+        callerThreadId: delegated.threadId,
+        task: "真实项目任务",
+      });
+      const lookup = yield* h.service.get({
+        kind: "thread",
+        threadId: taskThread.threadId,
+      });
+      expect(lookup.kind).toBe("thread");
+      if (lookup.kind === "thread") {
+        expect(lookup.permissions?.canLaunchProjectThread).toBe(false);
+      }
+      const nested = yield* h.service
+        .projectLaunchThread({
+          callerThreadId: taskThread.threadId,
+          task: "无限自派",
+        })
+        .pipe(Effect.result);
+      expect(nested._tag).toBe("Failure");
+      if (nested._tag === "Failure") {
+        expect(nested.failure.code).toBe("permission_denied");
+      }
+    }),
+  ),
+);
+
+it.effect("P1-6：并发 openHomeThread 合并为同一线程", () =>
+  withHarness((h) =>
+    Effect.gen(function* () {
+      const secretary = yield* createSecretary(h.service);
+      const [first, second] = yield* Effect.all(
+        [h.service.openHomeThread(secretary.id), h.service.openHomeThread(secretary.id)],
+        { concurrency: "unbounded" },
+      );
+      expect(first.threadId).toBe(second.threadId);
+      expect([first.created, second.created].filter(Boolean)).toHaveLength(1);
+      expect(yield* Ref.get(h.launches)).toHaveLength(1);
+    }),
+  ),
+);
+
+it.effect("P1-9：listRuns 拒绝非法 limit 与 before 游标", () =>
+  withHarness((h) =>
+    Effect.gen(function* () {
+      const badLimit = yield* h.service.listRuns({ limit: 0 }).pipe(Effect.result);
+      expect(badLimit._tag).toBe("Failure");
+      if (badLimit._tag === "Failure") expect(badLimit.failure.code).toBe("invalid_request");
+      const tooLarge = yield* h.service.listRuns({ limit: 101 }).pipe(Effect.result);
+      expect(tooLarge._tag).toBe("Failure");
+
+      const badCursor = yield* h.service.listRuns({ before: "not-a-cursor" }).pipe(Effect.result);
+      expect(badCursor._tag).toBe("Failure");
+      if (badCursor._tag === "Failure") expect(badCursor.failure.code).toBe("invalid_request");
+
+      const valid = yield* h.service
+        .listRuns({ before: "2026-12-16T00:00:00.000Z|run-1" })
+        .pipe(Effect.result);
+      expect(valid._tag).toBe("Success");
+    }),
+  ),
+);
+
+it.effect("P1-5：并发 publish 下订阅首帧后按 revision 严格递增重放且不丢帧", () =>
+  withHarness((h) =>
+    Effect.gen(function* () {
+      const events = yield* BotEvents.BotEvents;
+      const secretary = yield* createSecretary(h.service);
+      const collected = yield* Deferred.make<ReadonlyArray<BotStreamEvent>>();
+      const snapshotSeen = yield* Deferred.make<void>();
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const fiber = yield* h.service.subscribe().pipe(
+            Stream.tap((event) =>
+              event.type === "snapshot"
+                ? Deferred.succeed(snapshotSeen, undefined).pipe(Effect.asVoid)
+                : Effect.void,
+            ),
+            Stream.take(21),
+            Stream.runCollect,
+            Effect.flatMap((chunk) =>
+              Deferred.succeed(collected, Array.from(chunk)).pipe(Effect.asVoid),
+            ),
+            Effect.forkScoped,
+          );
+          yield* Deferred.await(snapshotSeen);
+          yield* Effect.forEach(
+            Array.from({ length: 20 }),
+            () => events.publish({ type: "bot.deleted", botId: secretary.id }),
+            { concurrency: "unbounded" },
+          );
+          const all = yield* Deferred.await(collected);
+          expect(all).toHaveLength(21);
+          expect(all[0]?.type).toBe("snapshot");
+          const revisions = all.map((event) => event.revision);
+          for (let index = 1; index < revisions.length; index += 1) {
+            expect(revisions[index]).toBe((revisions[index - 1] ?? 0) + 1);
+          }
+          yield* Fiber.interrupt(fiber);
+        }),
+      );
+    }),
+  ),
+);

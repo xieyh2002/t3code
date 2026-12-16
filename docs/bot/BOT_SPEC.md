@@ -86,13 +86,13 @@ T3 Code 已有「线程 + 项目 + Provider 会话」的核心模型，以及 Cr
 
 ### 2.1 独立目录
 
-| 路径 | 内容 |
-| --- | --- |
-| `packages/contracts/src/bot/*` | 全部 Schema、MCP 工具入参/出参、WS RPC 声明、scope / aggregate 映射 |
-| `apps/server/src/bot/*` | Store / Registry / Service / Reactor / Memory / PromptBuilder / McpFilter / MCP 工具 / WS handlers / layer |
-| `apps/web/src/components/bot/*` | 前端状态、组件、图标（详见 `BOT_UI_SPEC.md`） |
-| `apps/web/src/routes/_chat.bots.tsx` | `/bots` 工作台路由（+ `routeTree.gen.ts` 自动生成） |
-| `docs/bot/*` | 本规格与 UI 规格 |
+| 路径                                 | 内容                                                                                                       |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| `packages/contracts/src/bot/*`       | 全部 Schema、MCP 工具入参/出参、WS RPC 声明、scope / aggregate 映射                                        |
+| `apps/server/src/bot/*`              | Store / Registry / Service / Reactor / Memory / PromptBuilder / McpFilter / MCP 工具 / WS handlers / layer |
+| `apps/web/src/components/bot/*`      | 前端状态、组件、图标（详见 `BOT_UI_SPEC.md`）                                                              |
+| `apps/web/src/routes/_chat.bots.tsx` | `/bots` 工作台路由（+ `routeTree.gen.ts` 自动生成）                                                        |
+| `docs/bot/*`                         | 本规格与 UI 规格                                                                                           |
 
 **禁止**：在上述目录之外新增 Bot 逻辑文件；禁止把 Bot 状态写进 `packages/client-runtime`。
 
@@ -116,18 +116,18 @@ T3 Code 已有「线程 + 项目 + Provider 会话」的核心模型，以及 Cr
 
 ### 3.1 角色定义
 
-| 角色 | `role` | 唯一性约束 | 归属项目 | 核心职责 |
-| --- | --- | --- | --- | --- |
-| 秘书 Bot | `"secretary"` | **全局最多 1 个**（部分唯一索引） | 无项目工作区（Scratch） | 直连用户 Home Chat；最高管理权限：创建/修改 Bot、向项目 Bot / 专业 Bot 派活与转告；删除必须走人工审批 |
-| 项目 Bot | `"project"` | **每项目最多 1 个**（1:1 绑定真实 `ProjectId`，部分唯一索引） | `boundProjectId` | 承接该项目的工程问题；通过 `project_launch_thread` 在所属项目内开新 Thread；可呼叫专业 Bot |
-| 专业 Bot | `"specialist"` | 无（按 `slug` 唯一） | 无项目工作区（Scratch） | 领域专家（如 Colab Bot、Google Drive Bot）；可挂载 MCP 并声明 `exclusiveMcpServers` |
+| 角色     | `role`         | 唯一性约束                                                    | 归属项目                | 核心职责                                                                                              |
+| -------- | -------------- | ------------------------------------------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------- |
+| 秘书 Bot | `"secretary"`  | **全局最多 1 个**（部分唯一索引）                             | 无项目工作区（Scratch） | 直连用户 Home Chat；最高管理权限：创建/修改 Bot、向项目 Bot / 专业 Bot 派活与转告；删除必须走人工审批 |
+| 项目 Bot | `"project"`    | **每项目最多 1 个**（1:1 绑定真实 `ProjectId`，部分唯一索引） | `boundProjectId`        | 承接该项目的工程问题；通过 `project_launch_thread` 在所属项目内开新 Thread；可呼叫专业 Bot            |
+| 专业 Bot | `"specialist"` | 无（按 `slug` 唯一）                                          | 无项目工作区（Scratch） | 领域专家（如 Colab Bot、Google Drive Bot）；可挂载 MCP 并声明 `exclusiveMcpServers`                   |
 
 ### 3.2 秘书 Bot（`role: "secretary"`）
 
 - **全局唯一**：由 `bots_single_secretary` 部分唯一索引保证最多 1 个（§9）。
 - **直连用户 Home Chat**：秘书的 Home Chat 只允许用户直聊（`callerTrust: "owner_direct"`）。
 - **最高管理权限**：
-  - 可直接 `bot_create` / `bot_update`（唯一拥有该能力的身份）；
+  - 可直接 `bot_create` / `bot_update`（唯一拥有该能力的身份）；所配模式不得宽于秘书线程自身模式，受限的跨环境链接会话拒绝管理动作；
   - 可向项目 Bot / 专业 Bot 派活与转告（`ask` / 直聊转发）。
 - **删除任意 Bot 必须走人工审批门禁**：`bot_delete_request` 只创建 `pending` 审批记录，**绝不**立即删库删文件；**不可自删**（目标不得是秘书自身）。
 - 秘书**不能**直接执行 `project_launch_thread`（工程项目线程由项目 Bot 在其绑定项目内开启），避免越权在他人项目里开线程。
@@ -159,11 +159,11 @@ T3 Code 已有「线程 + 项目 + Provider 会话」的核心模型，以及 Cr
 
 ### 4.1 三种线程绑定（`bot_thread_bindings.binding_kind`）
 
-| `bindingKind` | 含义 | `callerTrust` | 谁能在里面说话 |
-| --- | --- | --- | --- |
-| `"home"` | Bot 的常驻 Home Chat | `"owner_direct"` | **仅用户直聊** |
-| `"delegated_run"` | `ask` 产生的隔离临时任务会话 | `"delegated"` | 服务端注入的任务文本 + Bot 自身 |
-| `"project_task"` | 项目 Bot 通过 `project_launch_thread` 开出的项目线程 | `"delegated"` | 任务文本 + Bot 自身（用户可旁观/介入） |
+| `bindingKind`     | 含义                                                 | `callerTrust`    | 谁能在里面说话                         |
+| ----------------- | ---------------------------------------------------- | ---------------- | -------------------------------------- |
+| `"home"`          | Bot 的常驻 Home Chat                                 | `"owner_direct"` | **仅用户直聊**                         |
+| `"delegated_run"` | `ask` 产生的隔离临时任务会话                         | `"delegated"`    | 服务端注入的任务文本 + Bot 自身        |
+| `"project_task"`  | 项目 Bot 通过 `project_launch_thread` 开出的项目线程 | `"delegated"`    | 任务文本 + Bot 自身（用户可旁观/介入） |
 
 `callerTrust` 只有两个取值：
 
@@ -185,15 +185,16 @@ T3 Code 已有「线程 + 项目 + Provider 会话」的核心模型，以及 Cr
 
 - **专业 Bot 的委托运行不可再调用 `ask`**：`callerTrust === "delegated"` 且自身 `role === "specialist"` 时调用 `ask` → `permission_denied`。
 - **不允许 `A -> B -> A`**：`ask` 时沿 `bot_thread_bindings.caller_bot_id` 回溯调用链，若目标 `botId` 已在链中（含自身）→ `permission_denied`（`code: "recursion_denied"`）。
-- **深度上限 2**：普通会话 → 专业 Bot（深度 1）；秘书/项目 Bot → 专业 Bot（深度 1）。链长超过 2 一律拒绝。
-- `ask` 的目标**必须是 `role === "specialist"` 且 `enabled === true`**；目标是秘书或项目 Bot 时返回 `invalid_request`（派活给它们走直聊或秘书转告）。
+- **深度上限 2**：普通会话 → 专业 Bot（深度 1）；秘书/项目 Bot → 专业 Bot（深度 1）。链长超过 2 一律拒绝（`ask` 与 `project_launch_thread` 共用该限制）。
+- `ask` 的目标**必须是 `role === "specialist"` 且 `enabled === true`**；按 §0.1 裁决 2，秘书 Bot 的 `owner_direct` 直聊还可委托已启用的 `project` Bot。其余身份目标是秘书或项目 Bot 时返回 `permission_denied`。
+- 目标 Bot 配置的 `runtimeMode` / `interactionMode` 不得宽于调用方线程当前模式，宽于时拒收 `permission_denied`；新线程继承调用方线程的 `linkOrigin`。
 
 ### 4.4 防竞态预绑定（硬性顺序）
 
 必须严格按以下顺序，**不得**先 `launch` 再补绑定：
 
 1. `threadId = yield* ids.allocate.thread({ projectId })`（`IdAllocatorV2.thread`，`packages/provider-core/src/server/IdAllocator.ts:94-97`）；
-2. 写入 `bot_thread_bindings`（`thread_id` 主键）与 `bot_runs`（`status = 'queued'`），并 `BotRegistry.track(binding)`；
+2. 在同一 SQLite 事务内写入 `bot_thread_bindings`（`thread_id` 主键）与 `bot_runs`（`status = 'queued'`），并 `BotRegistry.track(binding)`；
 3. 调用 `ThreadLaunchService.launch({ threadId, ... })`（`ThreadLaunchInput.threadId` 为可选预分配 ID，见 `apps/server/src/orchestration-v2/ThreadLaunchService.ts:109`）；
 4. **若 `launch` 失败必须回滚清理绑定**：删除 `bot_thread_bindings` 行、`bot_runs` 标记 `failed`、`BotRegistry.untrack(threadId)`；不得留下孤儿绑定。
 
@@ -201,9 +202,9 @@ T3 Code 已有「线程 + 项目 + Provider 会话」的核心模型，以及 Cr
 
 ### 4.5 Home Thread 的项目归属
 
-| Bot 角色 | Home Thread 所在项目 |
-| --- | --- |
-| `project` | `boundProjectId` |
+| Bot 角色                   | Home Thread 所在项目                                                                                                                                                                                                                                                                |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `project`                  | `boundProjectId`                                                                                                                                                                                                                                                                    |
 | `secretary` / `specialist` | `ManagedProjectFolders.ensureScratchProject`（`apps/server/src/project/ManagedProjectFolders.ts:119`，返回 `{ projectId }`）获取的**无项目工作区**；不可用（`ScratchError`）时**回退到首个项目**（`ProjectService` 列表第一项）；仍不可用 → `BotFailure({ code: "not_available" })` |
 
 `openHomeThread` 幂等：已存在 `binding_kind = 'home'` 绑定且线程未被删除时直接返回该 `threadId`；线程已删除则清理绑定并重建。
@@ -229,21 +230,21 @@ join(ServerConfig.stateDir, "bots", botId)/
 - **目录权限**：创建 `bots/<botId>` 时 `chmod 0o700`（与 `stateDir` 的 `config.ts:213` 一致）。
 - **大小与长度限制**：
 
-| 文件 | 单文件上限 | 单次写入上限 | 追加单条上限 |
-| --- | --- | --- | --- |
-| `SOUL.md` | 8 KB | 8 KB | — |
-| `CORE_MEMORY.md` | 32 KB | 32 KB | — |
-| `LEARNINGS.md` | **32 KB** | — | **≤ 600 字** |
+| 文件             | 单文件上限 | 单次写入上限 | 追加单条上限 |
+| ---------------- | ---------- | ------------ | ------------ |
+| `SOUL.md`        | 8 KB       | 8 KB         | —            |
+| `CORE_MEMORY.md` | 32 KB      | 32 KB        | —            |
+| `LEARNINGS.md`   | **32 KB**  | —            | **≤ 600 字** |
 
 超限一律 `BotFailure({ code: "memory_too_large" })`（`LEARNINGS.md` 超限时拒绝追加，**不**静默截断历史）。
 
 ### 5.3 写入权限（硬隔离）
 
-| 文件 | `owner_direct`（用户直聊） | `delegated`（委托运行） | 人类在 UI 编辑保存 |
-| --- | --- | --- | --- |
-| `SOUL.md` | ✅ 可写 | ❌ **服务端硬拒绝 `permission_denied`** | ✅ 可写 |
-| `CORE_MEMORY.md` | ✅ 可写 | ❌ **服务端硬拒绝 `permission_denied`** | ✅ 可写 |
-| `LEARNINGS.md` | ✅ 可写 | ✅ 允许极克制追加 | ✅ 可写 |
+| 文件             | `owner_direct`（用户直聊） | `delegated`（委托运行）                 | 人类在 UI 编辑保存 |
+| ---------------- | -------------------------- | --------------------------------------- | ------------------ |
+| `SOUL.md`        | ✅ 可写                    | ❌ **服务端硬拒绝 `permission_denied`** | ✅ 可写            |
+| `CORE_MEMORY.md` | ✅ 可写                    | ❌ **服务端硬拒绝 `permission_denied`** | ✅ 可写            |
+| `LEARNINGS.md`   | ✅ 可写                    | ✅ 允许极克制追加                       | ✅ 可写            |
 
 - 任何 `callerTrust === "delegated"` 期间调用 `memory_write_core` 或 `soul_update`，**服务端硬拒绝返回 `permission_denied`**，且**绝不自动写入**（不存在「顺手记一笔」的隐式路径）。
 - 服务端**不会**在任何情况下自动改写 `SOUL.md` / `CORE_MEMORY.md`（包括摘要、压缩、归档）。
@@ -277,13 +278,13 @@ join(ServerConfig.stateDir, "bots", botId)/
 
 ### 6.2 裁决（仅人类 UI）
 
-- 人类用户在 UI 点击确认后调用 WS `bot.resolveDeleteApproval({ approvalId, decision: "approve" })`：
-  1. 事务内将审批置为 `approved`；
-  2. **删除 Bot**：删除 `bots` 行、级联清理 `bot_thread_bindings` / `bot_runs`（保留审计快照，见 §9 备注）、`bot_delete_approvals` 记录保留并标记 `approved`；
-  3. **清理目录**：递归删除 `stateDir/bots/<botId>/`（仅在 `isWithinRoot` 校验通过后执行）；
-  4. **广播事件**：`bot.deleted`（`bot.subscribe` 推送）；
-  5. **向秘书 Home Chat 写入状态通知**（通过 `ThreadManagementService.dispatch({ type: "message.dispatch", ... })`，形态参照 `CrewWakes.ts:266-286`）。
-- `decision: "reject"`：仅把审批标记为 `rejected`（`resolved_at` 记录时间），不做任何删除。
+- 人类用户在 UI 点击确认后调用 WS `bot.resolveDeleteApproval({ approvalId, decision: "approve" | "reject" })`：
+  1. 单事务以 `UPDATE ... WHERE status = 'pending'` 获取唯一裁决权：并发的 approve / reject 只有一方成功，另一方返回 `invalid_request` 且不做任何删除；
+  2. 审批通过时在**同一 SQLite 事务**内删除目标 Bot 并级联清理 `bot_thread_bindings` / `bot_runs` / `bot_delete_approvals`（含本级审批记录，不保留审计行）；
+  3. 事务提交后更新内存索引并**清理目录**：递归删除 `stateDir/bots/<botId>/`（仅在 `isWithinRoot` 校验通过后执行），返回 `directoryCleaned`；
+  4. **广播事件**：`bot.deleted`、相关 `binding.updated(null)` 与 `deleteApproval.updated`（`bot.subscribe` 推送）；
+  5. **向秘书 Home Chat 写入状态通知**（通过 `ThreadManagementService.dispatch({ type: "message.dispatch", ... })`，标记为非用户来源）。
+- `decision: "reject"`：仅把审批标记为 `rejected`（`resolved_at` 记录时间），不做任何删除；已拒绝的审批之后绝不能再被批准删除 Bot。
 - **`bot` MCP 工具没有 `resolveDeleteApproval` action**：11 个 action 中不含审批裁决，因此**任何 Bot（包含秘书）都无法自行批准删除**。裁决只能来自 WS（人类 UI）。
 
 ### 6.3 WS `bot.delete` 的定位
@@ -532,7 +533,11 @@ export type BotSnapshot = typeof BotSnapshot.Type;
  * 客户端保存 `lastRevision`，收到更小值即视为重连回放的旧事件并丢弃。
  */
 export const BotStreamEvent = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("snapshot"), snapshot: BotSnapshot, revision: Schema.Number }),
+  Schema.Struct({
+    type: Schema.Literal("snapshot"),
+    snapshot: BotSnapshot,
+    revision: Schema.Number,
+  }),
   Schema.Struct({ type: Schema.Literal("bot.updated"), bot: Bot, revision: Schema.Number }),
   Schema.Struct({ type: Schema.Literal("bot.deleted"), botId: BotId, revision: Schema.Number }),
   Schema.Struct({ type: Schema.Literal("run.updated"), run: BotRun, revision: Schema.Number }),
@@ -802,21 +807,21 @@ export * from "./rpc.ts";
 
 ## 8. 13 个 `bot.*` WS RPC 方法
 
-| # | 方法 | payload | success | error | stream |
-| --- | --- | --- | --- | --- | --- |
-| 1 | `bot.list` | `{ role?: BotRole; projectId?: ProjectId; includeDisabled?: boolean }` | `Schema.Array(BotListEntry)`（每项含 `activeRunCount` / `pendingApprovalCount`） | `BotRpcError` | – |
-| 2 | `bot.get` | `BotGetInput`（`{kind:"bot",botId}` \| `{kind:"thread",threadId}`） | `BotGetResult`（`BotDetail` \| `BotThreadLookup`） | `BotRpcError` | – |
-| 3 | `bot.ensureSecretary` | `Schema.Struct({})` | `Bot`（不存在则创建默认秘书并返回；已存在则原样返回） | `BotRpcError` | – |
-| 4 | `bot.create` | `{ role: BotRole; slug: BotSlug; name: string; description?: string; projectId?: ProjectId; providerInstanceId: ProviderInstanceId; model: string; options?: ProviderOptionSelection[]; runtimeMode?: RuntimeMode; interactionMode?: ProviderInteractionMode; mcpServers?: string[]; exclusiveMcpServers?: string[] }` | `Bot` | `BotRpcError` | – |
-| 5 | `bot.update` | `{ botId: BotId; name?; description?; enabled?; providerInstanceId?; model?; options?; runtimeMode?; interactionMode?; mcpServers?; exclusiveMcpServers? }`（**不允许**改 `role` / `boundProjectId` / `slug`） | `Bot` | `BotRpcError` | – |
-| 6 | `bot.delete` | `{ botId: BotId }`（人类 UI 二次确认后调用） | `Schema.Struct({ botId: BotId, deleted: Schema.Literal(true) })` | `BotRpcError` | – |
-| 7 | `bot.memoryRead` | `{ botId: BotId; file?: BotMemoryFile }`（省略 `file` 返回三文件） | `Schema.Array(BotMemoryDocument)`（每项带 `revision` 与 `writable`） | `BotRpcError` | – |
-| 8 | `bot.memoryWrite` | `{ botId: BotId; file: BotMemoryFile; content: string; baseRevision?: string }`（`baseRevision` 为读取时的 `revision`；省略则跳过乐观并发校验） | `BotMemoryDocument`（含写入后的新 `revision`） | `BotRpcError`（`baseRevision` 不匹配 → `BotFailure({code:"memory_conflict"})`） | – |
-| 9 | `bot.openHomeThread` | `{ botId: BotId }` | `Schema.Struct({ threadId: ThreadId, created: Schema.Boolean })` | `BotRpcError` | – |
-| 10 | `bot.listRuns` | `{ botId?: BotId; threadId?: ThreadId; status?: BotRunStatus; limit?: number; before?: string }` | `Schema.Array(BotRun)` | `BotRpcError` | – |
-| 11 | `bot.listDeleteApprovals` | `{ status?: BotDeleteApprovalStatus }` | `Schema.Array(Schema.Struct({ approval: BotDeleteApproval, targetBot: Bot, impact: BotDeleteImpact }))` | `BotRpcError` | – |
-| 12 | `bot.resolveDeleteApproval` | `{ approvalId: BotApprovalId; decision: Schema.Literals(["approve","reject"]) }` | `Schema.Struct({ approval: BotDeleteApproval, deletedBotId: Schema.NullOr(BotId) })` | `BotRpcError` | – |
-| 13 | `bot.subscribe` | `Schema.Struct({})` | `BotStreamEvent`（每个事件带单调 `revision`；`snapshot` 含 `bindings`） | `BotRpcError` | ✅ `stream: true` |
+| #   | 方法                        | payload                                                                                                                                                                                                                                                                                                                | success                                                                                                 | error                                                                           | stream            |
+| --- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- | ----------------- |
+| 1   | `bot.list`                  | `{ role?: BotRole; projectId?: ProjectId; includeDisabled?: boolean }`                                                                                                                                                                                                                                                 | `Schema.Array(BotListEntry)`（每项含 `activeRunCount` / `pendingApprovalCount`）                        | `BotRpcError`                                                                   | –                 |
+| 2   | `bot.get`                   | `BotGetInput`（`{kind:"bot",botId}` \| `{kind:"thread",threadId}`）                                                                                                                                                                                                                                                    | `BotGetResult`（`BotDetail` \| `BotThreadLookup`）                                                      | `BotRpcError`                                                                   | –                 |
+| 3   | `bot.ensureSecretary`       | `Schema.Struct({})`                                                                                                                                                                                                                                                                                                    | `Bot`（不存在则创建默认秘书并返回；已存在则原样返回）                                                   | `BotRpcError`                                                                   | –                 |
+| 4   | `bot.create`                | `{ role: BotRole; slug: BotSlug; name: string; description?: string; projectId?: ProjectId; providerInstanceId: ProviderInstanceId; model: string; options?: ProviderOptionSelection[]; runtimeMode?: RuntimeMode; interactionMode?: ProviderInteractionMode; mcpServers?: string[]; exclusiveMcpServers?: string[] }` | `Bot`                                                                                                   | `BotRpcError`                                                                   | –                 |
+| 5   | `bot.update`                | `{ botId: BotId; name?; description?; enabled?; providerInstanceId?; model?; options?; runtimeMode?; interactionMode?; mcpServers?; exclusiveMcpServers? }`（**不允许**改 `role` / `boundProjectId` / `slug`）                                                                                                         | `Bot`                                                                                                   | `BotRpcError`                                                                   | –                 |
+| 6   | `bot.delete`                | `{ botId: BotId }`（人类 UI 二次确认后调用）                                                                                                                                                                                                                                                                           | `Schema.Struct({ botId: BotId, deleted: Schema.Literal(true) })`                                        | `BotRpcError`                                                                   | –                 |
+| 7   | `bot.memoryRead`            | `{ botId: BotId; file?: BotMemoryFile }`（省略 `file` 返回三文件）                                                                                                                                                                                                                                                     | `Schema.Array(BotMemoryDocument)`（每项带 `revision` 与 `writable`）                                    | `BotRpcError`                                                                   | –                 |
+| 8   | `bot.memoryWrite`           | `{ botId: BotId; file: BotMemoryFile; content: string; baseRevision?: string }`（`baseRevision` 为读取时的 `revision`；省略则跳过乐观并发校验）                                                                                                                                                                        | `BotMemoryDocument`（含写入后的新 `revision`）                                                          | `BotRpcError`（`baseRevision` 不匹配 → `BotFailure({code:"memory_conflict"})`） | –                 |
+| 9   | `bot.openHomeThread`        | `{ botId: BotId }`                                                                                                                                                                                                                                                                                                     | `Schema.Struct({ threadId: ThreadId, created: Schema.Boolean })`                                        | `BotRpcError`                                                                   | –                 |
+| 10  | `bot.listRuns`              | `{ botId?: BotId; threadId?: ThreadId; status?: BotRunStatus; limit?: number; before?: string }`                                                                                                                                                                                                                       | `Schema.Array(BotRun)`                                                                                  | `BotRpcError`                                                                   | –                 |
+| 11  | `bot.listDeleteApprovals`   | `{ status?: BotDeleteApprovalStatus }`                                                                                                                                                                                                                                                                                 | `Schema.Array(Schema.Struct({ approval: BotDeleteApproval, targetBot: Bot, impact: BotDeleteImpact }))` | `BotRpcError`                                                                   | –                 |
+| 12  | `bot.resolveDeleteApproval` | `{ approvalId: BotApprovalId; decision: Schema.Literals(["approve","reject"]) }`                                                                                                                                                                                                                                       | `Schema.Struct({ approval: BotDeleteApproval, deletedBotId: Schema.NullOr(BotId) })`                    | `BotRpcError`                                                                   | –                 |
+| 13  | `bot.subscribe`             | `Schema.Struct({})`                                                                                                                                                                                                                                                                                                    | `BotStreamEvent`（每个事件带单调 `revision`；`snapshot` 含 `bindings`）                                 | `BotRpcError`                                                                   | ✅ `stream: true` |
 
 要点：
 
@@ -831,14 +836,14 @@ export * from "./rpc.ts";
 
 以下全部通过**扩展既有方法的入参/返回**实现，**不新增第 14 个方法**，因此 §7.3 的三张表（`BOT_WS_REQUIRED_SCOPES` / `BOT_CLIENT_GUARDED_RPC_SCOPES` / `BOT_RPC_AGGREGATES`）与 §14 的 28 处挂载点**一个都不需要改**：
 
-| 前端诉求 | 落点 | 说明 |
-| --- | --- | --- |
-| 聊天识别条按 `threadId` 判断「这是不是 Bot 会话、是哪种、能不能写记忆」 | `bot.get({ kind: "thread", threadId })` → `BotThreadLookup` | 一次往返拿 `binding`（`home` / `delegated_run` / `project_task`）+ `callerTrust` + `bot` + `permissions`；普通会话返回 `binding: null`，**不是** `not_found` |
-| 侧栏目录的「活跃中 / 待审批」角标 | `bot.list` → `Schema.Array(BotListEntry)` | `activeRunCount` / `pendingApprovalCount` 由服务端一次聚合，前端不再逐 Bot 拉 `bot.listRuns` |
-| 删除确认框 / 审批卡片的「将连带删除什么」 | `bot.get({ kind: "bot" })` 的 `deleteImpact`；`bot.listDeleteApprovals` 每项的 `impact` | 线程数、run 数、记忆字节数与文件数、homeThreadId |
-| 三文件编辑器的并发安全 | `BotMemoryDocument.revision` + `bot.memoryWrite.baseRevision` | 不匹配即 `BotFailure({ code: "memory_conflict" })`；省略 `baseRevision` 时保持旧行为（盲写） |
-| 「该 Bot 独占隐藏了哪些 MCP」 | `BotThreadLookup.bot` / `BotDetail.bot` 上的 `mcpServers` + `exclusiveMcpServers`（`Bot` 既有字段） | 识别条与详情页直接读，无需新字段；`toolOverrides` 强制开启的行为在 §12.2 |
-| 订阅重连去重 | `BotStreamEvent.revision`（单调） | 客户端丢弃 `revision` 小于已见值的事件 |
+| 前端诉求                                                                | 落点                                                                                                | 说明                                                                                                                                                         |
+| ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 聊天识别条按 `threadId` 判断「这是不是 Bot 会话、是哪种、能不能写记忆」 | `bot.get({ kind: "thread", threadId })` → `BotThreadLookup`                                         | 一次往返拿 `binding`（`home` / `delegated_run` / `project_task`）+ `callerTrust` + `bot` + `permissions`；普通会话返回 `binding: null`，**不是** `not_found` |
+| 侧栏目录的「活跃中 / 待审批」角标                                       | `bot.list` → `Schema.Array(BotListEntry)`                                                           | `activeRunCount` / `pendingApprovalCount` 由服务端一次聚合，前端不再逐 Bot 拉 `bot.listRuns`                                                                 |
+| 删除确认框 / 审批卡片的「将连带删除什么」                               | `bot.get({ kind: "bot" })` 的 `deleteImpact`；`bot.listDeleteApprovals` 每项的 `impact`             | 线程数、run 数、记忆字节数与文件数、homeThreadId                                                                                                             |
+| 三文件编辑器的并发安全                                                  | `BotMemoryDocument.revision` + `bot.memoryWrite.baseRevision`                                       | 不匹配即 `BotFailure({ code: "memory_conflict" })`；省略 `baseRevision` 时保持旧行为（盲写）                                                                 |
+| 「该 Bot 独占隐藏了哪些 MCP」                                           | `BotThreadLookup.bot` / `BotDetail.bot` 上的 `mcpServers` + `exclusiveMcpServers`（`Bot` 既有字段） | 识别条与详情页直接读，无需新字段；`toolOverrides` 强制开启的行为在 §12.2                                                                                     |
+| 订阅重连去重                                                            | `BotStreamEvent.revision`（单调）                                                                   | 客户端丢弃 `revision` 小于已见值的事件                                                                                                                       |
 
 权限字段 `BotThreadPermissions` 是**服务端权威**的只读投影：前端仅用于置灰与提示，实际执法在 MCP 工具与 `BotService`（§10.3 权限矩阵）。它与 `callerTrust` 同源，均取 `bot_thread_bindings.caller_trust`，**绝不信入参**。
 
@@ -980,11 +985,12 @@ const BotTool = Tool.make("bot", {
 ```ts
 export const makeEnabledWhen = (isBotThread: (threadId: ThreadId) => boolean) => (): boolean => {
   const fiber = Fiber.getCurrent();
-  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext.McpInvocationContext);
+  const scope =
+    fiber && Context.getOrUndefined(fiber.context, McpInvocationContext.McpInvocationContext);
   const thread = scope?.thread;
-  if (thread === undefined) return false;          // 外部 MCP 客户端不可见
-  if (thread.subagent === true) return false;      // 原生子代理不可见
-  return true;                                     // 其余线程可见（目录全局暴露）
+  if (thread === undefined) return false; // 外部 MCP 客户端不可见
+  if (thread.subagent === true) return false; // 原生子代理不可见
+  return true; // 其余线程可见（目录全局暴露）
 };
 ```
 
@@ -992,19 +998,19 @@ export const makeEnabledWhen = (isBotThread: (threadId: ThreadId) => boolean) =>
 
 ### 10.2 11 个 action：入参 / 返回
 
-| action | 必填入参 | 可选入参 | 返回（`BotMcpResult`） | 说明 |
-| --- | --- | --- | --- | --- |
-| `catalog` | – | – | `bots`（全部启用 Bot 的 `slug`/`name`/`role`/`description`） | 任何线程可调用；用于模型自发现 |
-| `ask` | `bot`（目标 slug）、`task` | – | `run`、`threadId`、`summary` | 目标必须是**启用**的 `specialist`；在目标名下开 `delegated_run` |
-| `run_status` | `runId` | – | `run`（+ `runs` 列表形式可选） | 只能查自己发起的 run；秘书可查全部 |
-| `memory_read` | – | `bot`（默认自身）、`memoryFile` | `memory`（三文件文档） | 读不设防 |
-| `memory_write_core` | `content` | `bot`（默认自身） | `memory` | 仅 `owner_direct`；`delegated` 硬拒 |
-| `memory_append_learning` | `content`（≤600 字） | `bot`（默认自身） | `memory` | `owner_direct` 与 `delegated` 均可；带时间戳；32KB 上限 |
-| `soul_update` | `content` | `bot`（默认自身） | `memory` | 仅 `owner_direct`；`delegated` 硬拒 |
-| `project_launch_thread` | `task` | `workspace`（`root`/`worktree`）、`baseRef`、`branch` | `run`、`threadId` | 仅 `project` Bot；目标项目必须是 `boundProjectId`；`worktree` 先 `checkWorktreeBase`，`ThreadLaunchNotRepositoryError` 时降级 `root` |
-| `bot_create` | `role`、`slug`、`name`、`model` | `description`、`projectId`、`providerInstanceId`、`options`、`runtimeMode`、`interactionMode`、`mcpServers`、`exclusiveMcpServers` | `bot` | 仅秘书；`role='secretary'` 时返回 `secretary_exists`（秘书唯一） |
-| `bot_update` | `bot` | `name`、`description`、`enabled`、`model`、`options`、`runtimeMode`、`interactionMode`、`mcpServers`、`exclusiveMcpServers` | `bot` | 仅秘书；不可改 `role`/`slug`/`boundProjectId` |
-| `bot_delete_request` | `bot`（目标 slug）、`reason` | – | `approval`（`status: "pending"`） | 仅秘书；非自删；同目标不得重复挂起；**绝不立即删除** |
+| action                   | 必填入参                        | 可选入参                                                                                                                           | 返回（`BotMcpResult`）                                       | 说明                                                                                                                                 |
+| ------------------------ | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `catalog`                | –                               | –                                                                                                                                  | `bots`（全部启用 Bot 的 `slug`/`name`/`role`/`description`） | 任何线程可调用；用于模型自发现                                                                                                       |
+| `ask`                    | `bot`（目标 slug）、`task`      | `wait`                                                                                                                             | `run`、`threadId`、`summary`                                 | 目标必须是**启用**的 `specialist`（秘书 `owner_direct` 还可委托已启用的 `project`）；在目标名下开 `delegated_run`                    |
+| `run_status`             | `runId`                         | –                                                                                                                                  | `run`（+ `runs` 列表形式可选）                               | 只能查自己发起的 run；秘书可查全部                                                                                                   |
+| `memory_read`            | –                               | `bot`（默认自身）、`memoryFile`                                                                                                    | `memory`（三文件文档）                                       | 读不设防                                                                                                                             |
+| `memory_write_core`      | `content`                       | `bot`（默认自身）                                                                                                                  | `memory`                                                     | 仅 `owner_direct`；`delegated` 硬拒                                                                                                  |
+| `memory_append_learning` | `content`（≤600 字）            | `bot`（默认自身）                                                                                                                  | `memory`                                                     | `owner_direct` 与 `delegated` 均可；带时间戳；32KB 上限                                                                              |
+| `soul_update`            | `content`                       | `bot`（默认自身）                                                                                                                  | `memory`                                                     | 仅 `owner_direct`；`delegated` 硬拒                                                                                                  |
+| `project_launch_thread`  | `task`                          | `workspace`（`root`/`worktree`）、`baseRef`、`branch`                                                                              | `run`、`threadId`                                            | 仅 `project` Bot；目标项目必须是 `boundProjectId`；`worktree` 先 `checkWorktreeBase`，`ThreadLaunchNotRepositoryError` 时降级 `root` |
+| `bot_create`             | `role`、`slug`、`name`、`model` | `description`、`projectId`、`providerInstanceId`、`options`、`runtimeMode`、`interactionMode`、`mcpServers`、`exclusiveMcpServers` | `bot`                                                        | 仅秘书；`role='secretary'` 时返回 `secretary_exists`（秘书唯一）                                                                     |
+| `bot_update`             | `bot`                           | `name`、`description`、`enabled`、`model`、`options`、`runtimeMode`、`interactionMode`、`mcpServers`、`exclusiveMcpServers`        | `bot`                                                        | 仅秘书；不可改 `role`/`slug`/`boundProjectId`                                                                                        |
+| `bot_delete_request`     | `bot`（目标 slug）、`reason`    | –                                                                                                                                  | `approval`（`status: "pending"`）                            | 仅秘书；非自删；同目标不得重复挂起；**绝不立即删除**                                                                                 |
 
 ### 10.3 权限矩阵（按调用身份）
 
@@ -1013,19 +1019,19 @@ export const makeEnabledWhen = (isBotThread: (threadId: ThreadId) => boolean) =>
 - **普通会话**：非 Bot 线程（`bot_thread_bindings` 中无该 `threadId`）。
 - **秘书 / 项目 / 专业**：该 Bot 的线程；`owner_direct` = 用户在其 Home Chat 直聊；`delegated` = 该 Bot 的委托运行 / 项目任务线程。
 
-| action | 普通会话 | 秘书 `owner_direct` | 秘书 `delegated` | 项目 Bot `owner_direct` | 项目 Bot `delegated` | 专业 Bot `owner_direct` | 专业 Bot `delegated` |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `catalog` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `ask` | ✅（仅 `specialist` 目标） | ✅ | ✅（受调用环限制） | ✅ | ✅（受调用环限制） | ✅（受调用环限制） | ❌ `permission_denied`（防递归） |
-| `run_status` | ✅（仅自己发起的 run） | ✅（全部） | ✅（仅本调用链） | ✅（自身相关） | ✅（仅本调用链） | ✅（自身相关） | ✅（仅本调用链） |
-| `memory_read` | ❌ `permission_denied`（无 Bot 身份） | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `memory_write_core` | ❌ | ✅ | ❌ **`permission_denied`** | ✅ | ❌ **`permission_denied`** | ✅ | ❌ **`permission_denied`** |
-| `memory_append_learning` | ❌ | ✅ | ✅（≤600 字 / 32KB） | ✅ | ✅（≤600 字 / 32KB） | ✅ | ✅（≤600 字 / 32KB） |
-| `soul_update` | ❌ | ✅ | ❌ **`permission_denied`** | ✅ | ❌ **`permission_denied`** | ✅ | ❌ **`permission_denied`** |
-| `project_launch_thread` | ❌ | ❌ `permission_denied` | ❌ | ✅（仅 `boundProjectId`） | ✅（仅 `boundProjectId`） | ❌ | ❌ |
-| `bot_create` | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| `bot_update` | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| `bot_delete_request` | ❌ | ✅（非自删、不可重复挂起） | ❌ | ❌ | ❌ | ❌ | ❌ |
+| action                   | 普通会话                              | 秘书 `owner_direct`        | 秘书 `delegated`           | 项目 Bot `owner_direct`   | 项目 Bot `delegated`       | 专业 Bot `owner_direct` | 专业 Bot `delegated`             |
+| ------------------------ | ------------------------------------- | -------------------------- | -------------------------- | ------------------------- | -------------------------- | ----------------------- | -------------------------------- |
+| `catalog`                | ✅                                    | ✅                         | ✅                         | ✅                        | ✅                         | ✅                      | ✅                               |
+| `ask`                    | ✅（仅 `specialist` 目标）            | ✅                         | ✅（受调用环限制）         | ✅                        | ✅（受调用环限制）         | ✅（受调用环限制）      | ❌ `permission_denied`（防递归） |
+| `run_status`             | ✅（仅自己发起的 run）                | ✅（全部）                 | ✅（仅本调用链）           | ✅（自身相关）            | ✅（仅本调用链）           | ✅（自身相关）          | ✅（仅本调用链）                 |
+| `memory_read`            | ❌ `permission_denied`（无 Bot 身份） | ✅                         | ✅                         | ✅                        | ✅                         | ✅                      | ✅                               |
+| `memory_write_core`      | ❌                                    | ✅                         | ❌ **`permission_denied`** | ✅                        | ❌ **`permission_denied`** | ✅                      | ❌ **`permission_denied`**       |
+| `memory_append_learning` | ❌                                    | ✅                         | ✅（≤600 字 / 32KB）       | ✅                        | ✅（≤600 字 / 32KB）       | ✅                      | ✅（≤600 字 / 32KB）             |
+| `soul_update`            | ❌                                    | ✅                         | ❌ **`permission_denied`** | ✅                        | ❌ **`permission_denied`** | ✅                      | ❌ **`permission_denied`**       |
+| `project_launch_thread`  | ❌                                    | ❌ `permission_denied`     | ❌                         | ✅（仅 `boundProjectId`） | ✅（仅 `boundProjectId`）  | ❌                      | ❌                               |
+| `bot_create`             | ❌                                    | ✅                         | ❌                         | ❌                        | ❌                         | ❌                      | ❌                               |
+| `bot_update`             | ❌                                    | ✅                         | ❌                         | ❌                        | ❌                         | ❌                      | ❌                               |
+| `bot_delete_request`     | ❌                                    | ✅（非自删、不可重复挂起） | ❌                         | ❌                        | ❌                         | ❌                      | ❌                               |
 
 补充规则：
 
@@ -1073,9 +1079,9 @@ export const makeEnabledWhen = (isBotThread: (threadId: ThreadId) => boolean) =>
 </t3-bots>
 ```
 
-  - 只包含 `role = "specialist" && enabled === true` 的 Bot；
-  - 每条 `description` 截断到 200 字（超出加 `…`）；
-  - 整段字节上限 **2,000**；超出按 `slug` 字典序保留前若干条并追加「（其余 N 个见 bot(action="catalog")）」。
+- 只包含 `role = "specialist" && enabled === true` 的 Bot；
+- 每条 `description` 截断到 200 字（超出加 `…`）；
+- 整段字节上限 **2,000**；超出按 `slug` 字典序保留前若干条并追加「（其余 N 个见 bot(action="catalog")）」。
 
 **B. Bot 会话（`home` / `delegated_run` / `project_task`）**
 
@@ -1175,21 +1181,21 @@ return agentTools(servers', tools.disabledSkills, tools.disabledAgentMcpServers)
 
 ## 13. 服务端模块划分：`apps/server/src/bot/*`
 
-| 文件 | 职责 |
-| --- | --- |
-| `BotStore.ts` | `bot.sqlite` 私有客户端 + `migrate`（DDL、`user_version = 1`、WAL 校验）+ 全部 CRUD；导出 `layer` / `layerWithSqlite(filename)` / `layerWithClient`（照 `CrewStore.ts:789-806`） |
-| `BotRegistry.ts` | 内存索引：`threadId → binding`、`botId → Bot`、调用链回溯；启动时从 Store 装载 |
-| `BotMemory.ts` | 三文件读写：路径校验（`isWithinRoot`）、原子写、大小限制、时间戳追加 |
-| `BotPromptBuilder.ts` | §11 规则，产出 `botPrompt` |
-| `BotMcpFilter.ts` | §12 规则，产出过滤后的 `McpProviderSessionTools`（并重算 `fingerprint`） |
-| `BotService.ts` | 业务编排：`ensureSecretary` / `create` / `update` / `delete` / `ask` / `run` / `projectLaunchThread` / `memory*` / `deleteApproval` |
-| `BotReactor.ts` | 订阅 `OrchestratorV2.streamDomainEvents`，维护 `bot_runs` 状态（`queued→running→completed/failed/cancelled`）、镜像结果摘要（参照 `CrewReactor.ts:77-102` 的 `mirror`） |
-| `BotEvents.ts` | `bot.subscribe` 的事件发布（`BotStreamEvent`） |
-| `wsHandlers.ts` | 13 个 WS handler + `optionalLayer`（照 `crew/wsHandlers.ts:21-28` 用 `Effect.serviceOption`） |
-| `layer.ts` | 组合上述 layer（照 `crew/layer.ts`），导出单一 `Bot.layer` |
-| `mcp/tools.ts` | `Tool.make("bot", ...)` + `enabledWhen` |
-| `mcp/BotMcpVisibility.ts` | `makeEnabledWhen` |
-| `mcp/handlers.ts` | `McpToolAccess.toLayer(BotToolkit, { bot: McpToolAccess.actsAsCaller(dispatch) })`（照 `crew/mcp/handlers.ts:243-245`） |
+| 文件                      | 职责                                                                                                                                                                             |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `BotStore.ts`             | `bot.sqlite` 私有客户端 + `migrate`（DDL、`user_version = 1`、WAL 校验）+ 全部 CRUD；导出 `layer` / `layerWithSqlite(filename)` / `layerWithClient`（照 `CrewStore.ts:789-806`） |
+| `BotRegistry.ts`          | 内存索引：`threadId → binding`、`botId → Bot`、调用链回溯；启动时从 Store 装载                                                                                                   |
+| `BotMemory.ts`            | 三文件读写：路径校验（`isWithinRoot`）、原子写、大小限制、时间戳追加                                                                                                             |
+| `BotPromptBuilder.ts`     | §11 规则，产出 `botPrompt`                                                                                                                                                       |
+| `BotMcpFilter.ts`         | §12 规则，产出过滤后的 `McpProviderSessionTools`（并重算 `fingerprint`）                                                                                                         |
+| `BotService.ts`           | 业务编排：`ensureSecretary` / `create` / `update` / `delete` / `ask` / `run` / `projectLaunchThread` / `memory*` / `deleteApproval`                                              |
+| `BotReactor.ts`           | 订阅 `OrchestratorV2.streamDomainEvents`，维护 `bot_runs` 状态（`queued→running→completed/failed/cancelled`）、镜像结果摘要（参照 `CrewReactor.ts:77-102` 的 `mirror`）          |
+| `BotEvents.ts`            | `bot.subscribe` 的事件发布（`BotStreamEvent`）                                                                                                                                   |
+| `wsHandlers.ts`           | 13 个 WS handler + `optionalLayer`（照 `crew/wsHandlers.ts:21-28` 用 `Effect.serviceOption`）                                                                                    |
+| `layer.ts`                | 组合上述 layer（照 `crew/layer.ts`），导出单一 `Bot.layer`                                                                                                                       |
+| `mcp/tools.ts`            | `Tool.make("bot", ...)` + `enabledWhen`                                                                                                                                          |
+| `mcp/BotMcpVisibility.ts` | `makeEnabledWhen`                                                                                                                                                                |
+| `mcp/handlers.ts`         | `McpToolAccess.toLayer(BotToolkit, { bot: McpToolAccess.actsAsCaller(dispatch) })`（照 `crew/mcp/handlers.ts:243-245`）                                                          |
 
 关键实现约定：
 
@@ -1203,36 +1209,36 @@ return agentTools(servers', tools.disabledSkills, tools.disabledAgentMcpServers)
 
 > 行号基于撰写时的仓库状态（`main` @ `be03292b8d`）。落地时若漂移，以「锚点」定位。
 
-| # | 文件 | 当前行号 | 锚点代码 | 插入方式 |
-| --- | --- | --- | --- | --- |
-| 1 | `packages/contracts/src/index.ts` | **87** | `export * from "./crew/index.ts";` | 在其后新增一行 `export * from "./bot/index.ts";` |
-| 2 | `packages/contracts/src/rpc.ts` | **52** | `import { CREW_WS_RPCS } from "./crew/rpc.ts";` | 旁加 `import { BOT_WS_RPCS } from "./bot/rpc.ts";` |
-| 3 | `packages/contracts/src/rpc.ts` | **2985** | `...CREW_WS_RPCS,`（`WsRpcGroup.make(...)` 内，`.middleware(RpcScopeAuthorization)` 在 2986） | 追加一行 `...BOT_WS_RPCS,` |
-| 4 | `packages/contracts/src/clientRpcPermissions.ts` | **19** | `import { CREW_CLIENT_GUARDED_RPC_SCOPES } from "./crew/rpc.ts";` | 旁加 `import { BOT_CLIENT_GUARDED_RPC_SCOPES } from "./bot/rpc.ts";` |
-| 5 | `packages/contracts/src/clientRpcPermissions.ts` | **117** | `...CREW_CLIENT_GUARDED_RPC_SCOPES,`（`CLIENT_GUARDED_RPC_SCOPES` 内） | 追加一行 `...BOT_CLIENT_GUARDED_RPC_SCOPES,` |
-| 6 | `apps/server/src/auth/RpcAuthorization.ts` | **3** | `CREW_WS_REQUIRED_SCOPES,`（import 列表） | 旁加 `BOT_WS_REQUIRED_SCOPES,` |
-| 7 | `apps/server/src/auth/RpcAuthorization.ts` | **270** | `...CREW_WS_REQUIRED_SCOPES,`（`} as const satisfies Readonly<Record<WsRpcMethod, AuthEnvironmentScope>>` 在 **271**） | 追加一行 `...BOT_WS_REQUIRED_SCOPES,`（**必须**，否则类型报错） |
-| 8 | `apps/server/src/observability/RpcInstrumentation.ts` | **3** | `CREW_RPC_AGGREGATES,`（import） | 旁加 `BOT_RPC_AGGREGATES,` |
-| 9 | `apps/server/src/observability/RpcInstrumentation.ts` | **295** | `...CREW_RPC_AGGREGATES,`（`satisfies` 在 **296**） | 追加一行 `...BOT_RPC_AGGREGATES,`（**必须**，否则类型报错） |
-| 10 | `apps/server/src/ws.ts` | **157** | `import * as CrewWsHandlers from "./crew/wsHandlers.ts";` | 旁加 `import * as BotWsHandlers from "./bot/wsHandlers.ts";` |
-| 11 | `apps/server/src/ws.ts` | **2734-2735** | `const handlers = ServerWsRpcGroup.of({` / `...(yield* CrewWsHandlers.make),` | 追加一行 `...(yield* BotWsHandlers.make),` |
-| 12 | `apps/server/src/ws.ts` | **4825** | `const crewLayer = yield* CrewWsHandlers.optionalLayer;` | 旁加 `const botLayer = yield* BotWsHandlers.optionalLayer;` |
-| 13 | `apps/server/src/ws.ts` | **4947** | `Layer.provide(crewLayer),` | 追加一行 `Layer.provide(botLayer),` |
-| 14 | `apps/server/src/server.ts` | **71** | `import * as Crew from "./crew/layer.ts";` | 旁加 `import * as Bot from "./bot/layer.ts";` |
-| 15 | `apps/server/src/server.ts` | **1040** | `Layer.provide(Layer.merge(PeerLinkRequests.layer, Crew.layer)),` | 改为 `Layer.provide(Layer.mergeAll(PeerLinkRequests.layer, Crew.layer, Bot.layer)),`（或旁加一行 `Layer.provide(Bot.layer)`） |
-| 16 | `apps/server/src/mcp/McpHttpServer.ts` | **37** | `import { CrewToolkit } from "../crew/mcp/tools.ts";` | 旁加 `import { BotToolkit } from "../bot/mcp/tools.ts";` 与 `import * as BotHandlers from "../bot/mcp/handlers.ts";` |
-| 17 | `apps/server/src/mcp/McpHttpServer.ts` | **1691** | `export const layerCrewRegistration = toolkitRegistration(CrewToolkit, CrewHandlers.layer);` | 旁加 `export const layerBotRegistration = toolkitRegistration(BotToolkit, BotHandlers.layer);`（**必须放在 `layerTools` 之外**，见 #18） |
-| 18 | `apps/server/src/mcp/McpHttpServer.ts` | **1958** | `Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents, layerCrewRegistration)` | 追加 `layerBotRegistration`（保持 `bot` 工具**不在** `layerTools` 内，`AgentContextBudget` 不测量它） |
-| 19 | `apps/server/src/mcp/McpToolAccess.ts` | **35** | `import { enabledWhen as crewEnabledWhen } from "../crew/mcp/tools.ts";` | 旁加 `import { enabledWhen as botEnabledWhen } from "../bot/mcp/tools.ts";` |
-| 20 | `apps/server/src/mcp/McpToolAccess.ts` | **447-451** | `const THREAD_ONLY = new Set<unknown>([ ... crewEnabledWhen, ]);` | 在集合内追加 `botEnabledWhen,`（**必须**，否则 `routed` 在 `471-477` 直接 `Effect.die`） |
-| 21 | `packages/provider-core/src/server/mcpSession.ts` | **58** | `export interface McpProviderSessionConfig {` | 新增可选字段 `readonly botPrompt?: string;` |
-| 22 | `apps/server/src/orchestration-v2/ProviderSessionManager.ts` | **524-526** | `const serverSettings = yield* Effect.serviceOption(...)` 等 | 旁加 `const botFilter = yield* Effect.serviceOption(BotMcpFilter.BotMcpFilter);` 与 `const botPromptBuilder = yield* Effect.serviceOption(BotPromptBuilder.BotPromptBuilder);` |
-| 23 | `apps/server/src/orchestration-v2/ProviderSessionManager.ts` | **636-639** 与 **647-650** | `tools: yield* withEnvironmentReferences(threadId, resolveAgentTools(settings, thread.projectId, thread.toolOverrides)),` | 包一层 `BotMcpFilter.apply(...)`（§12.1） |
-| 24 | `apps/server/src/orchestration-v2/ProviderSessionManager.ts` | **836** 与 **889-899**、**928-945** | `} = yield* agentAccessSettings(threadId);` / 两处 `mcpSessions.set({...})` | 计算 `botPrompt` 并在两处 `set` 中加入 `botPrompt` 字段（§11.2） |
-| 25 | `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts` | **2853**（签名）/ **3038-3056**（`systemPrompt.append`）/ **15690-15723**（调用点） | `export function makeClaudeQueryOptions(input: {` … `systemPrompt: { type: "preset", preset: "claude_code", append: [...] }` | 新增可选入参 `botPromptAppend?: string`；非空时作为独立一段 append；调用点传 `mcpSession?.botPrompt` |
-| 26 | `apps/server/src/provider/CodexDeveloperInstructions.ts` | **46**（`buildCodexAdditionalContext`） | `export function buildCodexAdditionalContext(runtime, toolsAvailable = true)` | 新增可选第三参 `botPrompt?: string`，非空时产出 `t3_code_bots_01..NN`（≤ 4,000 字节/片，见 `CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES` 第 **12** 行） |
-| 27 | `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts` | **1028**（`buildCodexTurnStartParams`）/ **8857-8871**（调用点） | `export const buildCodexTurnStartParams = Effect.fn(...)` | 新增可选入参 `botPrompt`，转交 #26；调用点传 `mcpSession?.botPrompt` |
-| 28 | `apps/server/src/mcp/resolveAgentTools.ts` | **47-64** | `export function agentTools(servers, skills, agentServersOff = [])` | **不改**；仅被 `BotMcpFilter` 复用（`fingerprint` 重算，§12.3） |
+| #   | 文件                                                           | 当前行号                                                                            | 锚点代码                                                                                                                     | 插入方式                                                                                                                                                                       |
+| --- | -------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1   | `packages/contracts/src/index.ts`                              | **87**                                                                              | `export * from "./crew/index.ts";`                                                                                           | 在其后新增一行 `export * from "./bot/index.ts";`                                                                                                                               |
+| 2   | `packages/contracts/src/rpc.ts`                                | **52**                                                                              | `import { CREW_WS_RPCS } from "./crew/rpc.ts";`                                                                              | 旁加 `import { BOT_WS_RPCS } from "./bot/rpc.ts";`                                                                                                                             |
+| 3   | `packages/contracts/src/rpc.ts`                                | **2985**                                                                            | `...CREW_WS_RPCS,`（`WsRpcGroup.make(...)` 内，`.middleware(RpcScopeAuthorization)` 在 2986）                                | 追加一行 `...BOT_WS_RPCS,`                                                                                                                                                     |
+| 4   | `packages/contracts/src/clientRpcPermissions.ts`               | **19**                                                                              | `import { CREW_CLIENT_GUARDED_RPC_SCOPES } from "./crew/rpc.ts";`                                                            | 旁加 `import { BOT_CLIENT_GUARDED_RPC_SCOPES } from "./bot/rpc.ts";`                                                                                                           |
+| 5   | `packages/contracts/src/clientRpcPermissions.ts`               | **117**                                                                             | `...CREW_CLIENT_GUARDED_RPC_SCOPES,`（`CLIENT_GUARDED_RPC_SCOPES` 内）                                                       | 追加一行 `...BOT_CLIENT_GUARDED_RPC_SCOPES,`                                                                                                                                   |
+| 6   | `apps/server/src/auth/RpcAuthorization.ts`                     | **3**                                                                               | `CREW_WS_REQUIRED_SCOPES,`（import 列表）                                                                                    | 旁加 `BOT_WS_REQUIRED_SCOPES,`                                                                                                                                                 |
+| 7   | `apps/server/src/auth/RpcAuthorization.ts`                     | **270**                                                                             | `...CREW_WS_REQUIRED_SCOPES,`（`} as const satisfies Readonly<Record<WsRpcMethod, AuthEnvironmentScope>>` 在 **271**）       | 追加一行 `...BOT_WS_REQUIRED_SCOPES,`（**必须**，否则类型报错）                                                                                                                |
+| 8   | `apps/server/src/observability/RpcInstrumentation.ts`          | **3**                                                                               | `CREW_RPC_AGGREGATES,`（import）                                                                                             | 旁加 `BOT_RPC_AGGREGATES,`                                                                                                                                                     |
+| 9   | `apps/server/src/observability/RpcInstrumentation.ts`          | **295**                                                                             | `...CREW_RPC_AGGREGATES,`（`satisfies` 在 **296**）                                                                          | 追加一行 `...BOT_RPC_AGGREGATES,`（**必须**，否则类型报错）                                                                                                                    |
+| 10  | `apps/server/src/ws.ts`                                        | **157**                                                                             | `import * as CrewWsHandlers from "./crew/wsHandlers.ts";`                                                                    | 旁加 `import * as BotWsHandlers from "./bot/wsHandlers.ts";`                                                                                                                   |
+| 11  | `apps/server/src/ws.ts`                                        | **2734-2735**                                                                       | `const handlers = ServerWsRpcGroup.of({` / `...(yield* CrewWsHandlers.make),`                                                | 追加一行 `...(yield* BotWsHandlers.make),`                                                                                                                                     |
+| 12  | `apps/server/src/ws.ts`                                        | **4825**                                                                            | `const crewLayer = yield* CrewWsHandlers.optionalLayer;`                                                                     | 旁加 `const botLayer = yield* BotWsHandlers.optionalLayer;`                                                                                                                    |
+| 13  | `apps/server/src/ws.ts`                                        | **4947**                                                                            | `Layer.provide(crewLayer),`                                                                                                  | 追加一行 `Layer.provide(botLayer),`                                                                                                                                            |
+| 14  | `apps/server/src/server.ts`                                    | **71**                                                                              | `import * as Crew from "./crew/layer.ts";`                                                                                   | 旁加 `import * as Bot from "./bot/layer.ts";`                                                                                                                                  |
+| 15  | `apps/server/src/server.ts`                                    | **1040**                                                                            | `Layer.provide(Layer.merge(PeerLinkRequests.layer, Crew.layer)),`                                                            | 改为 `Layer.provide(Layer.mergeAll(PeerLinkRequests.layer, Crew.layer, Bot.layer)),`（或旁加一行 `Layer.provide(Bot.layer)`）                                                  |
+| 16  | `apps/server/src/mcp/McpHttpServer.ts`                         | **37**                                                                              | `import { CrewToolkit } from "../crew/mcp/tools.ts";`                                                                        | 旁加 `import { BotToolkit } from "../bot/mcp/tools.ts";` 与 `import * as BotHandlers from "../bot/mcp/handlers.ts";`                                                           |
+| 17  | `apps/server/src/mcp/McpHttpServer.ts`                         | **1691**                                                                            | `export const layerCrewRegistration = toolkitRegistration(CrewToolkit, CrewHandlers.layer);`                                 | 旁加 `export const layerBotRegistration = toolkitRegistration(BotToolkit, BotHandlers.layer);`（**必须放在 `layerTools` 之外**，见 #18）                                       |
+| 18  | `apps/server/src/mcp/McpHttpServer.ts`                         | **1958**                                                                            | `Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents, layerCrewRegistration)`                                   | 追加 `layerBotRegistration`（保持 `bot` 工具**不在** `layerTools` 内，`AgentContextBudget` 不测量它）                                                                          |
+| 19  | `apps/server/src/mcp/McpToolAccess.ts`                         | **35**                                                                              | `import { enabledWhen as crewEnabledWhen } from "../crew/mcp/tools.ts";`                                                     | 旁加 `import { enabledWhen as botEnabledWhen } from "../bot/mcp/tools.ts";`                                                                                                    |
+| 20  | `apps/server/src/mcp/McpToolAccess.ts`                         | **447-451**                                                                         | `const THREAD_ONLY = new Set<unknown>([ ... crewEnabledWhen, ]);`                                                            | 在集合内追加 `botEnabledWhen,`（**必须**，否则 `routed` 在 `471-477` 直接 `Effect.die`）                                                                                       |
+| 21  | `packages/provider-core/src/server/mcpSession.ts`              | **58**                                                                              | `export interface McpProviderSessionConfig {`                                                                                | 新增可选字段 `readonly botPrompt?: string;`                                                                                                                                    |
+| 22  | `apps/server/src/orchestration-v2/ProviderSessionManager.ts`   | **524-526**                                                                         | `const serverSettings = yield* Effect.serviceOption(...)` 等                                                                 | 旁加 `const botFilter = yield* Effect.serviceOption(BotMcpFilter.BotMcpFilter);` 与 `const botPromptBuilder = yield* Effect.serviceOption(BotPromptBuilder.BotPromptBuilder);` |
+| 23  | `apps/server/src/orchestration-v2/ProviderSessionManager.ts`   | **636-639** 与 **647-650**                                                          | `tools: yield* withEnvironmentReferences(threadId, resolveAgentTools(settings, thread.projectId, thread.toolOverrides)),`    | 包一层 `BotMcpFilter.apply(...)`（§12.1）                                                                                                                                      |
+| 24  | `apps/server/src/orchestration-v2/ProviderSessionManager.ts`   | **836** 与 **889-899**、**928-945**                                                 | `} = yield* agentAccessSettings(threadId);` / 两处 `mcpSessions.set({...})`                                                  | 计算 `botPrompt` 并在两处 `set` 中加入 `botPrompt` 字段（§11.2）                                                                                                               |
+| 25  | `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts` | **2853**（签名）/ **3038-3056**（`systemPrompt.append`）/ **15690-15723**（调用点） | `export function makeClaudeQueryOptions(input: {` … `systemPrompt: { type: "preset", preset: "claude_code", append: [...] }` | 新增可选入参 `botPromptAppend?: string`；非空时作为独立一段 append；调用点传 `mcpSession?.botPrompt`                                                                           |
+| 26  | `apps/server/src/provider/CodexDeveloperInstructions.ts`       | **46**（`buildCodexAdditionalContext`）                                             | `export function buildCodexAdditionalContext(runtime, toolsAvailable = true)`                                                | 新增可选第三参 `botPrompt?: string`，非空时产出 `t3_code_bots_01..NN`（≤ 4,000 字节/片，见 `CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES` 第 **12** 行）                           |
+| 27  | `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts`  | **1028**（`buildCodexTurnStartParams`）/ **8857-8871**（调用点）                    | `export const buildCodexTurnStartParams = Effect.fn(...)`                                                                    | 新增可选入参 `botPrompt`，转交 #26；调用点传 `mcpSession?.botPrompt`                                                                                                           |
+| 28  | `apps/server/src/mcp/resolveAgentTools.ts`                     | **47-64**                                                                           | `export function agentTools(servers, skills, agentServersOff = [])`                                                          | **不改**；仅被 `BotMcpFilter` 复用（`fingerprint` 重算，§12.3）                                                                                                                |
 
 ### 14.1 挂载点注意事项
 
@@ -1279,14 +1285,14 @@ return agentTools(servers', tools.disabledSkills, tools.disabledAgentMcpServers)
 
 ### 16.1 必须保持绿的现有测试
 
-| 测试 | 关注点 |
-| --- | --- |
-| `apps/server/src/provider/AgentContextBudget.test.ts` | `claudeSystemAppend` / `codexAdditionalContext` / `mcpToolListJsonBytes` 三项与 `agentContextBudget.json` 完全相等（`169-201`） |
-| `apps/server/src/mcp/McpToolAccess.test.ts` / `.race.test.ts` | `THREAD_ONLY` 集合新增 `botEnabledWhen` 后不回归 |
-| `apps/server/src/mcp/McpHttpServer.test.ts` | `layerTools` 工具集合不变（`bot` 在其外） |
-| `apps/server/src/mcp/resolveAgentTools.test.ts` | `agentTools` / `fingerprint` 语义未被改动 |
-| `apps/server/src/crew/*.test.ts` | Crew 行为不受 `Bot.layer` 影响 |
-| `apps/server/src/auth/*`、`observability/*` 的类型穷举 | `RPC_REQUIRED_SCOPES` / `RPC_AGGREGATES` 全覆盖（编译期） |
+| 测试                                                          | 关注点                                                                                                                          |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/server/src/provider/AgentContextBudget.test.ts`         | `claudeSystemAppend` / `codexAdditionalContext` / `mcpToolListJsonBytes` 三项与 `agentContextBudget.json` 完全相等（`169-201`） |
+| `apps/server/src/mcp/McpToolAccess.test.ts` / `.race.test.ts` | `THREAD_ONLY` 集合新增 `botEnabledWhen` 后不回归                                                                                |
+| `apps/server/src/mcp/McpHttpServer.test.ts`                   | `layerTools` 工具集合不变（`bot` 在其外）                                                                                       |
+| `apps/server/src/mcp/resolveAgentTools.test.ts`               | `agentTools` / `fingerprint` 语义未被改动                                                                                       |
+| `apps/server/src/crew/*.test.ts`                              | Crew 行为不受 `Bot.layer` 影响                                                                                                  |
+| `apps/server/src/auth/*`、`observability/*` 的类型穷举        | `RPC_REQUIRED_SCOPES` / `RPC_AGGREGATES` 全覆盖（编译期）                                                                       |
 
 ### 16.2 新增测试（建议，`apps/server/src/bot/*.test.ts`）
 
@@ -1311,12 +1317,12 @@ return agentTools(servers', tools.disabledSkills, tools.disabledAgentMcpServers)
 
 ## 17. 风险与开放问题
 
-| 风险 | 缓解 |
-| --- | --- |
-| `OtherWsRpcGroup` 类型实例化成本上升（+13 方法） | 落地后测量 `vp run check`；必要时在 `SPLIT_WS_RPC_PREFIXES` 增加 `"bot"` |
-| 独占 MCP 隐藏导致会话 fingerprint 变化 → 频繁重连 | `fingerprint` 只在真实工具面变化时变化（§12.3）；隐藏集合按启用 Bot 计算，Bot 启停才变 |
-| 专业 Bot 强制启用被 settings 关闭的 MCP | 仅在该 Bot 会话内生效，且 `resolveProjectSettings` 读取的是已物化密钥的 settings，不引入新密钥路径 |
-| 委托运行逃逸（Bot 在 `project_task` 线程里改项目代码） | 这是设计内行为（项目 Bot 的职责）；`runtimeMode` 由 Bot 配置决定，用户可在 UI 收紧 |
-| 记忆文件无限增长 | 三文件硬上限 + `LEARNINGS.md` 32KB 封顶；超限拒绝写入而非静默截断 |
-| 删除审批被绕过 | MCP 工具无裁决 action；`bot.delete` 仅 WS；服务端以 `bot_thread_bindings.caller_trust` 为准，不信入参 |
-| 与 Crew 概念重叠 | Bot 是**常驻角色**（有身份/记忆/目录），Crew 是**一次性协作组**；Bot 可在其线程内使用 Crew，二者不互相替代 |
+| 风险                                                   | 缓解                                                                                                       |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| `OtherWsRpcGroup` 类型实例化成本上升（+13 方法）       | 落地后测量 `vp run check`；必要时在 `SPLIT_WS_RPC_PREFIXES` 增加 `"bot"`                                   |
+| 独占 MCP 隐藏导致会话 fingerprint 变化 → 频繁重连      | `fingerprint` 只在真实工具面变化时变化（§12.3）；隐藏集合按启用 Bot 计算，Bot 启停才变                     |
+| 专业 Bot 强制启用被 settings 关闭的 MCP                | 仅在该 Bot 会话内生效，且 `resolveProjectSettings` 读取的是已物化密钥的 settings，不引入新密钥路径         |
+| 委托运行逃逸（Bot 在 `project_task` 线程里改项目代码） | 这是设计内行为（项目 Bot 的职责）；`runtimeMode` 由 Bot 配置决定，用户可在 UI 收紧                         |
+| 记忆文件无限增长                                       | 三文件硬上限 + `LEARNINGS.md` 32KB 封顶；超限拒绝写入而非静默截断                                          |
+| 删除审批被绕过                                         | MCP 工具无裁决 action；`bot.delete` 仅 WS；服务端以 `bot_thread_bindings.caller_trust` 为准，不信入参      |
+| 与 Crew 概念重叠                                       | Bot 是**常驻角色**（有身份/记忆/目录），Crew 是**一次性协作组**；Bot 可在其线程内使用 Crew，二者不互相替代 |

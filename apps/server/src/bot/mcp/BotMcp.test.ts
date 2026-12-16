@@ -1,8 +1,19 @@
 import { expect, it } from "@effect/vitest";
-import { type BotMcpInput, EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import {
+  type BotMcpInput,
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Ref from "effect/Ref";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
 
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
+import * as McpToolAccess from "../../mcp/McpToolAccess.ts";
+import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as BotService from "../BotService.ts";
 import {
   type BotHarness,
@@ -12,7 +23,9 @@ import {
   seedThread,
   withHarness,
 } from "../testkit.ts";
+import * as BotHandlers from "./handlers.ts";
 import { dispatch } from "./handlers.ts";
+import { BotToolkit } from "./tools.ts";
 
 const scopeFor = (threadId: string): McpInvocationContext.McpInvocationScope => ({
   environmentId: EnvironmentId.make("env:test"),
@@ -30,6 +43,10 @@ const scopeFor = (threadId: string): McpInvocationContext.McpInvocationScope => 
 const call = (threadId: string, input: BotMcpInput) =>
   dispatch(input).pipe(
     Effect.provideService(McpInvocationContext.McpInvocationContext, scopeFor(threadId)),
+    Effect.provideService(
+      ThreadManagement.ThreadManagementService,
+      {} as ThreadManagement.ThreadManagementService["Service"],
+    ),
   );
 
 const makeSetup = (h: BotHarness) =>
@@ -419,6 +436,160 @@ it.effect("bot_delete_request：仅秘书直聊可发起，不得自删、不得
         expect(result._tag).toBe("Failure");
         if (result._tag === "Failure") expect(result.failure.code).toBe("permission_denied");
       }
+    }),
+  ),
+);
+
+interface ShellModes {
+  readonly runtimeMode: "approval-required" | "auto-accept-edits" | "auto" | "full-access";
+  readonly interactionMode: "default" | "plan";
+  readonly linkOrigin?: {
+    readonly sessionId: string;
+    readonly label: string;
+    readonly access?: string;
+  };
+}
+
+const liveShell = (threadId: string, modes: ShellModes) =>
+  ({
+    id: ThreadId.make(threadId),
+    projectId: ProjectId.make("project:1"),
+    runtimeMode: modes.runtimeMode,
+    interactionMode: modes.interactionMode,
+    archivedAt: null,
+    deletedAt: null,
+    activeRunId: "run-live",
+    providerInstanceId: ProviderInstanceId.make("claude"),
+    pendingBackgroundTasks: [],
+    ...(modes.linkOrigin === undefined ? {} : { linkOrigin: modes.linkOrigin }),
+  }) as never;
+
+const layerCall = (
+  threadId: string,
+  input: BotMcpInput,
+  shells: ReadonlyMap<string, ShellModes>,
+  client?: McpInvocationContext.McpClientCaller,
+) =>
+  Effect.gen(function* () {
+    const built = yield* BotToolkit.pipe(
+      Effect.provide(McpToolAccess.HandlersLayer.layer(BotHandlers.layer)),
+    );
+    const last = yield* built
+      .handle("bot", input as never)
+      .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption));
+    return last.result;
+  }).pipe(
+    Effect.provideService(McpInvocationContext.McpInvocationContext, {
+      ...scopeFor(threadId),
+      ...(client === undefined ? {} : { client }),
+    }),
+    Effect.provideService(ThreadManagement.ThreadManagementService, {
+      getThreadShell: (id: ThreadId) => {
+        const modes = shells.get(id);
+        return Effect.succeed(modes === undefined ? null : liveShell(id, modes));
+      },
+    } as never),
+  );
+
+it.effect("真实 BotHandlers.layer：拒绝越权模式升级与受限链接的秘书管理动作", () =>
+  withSetup((s) =>
+    Effect.gen(function* () {
+      const broadSpec = yield* s.h.service.create({
+        role: "specialist",
+        slug: "layer-broad" as never,
+        name: "宽权限专家",
+        providerInstanceId: "claude" as never,
+        model: "claude-sonnet-5-5",
+        runtimeMode: "full-access",
+      });
+
+      const shells = new Map<string, ShellModes>([
+        [s.secretaryHome, { runtimeMode: "approval-required", interactionMode: "default" }],
+        [s.otherHome, { runtimeMode: "approval-required", interactionMode: "default" }],
+      ]);
+
+      // 秘书直聊（approval-required）委托 full-access 专业 Bot：真实层上必须拒绝。
+      const escalated = yield* layerCall(
+        s.secretaryHome,
+        {
+          action: "ask",
+          bot: broadSpec.slug,
+          task: "越权升级",
+          wait: false,
+        },
+        shells,
+      );
+      expect(escalated).toMatchObject({ code: "permission_denied" });
+
+      // 受限跨环境链接的秘书直聊不能创建/修改/请求删除 Bot。
+      shells.set(s.secretaryHome, {
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        linkOrigin: { sessionId: "link-sec", label: "Remote", access: "auto" },
+      });
+      yield* Ref.update(s.h.threadModes, (map) =>
+        new Map(map).set(s.secretaryHome, {
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          linkOrigin: { sessionId: "link-sec", label: "Remote", access: "auto" },
+        }),
+      );
+      const createDenied = yield* layerCall(
+        s.secretaryHome,
+        {
+          action: "bot_create",
+          role: "specialist",
+          slug: "layer-linked" as never,
+          name: "链接创建",
+          model: "claude-sonnet-5-5",
+        },
+        shells,
+      );
+      expect(createDenied).toMatchObject({ code: "permission_denied" });
+      const updateDenied = yield* layerCall(
+        s.secretaryHome,
+        {
+          action: "bot_update",
+          bot: s.otherSpecialist.slug,
+          name: "链接改名",
+        },
+        shells,
+      );
+      expect(updateDenied).toMatchObject({ code: "permission_denied" });
+      const deleteDenied = yield* layerCall(
+        s.secretaryHome,
+        {
+          action: "bot_delete_request",
+          bot: s.otherSpecialist.slug,
+          reason: "链接删除",
+        },
+        shells,
+      );
+      expect(deleteDenied).toMatchObject({ code: "permission_denied" });
+
+      // 无链接来源的线程，但调用来自受限跨环境链接客户端：同样拒绝。
+      shells.set(s.secretaryHome, {
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+      });
+      yield* Ref.update(s.h.threadModes, (map) => {
+        const next = new Map(map);
+        next.delete(s.secretaryHome);
+        return next;
+      });
+      const clientDenied = yield* layerCall(
+        s.secretaryHome,
+        {
+          action: "bot_create",
+          role: "specialist",
+          slug: "layer-client" as never,
+          name: "链接客户端创建",
+          model: "claude-sonnet-5-5",
+        },
+        shells,
+        { sessionId: "link-client", label: "Remote", access: "auto", linked: true },
+      );
+      expect(clientDenied).toMatchObject({ code: "permission_denied" });
     }),
   ),
 );

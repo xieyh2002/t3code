@@ -22,11 +22,13 @@ import {
   CommandId,
   type ModelSelection,
   MessageId,
+  type OrchestrationV2LinkOrigin,
   type ProjectId,
   type ProviderInteractionMode,
   type ProviderOptionSelection,
   type RuntimeMode,
   ThreadId,
+  linkOriginIsFenced,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -34,6 +36,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -41,6 +44,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { interactionModeRank, runtimeModeRank } from "../mcp/delegatedTaskModes.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -139,7 +143,7 @@ const permissionsOf = (bot: Bot, binding: BotThreadBinding): BotThreadPermission
     canWriteCoreMemory: owner,
     canWriteSoul: owner,
     canAppendLearning: true,
-    canLaunchProjectThread: bot.role === "project",
+    canLaunchProjectThread: bot.role === "project" && binding.bindingKind !== "project_task",
     canManageBots: bot.role === "secretary" && owner,
     canRequestDelete: bot.role === "secretary" && owner,
   };
@@ -270,6 +274,112 @@ const make = Effect.gen(function* () {
   const publish = (payload: BotEvents.BotEventPayload) =>
     events.publish(payload).pipe(Effect.asVoid);
 
+  // 原子写只防撕裂，不防丢更新；删除与写入并发还会让目录复活。
+  const botLocks = new Map<BotId, Semaphore.Semaphore>();
+  const homeLocks = new Map<BotId, Semaphore.Semaphore>();
+  const lockFor = (locks: Map<BotId, Semaphore.Semaphore>, botId: BotId) => {
+    const existing = locks.get(botId);
+    if (existing !== undefined) return existing;
+    const created = Semaphore.makeUnsafe(1);
+    locks.set(botId, created);
+    return created;
+  };
+  const withLock = <A, E, R>(
+    locks: Map<BotId, Semaphore.Semaphore>,
+    botId: BotId,
+    effect: Effect.Effect<A, E, R>,
+  ): Effect.Effect<A, E, R> => lockFor(locks, botId).withPermits(1)(effect);
+
+  const findCallerThread = Effect.fn("BotService.findCallerThread")(function* (threadId: ThreadId) {
+    return yield* projections
+      .findThread(threadId)
+      .pipe(Effect.match({ onFailure: () => null, onSuccess: (value) => value }));
+  });
+
+  const callerModeLimits = (
+    thread: { runtimeMode: RuntimeMode; interactionMode: ProviderInteractionMode } | null,
+  ) => ({
+    runtimeMode: thread?.runtimeMode ?? ("full-access" as RuntimeMode),
+    interactionMode: thread?.interactionMode ?? ("default" as ProviderInteractionMode),
+  });
+
+  /** `home` 绑定的信任态取决于推着当前轮次的人：只有人类用户直发才是 `owner_direct`。 */
+  const homeCallerIsUserDriven = Effect.fn("BotService.homeCallerIsUserDriven")(function* (
+    threadId: ThreadId,
+  ) {
+    const snapshot = yield* projections
+      .getThreadSnapshot(threadId)
+      .pipe(Effect.match({ onFailure: () => null, onSuccess: (value) => value }));
+    if (snapshot === null) return false;
+    const runs = [...snapshot.projection.runs].sort((left, right) => left.ordinal - right.ordinal);
+    const latest = runs.at(-1);
+    if (latest === undefined) return true;
+    const trigger = snapshot.projection.messages.find(
+      (message) => message.id === latest.userMessageId,
+    );
+    if (trigger === undefined) return true;
+    return (
+      trigger.createdBy === "user" &&
+      trigger.senderThreadId === undefined &&
+      trigger.scheduledTaskId === undefined &&
+      trigger.linkedSender === undefined
+    );
+  });
+
+  const callerTrustOf = Effect.fn("BotService.callerTrustOf")(function* (
+    binding: BotThreadBinding,
+  ) {
+    if (binding.bindingKind !== "home" || binding.callerTrust !== "owner_direct") {
+      return binding.callerTrust;
+    }
+    return (yield* homeCallerIsUserDriven(binding.threadId))
+      ? ("owner_direct" as const)
+      : ("delegated" as const);
+  });
+
+  const assertWithinCallerModes = (
+    limits: {
+      readonly runtimeMode: RuntimeMode;
+      readonly interactionMode: ProviderInteractionMode;
+    },
+    requested: {
+      readonly runtimeMode: RuntimeMode;
+      readonly interactionMode: ProviderInteractionMode;
+    },
+  ) =>
+    runtimeModeRank(requested.runtimeMode) > runtimeModeRank(limits.runtimeMode) ||
+    interactionModeRank(requested.interactionMode) > interactionModeRank(limits.interactionMode)
+      ? Effect.fail(
+          denied(
+            `目标启动模式 ${requested.runtimeMode}/${requested.interactionMode} 宽于调用方上限 ${limits.runtimeMode}/${limits.interactionMode}。`,
+          ),
+        )
+      : Effect.void;
+
+  const assertFencedLinkNotManaging = (
+    thread: { readonly linkOrigin?: OrchestrationV2LinkOrigin | undefined } | null,
+  ) => {
+    const origin = thread?.linkOrigin;
+    return origin !== undefined && linkOriginIsFenced(origin)
+      ? Effect.fail(denied("受限的跨环境链接会话不能管理 Bot。"))
+      : Effect.void;
+  };
+
+  const validateBotConfiguration = (input: {
+    readonly role: BotRole;
+    readonly mcpServers: ReadonlyArray<string>;
+    readonly exclusiveMcpServers: ReadonlyArray<string>;
+  }) => {
+    if (input.role !== "specialist" && input.exclusiveMcpServers.length > 0) {
+      return invalid("只有专业 Bot 可以配置独占 MCP。");
+    }
+    const mounted = new Set(input.mcpServers);
+    const orphan = input.exclusiveMcpServers.find((name) => !mounted.has(name));
+    return orphan === undefined
+      ? Effect.void
+      : invalid(`独占 MCP「${orphan}」必须同时出现在 mcpServers 中。`);
+  };
+
   const resolveCaller: BotService["Service"]["resolveCaller"] = Effect.fn(
     "BotService.resolveCaller",
   )(function* (threadId) {
@@ -283,7 +393,12 @@ const make = Effect.gen(function* () {
       } satisfies ResolvedBotCaller;
     }
     const bot = registry.botById(binding.botId) ?? (yield* store.getBot(binding.botId));
-    return { threadId, bot, binding, trust: binding.callerTrust } satisfies ResolvedBotCaller;
+    return {
+      threadId,
+      bot,
+      binding,
+      trust: yield* callerTrustOf(binding),
+    } satisfies ResolvedBotCaller;
   });
 
   const allocateThread = Effect.fn("BotService.allocateThread")(function* (projectId: ProjectId) {
@@ -380,12 +495,13 @@ const make = Effect.gen(function* () {
         } satisfies BotThreadLookup;
       }
       const bot = registry.botById(binding.botId) ?? (yield* store.getBot(binding.botId));
+      const trust = yield* callerTrustOf(binding);
       return {
         kind: "thread",
         threadId: input.threadId,
         binding,
         bot,
-        permissions: bot === null ? null : permissionsOf(bot, binding),
+        permissions: bot === null ? null : permissionsOf(bot, { ...binding, callerTrust: trust }),
       } satisfies BotThreadLookup;
     }
     const bot = yield* requireBot(input.botId);
@@ -444,6 +560,11 @@ const make = Effect.gen(function* () {
     if (input.role === "project" && input.projectId === undefined) {
       return yield* invalid("项目 Bot 必须指定所属项目。");
     }
+    yield* validateBotConfiguration({
+      role: input.role,
+      mcpServers: input.mcpServers ?? [],
+      exclusiveMcpServers: input.exclusiveMcpServers ?? [],
+    });
     if (input.role === "secretary") {
       const existing = yield* store.listBots({ role: "secretary", includeDisabled: true });
       if (existing.length > 0) {
@@ -480,6 +601,11 @@ const make = Effect.gen(function* () {
     if (input.name !== undefined && input.name.trim().length === 0) {
       return yield* invalid("Bot 名称不能为空。");
     }
+    yield* validateBotConfiguration({
+      role: current.role,
+      mcpServers: input.mcpServers ?? current.mcpServers,
+      exclusiveMcpServers: input.exclusiveMcpServers ?? current.exclusiveMcpServers,
+    });
     const bot: Bot = {
       ...current,
       ...(input.name === undefined ? {} : { name: input.name.trim() }),
@@ -549,7 +675,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const removeBot = Effect.fn("BotService.removeBot")(function* (bot: Bot) {
+  const purgeBot = Effect.fn("BotService.purgeBot")(function* (bot: Bot) {
     const bindings = registry.bindings().filter((binding) => binding.botId === bot.id);
     yield* store.deleteBotCascade(bot.id);
     registry.untrackBot(bot.id);
@@ -563,9 +689,15 @@ const make = Effect.gen(function* () {
 
   const deleteBot: BotService["Service"]["delete"] = Effect.fn("BotService.delete")(
     function* (botId) {
-      const bot = yield* requireBot(botId);
-      const directoryCleaned = yield* removeBot(bot);
-      return { botId, deleted: true as const, directoryCleaned };
+      return yield* withLock(
+        botLocks,
+        botId,
+        Effect.gen(function* () {
+          const bot = yield* requireBot(botId);
+          const directoryCleaned = yield* purgeBot(bot);
+          return { botId, deleted: true as const, directoryCleaned };
+        }),
+      );
     },
   );
 
@@ -578,21 +710,27 @@ const make = Effect.gen(function* () {
 
   const memoryWrite: BotService["Service"]["memoryWrite"] = Effect.fn("BotService.memoryWrite")(
     function* (input) {
-      const bot = yield* requireBot(input.botId);
-      const document = yield* memory.write({
-        botId: bot.id,
-        file: input.file,
-        content: input.content,
-        baseRevision: input.baseRevision,
-        trust: input.trust ?? "owner_direct",
-      });
-      yield* publish({
-        type: "memory.updated",
-        botId: bot.id,
-        file: input.file,
-        memoryRevision: document.revision,
-      });
-      return document;
+      return yield* withLock(
+        botLocks,
+        input.botId,
+        Effect.gen(function* () {
+          const bot = yield* requireBot(input.botId);
+          const document = yield* memory.write({
+            botId: bot.id,
+            file: input.file,
+            content: input.content,
+            baseRevision: input.baseRevision,
+            trust: input.trust ?? "owner_direct",
+          });
+          yield* publish({
+            type: "memory.updated",
+            botId: bot.id,
+            file: input.file,
+            memoryRevision: document.revision,
+          });
+          return document;
+        }),
+      );
     },
   );
 
@@ -627,73 +765,106 @@ const make = Effect.gen(function* () {
   const openHomeThread: BotService["Service"]["openHomeThread"] = Effect.fn(
     "BotService.openHomeThread",
   )(function* (botId) {
-    const bot = yield* requireBot(botId);
-    const existing = registry
-      .bindings()
-      .find((binding) => binding.botId === bot.id && binding.bindingKind === "home");
-    if (existing !== undefined) {
-      const thread = yield* projections
-        .findThread(existing.threadId)
-        .pipe(Effect.match({ onFailure: () => null, onSuccess: (value) => value }));
-      if (thread !== null) return { threadId: existing.threadId, created: false };
-      yield* store.deleteBinding(existing.threadId);
-      registry.untrackBinding(existing.threadId);
-    }
-    const projectId = yield* homeProjectFor(bot);
-    const threadId = yield* allocateThread(projectId);
-    const now = yield* DateTime.now;
-    const binding: BotThreadBinding = {
-      threadId,
-      botId: bot.id,
-      bindingKind: "home",
-      callerTrust: "owner_direct",
-      callerThreadId: null,
-      callerBotId: null,
-      runId: null,
-      createdAt: now,
-    };
-    yield* store.upsertBinding(binding);
-    registry.trackBinding(binding);
-    yield* publish({ type: "binding.updated", threadId, binding });
-    const withHome: Bot = { ...bot, homeThreadId: threadId, updatedAt: now };
-    yield* store.updateBot(withHome);
-    registry.updateBot(withHome);
-    yield* publish({ type: "bot.updated", bot: withHome });
+    // 并发点击会各开一条 Home 线程；按 Bot 互斥后第二个人直接复用第一条。
+    return yield* withLock(
+      homeLocks,
+      botId,
+      Effect.gen(function* () {
+        const bot = yield* requireBot(botId);
+        const existing = registry
+          .bindings()
+          .find((binding) => binding.botId === bot.id && binding.bindingKind === "home");
+        if (existing !== undefined) {
+          const read = yield* projections.findThread(existing.threadId).pipe(
+            Effect.match({
+              onFailure: (cause) => ({ kind: "failed" as const, cause }),
+              onSuccess: (thread) => ({ kind: "ok" as const, thread }),
+            }),
+          );
+          // 读取失败与线程确实不存在必须区分：前者不能当成“已删除”把绑定清掉。
+          if (read.kind === "failed") {
+            return yield* new BotFailure({
+              code: "not_available",
+              message: "读取 Bot 常驻会话状态失败。",
+              cause: read.cause,
+            });
+          }
+          if (read.thread !== null) return { threadId: existing.threadId, created: false };
+          yield* store.deleteBinding(existing.threadId);
+          registry.untrackBinding(existing.threadId);
+          yield* publish({
+            type: "binding.updated",
+            threadId: existing.threadId,
+            binding: null,
+          });
+          if (bot.homeThreadId === existing.threadId) {
+            const cleared: Bot = {
+              ...bot,
+              homeThreadId: null,
+              updatedAt: yield* DateTime.now,
+            };
+            yield* store.updateBot(cleared);
+            registry.updateBot(cleared);
+            yield* publish({ type: "bot.updated", bot: cleared });
+          }
+        }
+        const projectId = yield* homeProjectFor(bot);
+        const threadId = yield* allocateThread(projectId);
+        const now = yield* DateTime.now;
+        const binding: BotThreadBinding = {
+          threadId,
+          botId: bot.id,
+          bindingKind: "home",
+          callerTrust: "owner_direct",
+          callerThreadId: null,
+          callerBotId: null,
+          runId: null,
+          createdAt: now,
+        };
+        yield* store.upsertBinding(binding);
+        registry.trackBinding(binding);
+        yield* publish({ type: "binding.updated", threadId, binding });
+        const withHome: Bot = { ...bot, homeThreadId: threadId, updatedAt: now };
+        yield* store.updateBot(withHome);
+        registry.updateBot(withHome);
+        yield* publish({ type: "bot.updated", bot: withHome });
 
-    const rollback = Effect.gen(function* () {
-      yield* store.deleteBinding(threadId).pipe(Effect.orDie);
-      registry.untrackBinding(threadId);
-      yield* publish({ type: "binding.updated", threadId, binding: null });
-      const cleared: Bot = { ...withHome, homeThreadId: null, updatedAt: yield* DateTime.now };
-      yield* store.updateBot(cleared);
-      registry.updateBot(cleared);
-      yield* publish({ type: "bot.updated", bot: cleared });
-    });
+        const rollback = Effect.gen(function* () {
+          yield* store.deleteBinding(threadId).pipe(Effect.orDie);
+          registry.untrackBinding(threadId);
+          yield* publish({ type: "binding.updated", threadId, binding: null });
+          const cleared: Bot = { ...withHome, homeThreadId: null, updatedAt: yield* DateTime.now };
+          yield* store.updateBot(cleared);
+          registry.updateBot(cleared);
+          yield* publish({ type: "bot.updated", bot: cleared });
+        });
 
-    yield* launches
-      .launch({
-        commandId: CommandId.make(yield* randomUuidV4),
-        threadId,
-        projectId,
-        title: `${bot.name} · Home`,
-        generateTitle: false,
-        titleRenamed: true,
-        modelSelection: {
-          instanceId: bot.providerInstanceId,
-          model: bot.model,
-          options: bot.options,
-        } satisfies ModelSelection,
-        runtimeMode: bot.runtimeMode,
-        interactionMode: bot.interactionMode,
-        workspaceStrategy: { type: "root" },
-        createdBy: "agent",
-        creationSource: "mcp",
-      })
-      .pipe(
-        Effect.mapError((cause) => launchFailed(bot, cause)),
-        Effect.onError(() => rollback),
-      );
-    return { threadId, created: true };
+        yield* launches
+          .launch({
+            commandId: CommandId.make(yield* randomUuidV4),
+            threadId,
+            projectId,
+            title: `${bot.name} · Home`,
+            generateTitle: false,
+            titleRenamed: true,
+            modelSelection: {
+              instanceId: bot.providerInstanceId,
+              model: bot.model,
+              options: bot.options,
+            } satisfies ModelSelection,
+            runtimeMode: bot.runtimeMode,
+            interactionMode: bot.interactionMode,
+            workspaceStrategy: { type: "root" },
+            createdBy: "agent",
+            creationSource: "mcp",
+          })
+          .pipe(
+            Effect.mapError((cause) => launchFailed(bot, cause)),
+            Effect.onError(() => rollback),
+          );
+        return { threadId, created: true };
+      }),
+    );
   });
 
   const reserveRun = Effect.fn("BotService.reserveRun")(function* (input: {
@@ -729,8 +900,7 @@ const make = Effect.gen(function* () {
       runId: run.id,
       createdAt: now,
     };
-    yield* store.insertRun(run);
-    yield* store.upsertBinding(binding);
+    yield* store.reserveRunAndBinding(run, binding);
     registry.trackBinding(binding);
     yield* publish({ type: "binding.updated", threadId: input.threadId, binding });
     return { run, binding };
@@ -793,6 +963,11 @@ const make = Effect.gen(function* () {
     if (chain.includes(target.id)) {
       return yield* new BotFailure({ code: "recursion_denied", message: "检测到循环委托。" });
     }
+    const callerThread = yield* findCallerThread(input.callerThreadId);
+    yield* assertWithinCallerModes(callerModeLimits(callerThread), {
+      runtimeMode: target.runtimeMode,
+      interactionMode: target.interactionMode,
+    });
     const projectId = yield* homeProjectFor(target);
     const threadId = yield* allocateThread(projectId);
     const { run } = yield* reserveRun({
@@ -822,6 +997,7 @@ const make = Effect.gen(function* () {
         initialMessage: { text: task, attachments: [] },
         createdBy: "agent",
         creationSource: "mcp",
+        ...(callerThread?.linkOrigin === undefined ? {} : { linkOrigin: callerThread.linkOrigin }),
       })
       .pipe(
         Effect.match({
@@ -892,9 +1068,24 @@ const make = Effect.gen(function* () {
     if (bot === null || bot.role !== "project") {
       return yield* denied("只有项目 Bot 可以开项目线程。");
     }
+    if (
+      caller.binding === null ||
+      (caller.binding.bindingKind !== "home" && caller.binding.bindingKind !== "delegated_run")
+    ) {
+      return yield* denied("项目任务线程不能再开项目线程。");
+    }
+    const chain = callerChain(input.callerThreadId);
+    if (chain.length >= 3) {
+      return yield* new BotFailure({ code: "recursion_denied", message: "委托链过深。" });
+    }
     if (bot.boundProjectId === null) {
       return yield* new BotFailure({ code: "not_available", message: "项目 Bot 未绑定项目。" });
     }
+    const callerThread = yield* findCallerThread(input.callerThreadId);
+    yield* assertWithinCallerModes(callerModeLimits(callerThread), {
+      runtimeMode: bot.runtimeMode,
+      interactionMode: bot.interactionMode,
+    });
     const projectId = bot.boundProjectId;
     let strategy: ThreadLaunch.ThreadLaunchWorkspaceStrategy = {
       type: "root",
@@ -954,6 +1145,7 @@ const make = Effect.gen(function* () {
         initialMessage: { text: `${note}${task}`, attachments: [] },
         createdBy: "agent",
         creationSource: "mcp",
+        ...(callerThread?.linkOrigin === undefined ? {} : { linkOrigin: callerThread.linkOrigin }),
       })
       .pipe(
         Effect.match({
@@ -1018,19 +1210,27 @@ const make = Effect.gen(function* () {
       return yield* denied("委托运行期间核心记忆与人格只读。");
     }
     const target = yield* memoryTarget({ caller, botSlug: input.botSlug });
-    const document = yield* memory.write({
-      botId: target.id,
-      file: input.file,
-      content: input.content,
-      trust: caller.trust,
-    });
-    yield* publish({
-      type: "memory.updated",
-      botId: target.id,
-      file: input.file,
-      memoryRevision: document.revision,
-    });
-    return yield* memoryDocuments(target.id, undefined, caller.trust);
+    return yield* withLock(
+      botLocks,
+      target.id,
+      Effect.gen(function* () {
+        // 锁内复核：等待期间 Bot 可能已被删除，不能把目录重新写活。
+        yield* requireBot(target.id);
+        const document = yield* memory.write({
+          botId: target.id,
+          file: input.file,
+          content: input.content,
+          trust: caller.trust,
+        });
+        yield* publish({
+          type: "memory.updated",
+          botId: target.id,
+          file: input.file,
+          memoryRevision: document.revision,
+        });
+        return yield* memoryDocuments(target.id, undefined, caller.trust);
+      }),
+    );
   });
 
   const memoryWriteCoreFor: BotService["Service"]["memoryWriteCoreFor"] = Effect.fn(
@@ -1053,18 +1253,25 @@ const make = Effect.gen(function* () {
     const caller = yield* resolveCaller(input.callerThreadId);
     if (caller.bot === null) return yield* denied("当前会话没有 Bot 身份。");
     const target = yield* memoryTarget({ caller, botSlug: input.botSlug });
-    const document = yield* memory.appendLearning({
-      botId: target.id,
-      content: input.content,
-      trust: caller.trust,
-    });
-    yield* publish({
-      type: "memory.updated",
-      botId: target.id,
-      file: "learnings",
-      memoryRevision: document.revision,
-    });
-    return yield* memoryDocuments(target.id, undefined, caller.trust);
+    return yield* withLock(
+      botLocks,
+      target.id,
+      Effect.gen(function* () {
+        yield* requireBot(target.id);
+        const document = yield* memory.appendLearning({
+          botId: target.id,
+          content: input.content,
+          trust: caller.trust,
+        });
+        yield* publish({
+          type: "memory.updated",
+          botId: target.id,
+          file: "learnings",
+          memoryRevision: document.revision,
+        });
+        return yield* memoryDocuments(target.id, undefined, caller.trust);
+      }),
+    );
   });
 
   const requireSecretary = Effect.fn("BotService.requireSecretary")(function* (
@@ -1077,31 +1284,42 @@ const make = Effect.gen(function* () {
     if (caller.trust !== "owner_direct") {
       return yield* denied("该操作只能在秘书 Bot 的直聊会话中执行。");
     }
-    return caller;
+    // 受限的跨环境链接很像“用户直聊”，但不能借此管理本环境的 Bot。
+    const thread = yield* findCallerThread(callerThreadId);
+    yield* assertFencedLinkNotManaging(thread);
+    return { caller, thread };
   });
 
   const createBySecretary: BotService["Service"]["createBySecretary"] = Effect.fn(
     "BotService.createBySecretary",
   )(function* (input) {
-    yield* requireSecretary(input.callerThreadId);
+    const { thread } = yield* requireSecretary(input.callerThreadId);
+    yield* assertWithinCallerModes(callerModeLimits(thread), {
+      runtimeMode: input.spec.runtimeMode ?? "approval-required",
+      interactionMode: input.spec.interactionMode ?? "default",
+    });
     return yield* createBot(input.spec, "secretary");
   });
 
   const updateBySecretary: BotService["Service"]["updateBySecretary"] = Effect.fn(
     "BotService.updateBySecretary",
   )(function* (input) {
-    yield* requireSecretary(input.callerThreadId);
+    const { thread } = yield* requireSecretary(input.callerThreadId);
     const target = yield* requireBotBySlug(input.botSlug);
     if (!target.enabled && input.patch.enabled !== true) {
       return yield* new BotFailure({ code: "bot_disabled", message: "目标 Bot 已停用。" });
     }
+    yield* assertWithinCallerModes(callerModeLimits(thread), {
+      runtimeMode: input.patch.runtimeMode ?? target.runtimeMode,
+      interactionMode: input.patch.interactionMode ?? target.interactionMode,
+    });
     return yield* update({ botId: target.id, ...input.patch });
   });
 
   const deleteRequestBySecretary: BotService["Service"]["deleteRequestBySecretary"] = Effect.fn(
     "BotService.deleteRequestBySecretary",
   )(function* (input) {
-    const caller = yield* requireSecretary(input.callerThreadId);
+    const { caller } = yield* requireSecretary(input.callerThreadId);
     if (caller.bot === null) return yield* denied("当前会话没有 Bot 身份。");
     const target = yield* requireBotBySlug(input.targetSlug);
     if (target.id === caller.bot.id) {
@@ -1163,46 +1381,50 @@ const make = Effect.gen(function* () {
     if (approval.status !== "pending") {
       return yield* invalid("该审批已处理。");
     }
-    const now = yield* DateTime.now;
-    if (input.decision === "reject") {
-      yield* store.resolveApproval({
-        approvalId: approval.id,
-        status: "rejected",
-        resolvedAt: now,
-      });
-      const rejected: BotDeleteApproval = {
-        ...approval,
-        status: "rejected",
-        resolvedAt: now,
-      };
-      yield* publish({ type: "deleteApproval.updated", approval: rejected });
-      return { approval: rejected, deletedBotId: null, directoryCleaned: null };
-    }
-    const target = yield* store.getBot(approval.targetBotId);
-    if (target === null) {
-      yield* store.resolveApproval({
-        approvalId: approval.id,
-        status: "approved",
-        resolvedAt: now,
-      });
-      const approved: BotDeleteApproval = { ...approval, status: "approved", resolvedAt: now };
-      yield* publish({ type: "deleteApproval.updated", approval: approved });
-      return { approval: approved, deletedBotId: null, directoryCleaned: null };
-    }
-    yield* store.resolveApproval({
-      approvalId: approval.id,
-      status: "approved",
-      resolvedAt: now,
-    });
-    const directoryCleaned = yield* removeBot(target);
-    const approved: BotDeleteApproval = { ...approval, status: "approved", resolvedAt: now };
-    yield* publish({ type: "deleteApproval.updated", approval: approved });
-    yield* notifySecretary(
-      `【Bot 审批】已批准删除 Bot「${target.name}」（slug: ${target.slug}）。${
-        directoryCleaned ? "记忆目录已清理。" : "记忆目录清理失败，请手动检查。"
-      }`,
+    return yield* withLock(
+      botLocks,
+      approval.targetBotId,
+      Effect.gen(function* () {
+        const now = yield* DateTime.now;
+        // UPDATE ... WHERE status = 'pending' 是唯一裁决权：并发的 reject/approve 只有一个能命中。
+        const outcome = yield* store.resolveApprovalAtomic({
+          approvalId: approval.id,
+          decision: input.decision,
+          resolvedAt: now,
+        });
+        if (!outcome.resolved || outcome.approval === null) {
+          return yield* invalid("该审批已处理。");
+        }
+        const resolved = outcome.approval;
+        if (input.decision === "reject") {
+          yield* publish({ type: "deleteApproval.updated", approval: resolved });
+          return { approval: resolved, deletedBotId: null, directoryCleaned: null };
+        }
+        let deletedBotId: BotId | null = null;
+        let directoryCleaned: boolean | null = null;
+        const deletedBot = outcome.deletedBot;
+        if (deletedBot !== null) {
+          deletedBotId = deletedBot.id;
+          registry.untrackBot(deletedBot.id);
+          directoryCleaned = yield* memory.removeDirectory(deletedBot.id);
+          yield* publish({ type: "bot.deleted", botId: deletedBot.id });
+          for (const binding of outcome.bindings) {
+            yield* publish({
+              type: "binding.updated",
+              threadId: binding.threadId,
+              binding: null,
+            });
+          }
+          yield* notifySecretary(
+            `【Bot 审批】已批准删除 Bot「${deletedBot.name}」（slug: ${deletedBot.slug}）。${
+              directoryCleaned ? "记忆目录已清理。" : "记忆目录清理失败，请手动检查。"
+            }`,
+          );
+        }
+        yield* publish({ type: "deleteApproval.updated", approval: resolved });
+        return { approval: resolved, deletedBotId, directoryCleaned };
+      }),
     );
-    return { approval: approved, deletedBotId: target.id, directoryCleaned };
   });
 
   const listDeleteApprovals: BotService["Service"]["listDeleteApprovals"] = Effect.fn(
@@ -1228,7 +1450,18 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const listRuns: BotService["Service"]["listRuns"] = (input) => store.listRuns(input);
+  const listRuns: BotService["Service"]["listRuns"] = (input) => {
+    if (
+      input.limit !== undefined &&
+      (!Number.isInteger(input.limit) || input.limit < 1 || input.limit > 100)
+    ) {
+      return Effect.fail(invalid("limit 必须是 1 到 100 的整数。"));
+    }
+    if (input.before !== undefined && !BotStore.isValidRunCursor(input.before)) {
+      return Effect.fail(invalid("before 游标不合法。"));
+    }
+    return store.listRuns(input);
+  };
 
   const catalog: BotService["Service"]["catalog"] = Effect.fn("BotService.catalog")(function* () {
     return yield* store.listBots({});
@@ -1250,15 +1483,19 @@ const make = Effect.gen(function* () {
   const subscribe: BotService["Service"]["subscribe"] = () =>
     Stream.unwrap(
       Effect.gen(function* () {
+        // 先登记队列再记下 revision：快照读库期间发生的更新 revision 都大于 beforeRev，
+        // 会按序从队列重放，既不会丢帧也不会把旧事件倒灌到快照之前。
         const updates = yield* events.subscribe();
+        const beforeRev = yield* events.currentRevision;
         const current = yield* snapshot();
+        const first: BotStreamEvent = {
+          type: "snapshot" as const,
+          snapshot: { ...current, revision: beforeRev },
+          revision: beforeRev,
+        };
         return Stream.concat(
-          Stream.make({
-            type: "snapshot" as const,
-            snapshot: current,
-            revision: current.revision,
-          }),
-          updates,
+          Stream.make(first),
+          updates.pipe(Stream.filter((event) => event.revision > beforeRev)),
         );
       }),
     );
