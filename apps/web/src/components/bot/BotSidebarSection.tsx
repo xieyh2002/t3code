@@ -26,13 +26,12 @@ import { BotSidebarCard } from "./BotSidebarCard";
 import {
   botDirectory,
   projectBotSidebar,
-  readBotSidebarFolds,
   useBotSidebarFeeds,
+  useBotSidebarFolds,
   type useBotSidebarPartition,
   useInitializeBot,
   useBotSidebarHistory,
   withBotSidebarCardExpanded,
-  writeBotSidebarFolds,
 } from "./state";
 
 const Create = lazy(() =>
@@ -65,8 +64,7 @@ export function BotSidebarSection({
   const searchId = useId();
   const searchButton = useRef<HTMLButtonElement>(null);
   const focusCard = useRef<string | null>(null);
-  const [folds, setFolds] = useState(readBotSidebarFolds);
-  const latestFolds = useRef(folds);
+  const [folds, updateFolds] = useBotSidebarFolds();
   const [revealingCreatedBot, setRevealingCreatedBot] = useState(false);
   const [searchVisible, setSearchVisible] = useState(false);
   const [query, setQuery] = useState("");
@@ -142,14 +140,8 @@ export function BotSidebarSection({
       )}`
     : gt`Manage Bots`;
 
-  function saveFolds(next: typeof folds) {
-    latestFolds.current = next;
-    setFolds(next);
-    writeBotSidebarFolds(next);
-  }
-
   function setCardExpanded(environmentId: EnvironmentId, botId: BotId, expanded: boolean) {
-    saveFolds(withBotSidebarCardExpanded(latestFolds.current, environmentId, botId, expanded));
+    updateFolds((current) => withBotSidebarCardExpanded(current, environmentId, botId, expanded));
   }
 
   function pick(id: EnvironmentId, bot: Bot) {
@@ -186,7 +178,7 @@ export function BotSidebarSection({
             setQuery("");
             setSearchVisible(false);
             setRevealingCreatedBot(false);
-            saveFolds({ ...latestFolds.current, collapsed: !collapsed });
+            updateFolds((current) => ({ ...current, collapsed: !collapsed }));
           }}
         >
           {collapsed ? (
@@ -401,7 +393,7 @@ export function BotSidebarSection({
                       environmentId={id}
                       route={data.route}
                       visible={matches.has(card)}
-                      search={term}
+                      searchQuery={searchVisible ? term : null}
                       focusTask={
                         term
                           ? tasks.find(({ title }) => title?.toLocaleLowerCase().includes(term))

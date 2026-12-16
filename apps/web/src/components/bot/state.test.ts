@@ -45,26 +45,35 @@ import {
   reconcileBotConfig,
   reduceBotEvent,
   removeDeletedBot,
+  updateBotSidebarFolds,
   verifiedBinding,
   withBotSidebarCardExpanded,
-  writeBotSidebarFolds,
 } from "./state";
 
+function mockBotSidebarStorage() {
+  const stored = new Map<string, string>();
+  vi.stubGlobal("window", {
+    localStorage: {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => stored.set(key, value),
+    },
+  });
+  return { stored, [Symbol.dispose]: () => vi.unstubAllGlobals() };
+}
+
 describe("Bots 侧栏折叠偏好", () => {
-  it("保存分区状态和按环境隔离的卡片状态，保留最近设置的 200 张卡片", () => {
-    const stored = new Map<string, string>();
-    vi.stubGlobal("window", {
-      localStorage: {
-        getItem: (key: string) => stored.get(key) ?? null,
-        setItem: (key: string, value: string) => stored.set(key, value),
-      },
-    });
-    using _window = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+  it("多个窗口从同一初始快照修改分区与不同环境的卡片时合并最新偏好", () => {
+    using _storage = mockBotSidebarStorage();
     const peer = EnvironmentId.make("remote");
-    let folds = { ...readBotSidebarFolds(), collapsed: true };
-    folds = withBotSidebarCardExpanded(folds, env, specialist.id, true);
-    folds = withBotSidebarCardExpanded(folds, peer, specialist.id, false);
-    writeBotSidebarFolds(folds);
+    const first = { folds: readBotSidebarFolds() };
+    const second = { folds: readBotSidebarFolds() };
+    updateBotSidebarFolds(first, (folds) =>
+      withBotSidebarCardExpanded(folds, env, specialist.id, true),
+    );
+    updateBotSidebarFolds(second, (folds) => ({ ...folds, collapsed: true }));
+    const updated = updateBotSidebarFolds(first, (folds) =>
+      withBotSidebarCardExpanded(folds, peer, specialist.id, false),
+    );
     expect(readBotSidebarFolds()).toEqual({
       collapsed: true,
       cards: [
@@ -72,21 +81,59 @@ describe("Bots 侧栏折叠偏好", () => {
         [peer, specialist.id, false],
       ],
     });
+    expect(updated.folds).toEqual(readBotSidebarFolds());
+  });
 
-    for (let index = 0; index < 198; index++) {
-      folds = withBotSidebarCardExpanded(folds, env, BotId.make(`bot-${index}`), true);
-    }
-    folds = withBotSidebarCardExpanded(folds, env, specialist.id, false);
-    folds = withBotSidebarCardExpanded(folds, env, secretary.id, true);
-    writeBotSidebarFolds(folds);
+  it("读取时按原顺序保留最后 200 条偏好，更新卡片后淘汰最早的卡片", () => {
+    using storage = mockBotSidebarStorage();
+    const storedCards = Array.from(
+      { length: 205 },
+      (_, index) => [env, BotId.make(`bot-${index}`), true] as const,
+    );
+    const raw = JSON.stringify({ collapsed: true, cards: storedCards });
+    storage.stored.set(BOT_SIDEBAR_FOLDS_KEY, raw);
+    const folds = readBotSidebarFolds();
+    expect(folds).toEqual({ collapsed: true, cards: storedCards.slice(5) });
+    expect(storage.stored.get(BOT_SIDEBAR_FOLDS_KEY)).toBe(raw);
+    const updatedCard = BotId.make("bot-5");
+    const updated = updateBotSidebarFolds({ folds }, (current) =>
+      withBotSidebarCardExpanded(current, env, updatedCard, false),
+    );
+    updateBotSidebarFolds(updated, (current) =>
+      withBotSidebarCardExpanded(current, env, secretary.id, true),
+    );
     const { cards } = readBotSidebarFolds();
-    expect(cards).toHaveLength(200);
-    expect(cards.slice(-2)).toEqual([
-      [env, specialist.id, false],
+    expect(cards).toEqual([
+      ...storedCards.slice(7),
+      [env, updatedCard, false],
       [env, secretary.id, true],
     ]);
-    expect(cards.some(([id]) => id === peer)).toBe(false);
-    expect(JSON.parse(stored.get(BOT_SIDEBAR_FOLDS_KEY)!)).toEqual(folds);
+    expect(JSON.parse(storage.stored.get(BOT_SIDEBAR_FOLDS_KEY)!)).toEqual({
+      collapsed: true,
+      cards,
+    });
+  });
+
+  it("将特殊环境和卡片标识作为普通字符串保存和更新", () => {
+    using _storage = mockBotSidebarStorage();
+    const special = ["__proto__", "constructor", "toString"].map(
+      (value) => [EnvironmentId.make(value), BotId.make(value)] as const,
+    );
+    const initial = { folds: readBotSidebarFolds() };
+    for (const [environmentId, botId] of special) {
+      updateBotSidebarFolds(initial, (folds) =>
+        withBotSidebarCardExpanded(folds, environmentId, botId, true),
+      );
+    }
+    const [environmentId, botId] = special[0]!;
+    updateBotSidebarFolds(initial, (folds) =>
+      withBotSidebarCardExpanded(folds, environmentId, botId, false),
+    );
+    expect(readBotSidebarFolds().cards).toEqual([
+      [...special[1]!, true],
+      [...special[2]!, true],
+      [environmentId, botId, false],
+    ]);
   });
 
   it.each([
@@ -114,7 +161,15 @@ describe("Bots 侧栏折叠偏好", () => {
     using _window = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
     const folds = readBotSidebarFolds();
     expect(folds).toEqual({ collapsed: false, cards: [] });
-    expect(() => writeBotSidebarFolds({ ...folds, collapsed: true })).not.toThrow();
+    const updated = updateBotSidebarFolds({ folds }, (current) => ({
+      ...current,
+      collapsed: true,
+    }));
+    expect(
+      updateBotSidebarFolds(updated, (current) =>
+        withBotSidebarCardExpanded(current, env, specialist.id, true),
+      ).folds,
+    ).toEqual({ collapsed: true, cards: [[env, specialist.id, true]] });
   });
 });
 

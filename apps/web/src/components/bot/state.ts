@@ -56,7 +56,11 @@ import type * as Rpc from "effect/rpc/Rpc";
 import { useGT, useMessages } from "gt-react";
 import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { connectionAtomRuntime } from "~/connection/runtime";
-import { getLocalStorageItem, setLocalStorageItem } from "~/hooks/useLocalStorage";
+import {
+  getLocalStorageItem,
+  setLocalStorageItem,
+  subscribeLocalStorageKey,
+} from "~/hooks/useLocalStorage";
 import {
   useConnectedEnvironmentIds,
   useEnvironmentIdentities,
@@ -1560,23 +1564,68 @@ type BotSidebarFolds = typeof BotSidebarFolds.Type;
 const defaultBotSidebarFolds: BotSidebarFolds = { collapsed: false, cards: [] };
 const maxBotSidebarCards = 200;
 
-export function readBotSidebarFolds(): BotSidebarFolds {
+type BotSidebarFoldUpdate = (previous: BotSidebarFolds) => BotSidebarFolds;
+interface BotSidebarFoldSnapshot {
+  folds: BotSidebarFolds;
+  failedWriteBase?: BotSidebarFolds;
+}
+
+export function readBotSidebarFolds(fallback = defaultBotSidebarFolds): BotSidebarFolds {
   try {
     const stored = getLocalStorageItem(BOT_SIDEBAR_FOLDS_KEY, BotSidebarFolds);
     return stored
       ? { ...stored, cards: stored.cards.slice(-maxBotSidebarCards) }
       : defaultBotSidebarFolds;
   } catch {
-    return defaultBotSidebarFolds;
+    return fallback;
   }
 }
 
-export function writeBotSidebarFolds(folds: BotSidebarFolds) {
+function refreshBotSidebarFolds(snapshot: BotSidebarFoldSnapshot): BotSidebarFoldSnapshot {
+  const { folds, failedWriteBase } = snapshot;
+  const stored = readBotSidebarFolds(failedWriteBase ?? folds);
+  // 存储内容未变时，保留上次写入失败后仍在使用的内存偏好。
+  if (failedWriteBase && JSON.stringify(stored) === JSON.stringify(failedWriteBase)) {
+    return snapshot;
+  }
+  return { folds: stored };
+}
+
+export function updateBotSidebarFolds(
+  snapshot: BotSidebarFoldSnapshot,
+  update: BotSidebarFoldUpdate,
+): BotSidebarFoldSnapshot {
+  const current = refreshBotSidebarFolds(snapshot);
+  const folds = update(current.folds);
   try {
     setLocalStorageItem(BOT_SIDEBAR_FOLDS_KEY, folds, BotSidebarFolds);
+    return { folds };
   } catch {
-    // The sidebar can still change locally when storage is blocked or full.
+    return { folds, failedWriteBase: current.failedWriteBase ?? current.folds };
   }
+}
+
+export function useBotSidebarFolds() {
+  const [snapshot, setSnapshot] = useState<BotSidebarFoldSnapshot>(() => ({
+    folds: readBotSidebarFolds(),
+  }));
+  const latest = useRef(snapshot);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 订阅其他窗口对折叠偏好的存储变更。
+  useLayoutEffect(
+    () =>
+      subscribeLocalStorageKey(BOT_SIDEBAR_FOLDS_KEY, () => {
+        latest.current = refreshBotSidebarFolds(latest.current);
+        setSnapshot(latest.current);
+      }),
+    [],
+  );
+
+  function update(change: BotSidebarFoldUpdate) {
+    latest.current = updateBotSidebarFolds(latest.current, change);
+    setSnapshot(latest.current);
+  }
+
+  return [snapshot.folds, update] as const;
 }
 
 export function withBotSidebarCardExpanded(

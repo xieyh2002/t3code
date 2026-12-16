@@ -108,7 +108,7 @@ export function BotSidebarCard({
   preferredExpanded,
   onExpandedChange,
   focusTask,
-  search,
+  searchQuery,
   history,
   providers,
   onFocus,
@@ -120,7 +120,7 @@ export function BotSidebarCard({
   preferredExpanded: boolean | undefined;
   onExpandedChange: (expanded: boolean) => void;
   focusTask: ScopedThreadRef["threadId"] | undefined;
-  search: string;
+  searchQuery: string | null;
   history: { loading: boolean; retry: (() => void) | undefined; load: (() => void) | undefined };
   providers: Providers;
   onFocus: (node: HTMLButtonElement | null) => void;
@@ -139,9 +139,9 @@ export function BotSidebarCard({
   const active = activeHome || tasks.some(({ binding }) => binding.threadId === activeId);
   const [limit, setLimit] = useState(3);
   const [searchFold, setSearchFold] = useState<{ query: string; expanded: boolean } | null>(null);
-  if (searchFold && searchFold.query !== search) setSearchFold(null);
+  if (searchFold && searchFold.query !== searchQuery) setSearchFold(null);
   const expanded =
-    searchFold?.query === search
+    searchFold?.query === searchQuery
       ? searchFold.expanded
       : Boolean(focusTask) || (preferredExpanded ?? active);
   const summary = approvals.length
@@ -158,7 +158,7 @@ export function BotSidebarCard({
             m(roleCopy[bot.role]);
 
   function setExpanded(open: boolean) {
-    if (search) setSearchFold({ query: search, expanded: open });
+    if (searchQuery !== null) setSearchFold({ query: searchQuery, expanded: open });
     else onExpandedChange(open);
   }
 

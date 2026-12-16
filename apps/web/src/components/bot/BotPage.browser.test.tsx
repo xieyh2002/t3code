@@ -1592,6 +1592,71 @@ it.live("损坏的侧栏存储回落为默认折叠状态，仍可重新保存",
   }),
 );
 
+it.live("另一个窗口保存折叠偏好后，已打开的侧栏同步分区和卡片状态", () =>
+  Effect.gen(function* () {
+    using h = yield* fixture({ tasks: true, pending: false });
+    yield* Effect.promise(async () => {
+      const { ui } = routed(h.registry, `/${env}/delegated-4`, true);
+      // 使用真实 Bot 文件路由及内存历史。
+      await using screen = await render(ui, { router: false });
+      const sidebar = screen.getByRole("region", { name: "Bots" });
+      const heading = sidebar.getByRole("button", { name: /^Bots/ });
+      await expect.element(heading).toHaveAttribute("aria-expanded", "true");
+      await expect
+        .element(sidebar.getByRole("button", { name: `Collapse ${specialist.name}` }))
+        .toBeVisible();
+
+      const peer = document.createElement("iframe");
+      peer.hidden = true;
+      document.body.append(peer);
+      using _peer = { [Symbol.dispose]: () => peer.remove() };
+      const peerStorage = peer.contentWindow!.localStorage;
+      const cards = [[env, specialist.id, false]];
+      const expand = sidebar.getByRole("button", { name: `Expand ${specialist.name}` });
+      peerStorage.setItem(BOT_SIDEBAR_FOLDS_KEY, JSON.stringify({ collapsed: false, cards }));
+      await expect.element(expand).toBeVisible();
+      peerStorage.setItem(BOT_SIDEBAR_FOLDS_KEY, JSON.stringify({ collapsed: true, cards }));
+      await expect.element(heading).toHaveAttribute("aria-expanded", "false");
+      await heading.click();
+      await expect.element(expand).toBeVisible();
+      expect(JSON.parse(localStorage.getItem(BOT_SIDEBAR_FOLDS_KEY)!)).toEqual({
+        collapsed: false,
+        cards,
+      });
+    });
+  }),
+);
+
+it.live("存储容量用尽时仍能连续更改卡片和分区的折叠状态", () =>
+  Effect.gen(function* () {
+    using h = yield* fixture({ tasks: true, pending: false });
+    yield* Effect.promise(async () => {
+      const { ui } = routed(h.registry, `/${env}/delegated-4`, true);
+      // 使用真实 Bot 文件路由及内存历史。
+      await using screen = await render(ui, { router: false });
+      const sidebar = screen.getByRole("region", { name: "Bots" });
+      const heading = sidebar.getByRole("button", { name: /^Bots/ });
+      const stored = localStorage.getItem(BOT_SIDEBAR_FOLDS_KEY);
+      using _quota = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+        throw new DOMException("Storage quota exceeded", "QuotaExceededError");
+      });
+
+      await sidebar.getByRole("button", { name: `Collapse ${specialist.name}` }).click();
+      await sidebar.getByRole("button", { name: `Expand ${secretary.name}` }).click();
+      await heading.click();
+      await expect.element(heading).toHaveAttribute("aria-expanded", "false");
+      await heading.click();
+      await expect
+        .element(sidebar.getByRole("button", { name: `Expand ${specialist.name}` }))
+        .toBeVisible();
+      await expect
+        .element(sidebar.getByRole("list", { name: `Chats for ${secretary.name}` }))
+        .toBeVisible();
+      expect(localStorage.getItem(BOT_SIDEBAR_FOLDS_KEY)).toBe(stored);
+    });
+  }),
+);
+
 it.live("内联抽屉保留冲突原稿，Esc 和打开全页均接受未保存离开保护", () =>
   Effect.gen(function* () {
     using h = yield* fixture({ pending: false, refuseMemory: true });
@@ -1864,22 +1929,34 @@ it.live("补页失败可重试，首帧 20 条之外的任务按历史状态、�
       const heading = sidebar.getByRole("button", { name: /^Bots/ });
       await heading.click();
       const preferences = localStorage.getItem(BOT_SIDEBAR_FOLDS_KEY);
-      await sidebar.getByRole("button", { name: "Search Bots" }).click();
+      const searchButton = sidebar.getByRole("button", { name: "Search Bots" });
+      const expand = sidebar.getByRole("button", { name: `Expand ${specialist.name}` });
+      const collapse = sidebar.getByRole("button", { name: `Collapse ${specialist.name}` });
+      await searchButton.click();
       const search = sidebar.getByRole("searchbox");
+      await expand.click();
+      await expect.element(collapse).toBeVisible();
+      expect(localStorage.getItem(BOT_SIDEBAR_FOLDS_KEY)).toBe(preferences);
       await search.fill("Forensic notebook review");
       await expect.element(historical).toBeVisible();
-      await sidebar.getByRole("button", { name: `Collapse ${specialist.name}` }).click();
+      await collapse.click();
       await expect.element(historical).not.toBeInTheDocument();
-      await sidebar.getByRole("button", { name: `Expand ${specialist.name}` }).click();
+      await expand.click();
       await expect.element(historical).toBeVisible();
       expect(localStorage.getItem(BOT_SIDEBAR_FOLDS_KEY)).toBe(preferences);
       await search.fill("Forensic notebook");
       await expect.element(historical).toBeVisible();
       await search.fill("");
       await expect.element(historical).not.toBeInTheDocument();
-      await sidebar.getByRole("button", { name: "Search Bots" }).click();
+      await search.fill("   ");
+      await expect.element(search).toHaveValue("   ");
+      await expand.click();
+      await expect.element(collapse).toBeVisible();
+      await searchButton.click();
       await expect.element(heading).toHaveAttribute("aria-expanded", "false");
       expect(localStorage.getItem(BOT_SIDEBAR_FOLDS_KEY)).toBe(preferences);
+      await heading.click();
+      await expect.element(expand).toBeVisible();
     });
   }),
 );
