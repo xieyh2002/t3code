@@ -19,22 +19,19 @@ const layerInfrastructure = Layer.mergeAll(
   BotEvents.layer,
 );
 
-const layerPromptBuilder = BotPromptBuilder.layer.pipe(Layer.provide(layerInfrastructure));
-const layerFilter = BotMcpFilter.layer.pipe(Layer.provide(layerInfrastructure));
-const layerReactor = BotReactor.layer.pipe(Layer.provide(layerInfrastructure));
+const layerPromptBuilder = BotPromptBuilder.layer;
+const layerFilter = BotMcpFilter.layer;
 
-const layerService = BotService.layer.pipe(
-  Layer.provide(Layer.mergeAll(layerInfrastructure, layerPromptBuilder, layerFilter)),
+/** 供编排层（ProviderTurnStartService / ProviderSessionManager）使用的纯运行时层，无编排层回环依赖。 */
+export const layerRuntime = Layer.mergeAll(layerPromptBuilder, layerFilter).pipe(
+  Layer.provideMerge(layerInfrastructure),
 );
 
-/** 服务端激活后启动事件反应器；保持其生命周期独立于服务形状。 */
-const layerStart = Layer.effectDiscard(
-  Effect.flatMap(BotReactor.BotReactor, (reactor) => reactor.start()),
-).pipe(Layer.provide(Layer.mergeAll(layerInfrastructure, layerReactor)));
+/** 服务端编排控制面层：消费上游 `layerRuntime` 提供的同一套存储与注册表，切勿重复实例化。 */
+export const layerService = Layer.mergeAll(
+  BotService.layer,
+  Layer.effectDiscard(Effect.flatMap(BotReactor.BotReactor, (reactor) => reactor.start())),
+).pipe(Layer.provideMerge(BotReactor.layer));
 
-export const layer = Layer.mergeAll(layerService, layerStart).pipe(
-  Layer.provideMerge(layerReactor),
-  Layer.provideMerge(layerPromptBuilder),
-  Layer.provideMerge(layerFilter),
-  Layer.provide(layerInfrastructure),
-);
+/** 完整合并层，供独立测试或单点装配使用。 */
+export const layer = layerService.pipe(Layer.provideMerge(layerRuntime));

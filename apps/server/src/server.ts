@@ -689,6 +689,7 @@ const layerTaskFolders = TaskFolders.layer.pipe(
 );
 
 const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
+  Layer.provideMerge(Bot.layerRuntime),
   Layer.provide(
     WorkflowForge.layer.pipe(
       Layer.provide(layerIssueService),
@@ -1038,7 +1039,7 @@ const layerMakeRoutes = Layer.mergeAll(
   // delegate_task to a linked environment, from /mcp and the follower above.
   Layer.provide(RemoteDelegation.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
   // Links agents ask for: shown in a thread from /mcp, answered over WebSocket.
-  Layer.provide(Layer.mergeAll(PeerLinkRequests.layer, Crew.layer, Bot.layer)),
+  Layer.provide(Layer.mergeAll(PeerLinkRequests.layer, Crew.layer, Bot.layerService)),
   // Moving a thread to a linked environment, from Settings, menus and agents,
   // and applying one moved here (t3_thread_import).
   Layer.provide(

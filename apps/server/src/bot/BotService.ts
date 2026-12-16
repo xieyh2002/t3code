@@ -200,7 +200,11 @@ export class BotService extends Context.Service<
       readonly approvalId: BotDeleteApproval["id"];
       readonly decision: "approve" | "reject";
     }) => Effect.Effect<
-      { readonly approval: BotDeleteApproval; readonly deletedBotId: BotId | null },
+      {
+        readonly approval: BotDeleteApproval;
+        readonly deletedBotId: BotId | null;
+        readonly directoryCleaned: boolean | null;
+      },
       BotFailure
     >;
     readonly subscribe: () => Stream.Stream<BotStreamEvent, BotFailure>;
@@ -1172,7 +1176,7 @@ const make = Effect.gen(function* () {
         resolvedAt: now,
       };
       yield* publish({ type: "deleteApproval.updated", approval: rejected });
-      return { approval: rejected, deletedBotId: null };
+      return { approval: rejected, deletedBotId: null, directoryCleaned: null };
     }
     const target = yield* store.getBot(approval.targetBotId);
     if (target === null) {
@@ -1183,7 +1187,7 @@ const make = Effect.gen(function* () {
       });
       const approved: BotDeleteApproval = { ...approval, status: "approved", resolvedAt: now };
       yield* publish({ type: "deleteApproval.updated", approval: approved });
-      return { approval: approved, deletedBotId: null };
+      return { approval: approved, deletedBotId: null, directoryCleaned: null };
     }
     yield* store.resolveApproval({
       approvalId: approval.id,
@@ -1198,7 +1202,7 @@ const make = Effect.gen(function* () {
         directoryCleaned ? "记忆目录已清理。" : "记忆目录清理失败，请手动检查。"
       }`,
     );
-    return { approval: approved, deletedBotId: target.id };
+    return { approval: approved, deletedBotId: target.id, directoryCleaned };
   });
 
   const listDeleteApprovals: BotService["Service"]["listDeleteApprovals"] = Effect.fn(

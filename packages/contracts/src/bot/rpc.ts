@@ -179,6 +179,7 @@ const WsBotResolveDeleteApprovalRpc = Rpc.make(BOT_WS_METHODS.resolveDeleteAppro
   success: Schema.Struct({
     approval: BotDeleteApproval,
     deletedBotId: Schema.NullOr(BotId),
+    directoryCleaned: Schema.NullOr(Schema.Boolean),
   }),
   error: BotRpcError,
 });

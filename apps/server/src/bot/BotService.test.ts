@@ -339,6 +339,7 @@ it.effect("删除审批：pending→approve 清理库与目录并通知秘书，
         decision: "approve",
       });
       expect(resolved.deletedBotId).toBe(target.id);
+      expect(resolved.directoryCleaned).toBe(true);
       expect(resolved.approval.status).toBe("approved");
       expect(yield* h.store.getBot(target.id)).toBeNull();
       expect(yield* h.memory.read(target.id, "core_memory", "owner_direct")).toBeNull();
@@ -366,6 +367,7 @@ it.effect("删除审批：pending→approve 清理库与目录并通知秘书，
         decision: "reject",
       });
       expect(rejected.deletedBotId).toBeNull();
+      expect(rejected.directoryCleaned).toBeNull();
       expect(rejected.approval.status).toBe("rejected");
       expect(yield* h.store.getBot(second.id)).not.toBeNull();
     }),
