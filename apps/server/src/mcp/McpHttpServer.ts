@@ -35,6 +35,8 @@ import {
 import packageJson from "../../package.json" with { type: "json" };
 import * as CrewHandlers from "../crew/mcp/handlers.ts";
 import { CrewToolkit } from "../crew/mcp/tools.ts";
+import { BotToolkit } from "../bot/mcp/tools.ts";
+import * as BotHandlers from "../bot/mcp/handlers.ts";
 import * as PendingUploadOwners from "../assets/PendingUploadOwners.ts";
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
@@ -1689,6 +1691,8 @@ export const layerTools = Layer.mergeAll(
 
 /** Crew is deliberately outside `layerTools`: the agent context budget never measures it. */
 export const layerCrewRegistration = toolkitRegistration(CrewToolkit, CrewHandlers.layer);
+/** Bot 同样在 `layerTools` 之外，`AgentContextBudget.test.ts` 不测量它。 */
+export const layerBotRegistration = toolkitRegistration(BotToolkit, BotHandlers.layer);
 
 const enabledWhenFallbackClient = {
   protocolVersion: "2025-06-18",
@@ -1955,7 +1959,11 @@ export const layerMilestoneEvents = Layer.effectDiscard(
 );
 
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents, layerCrewRegistration).pipe(
-    Layer.provide(ToolFailures.layer),
-  ),
+  Layer.mergeAll(
+    layerTools,
+    layerToolSearch,
+    layerMilestoneEvents,
+    layerCrewRegistration,
+    layerBotRegistration,
+  ).pipe(Layer.provide(ToolFailures.layer)),
 );

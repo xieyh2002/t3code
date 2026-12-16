@@ -22,6 +22,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { requestUrl } from "../requestUrl.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpClientOAuth from "./McpClientOAuth.ts";
+import * as BotMcpFilter from "../bot/BotMcpFilter.ts";
 import * as McpGateway from "./McpGateway.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import { gatewayStillAllows } from "./mcpGatewayPolicy.ts";
@@ -94,6 +95,7 @@ const makeHandler = Effect.gen(function* () {
   const oauth = yield* McpClientOAuth.McpClientOAuth;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const client = yield* HttpClient.HttpClient;
+  const botFilter = yield* Effect.serviceOption(BotMcpFilter.BotMcpFilter);
 
   /**
    * Whether current settings still give the thread this server at the routed address. Routes are
@@ -101,11 +103,14 @@ const makeHandler = Effect.gen(function* () {
    */
   const stillAllowed = Effect.fn("McpGatewayHttp.stillAllowed")(
     function* (threadId: ThreadId, upstream: McpGateway.McpGatewayUpstream) {
-      return gatewayStillAllows(
-        yield* settings.getSettings,
-        yield* projections.getThreadShell(threadId),
-        upstream,
-      );
+      const settingsValue = yield* settings.getSettings;
+      const thread = yield* projections.getThreadShell(threadId);
+      const resolvedTools = yield* BotMcpFilter.gatewayTools(botFilter, {
+        threadId,
+        settings: settingsValue,
+        thread,
+      });
+      return gatewayStillAllows(settingsValue, thread, upstream, resolvedTools);
     },
     (effect) => effect.pipe(Effect.orElseSucceed(() => false)),
   );

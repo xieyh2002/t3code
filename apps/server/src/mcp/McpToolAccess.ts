@@ -33,6 +33,7 @@ import {
 } from "./linkOrigin.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import { enabledWhen as crewEnabledWhen } from "../crew/mcp/tools.ts";
+import { enabledWhen as botEnabledWhen } from "../bot/mcp/tools.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import {
   assertBroadestAccess,
@@ -448,6 +449,7 @@ const THREAD_ONLY = new Set<unknown>([
   McpInvocationContext.hiddenFromOutsideClients,
   McpInvocationContext.hiddenWithoutBackgroundWait,
   crewEnabledWhen,
+  botEnabledWhen,
 ]);
 
 /**

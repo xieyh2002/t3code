@@ -85,3 +85,4 @@ export * from "./clientRpcPermissions.ts";
 export * from "./readAloud.ts";
 
 export * from "./crew/index.ts";
+export * from "./bot/index.ts";

@@ -155,6 +155,7 @@ import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
 import * as CrewWsHandlers from "./crew/wsHandlers.ts";
+import * as BotWsHandlers from "./bot/wsHandlers.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
@@ -2733,6 +2734,7 @@ export const layerWsRpc = (
 
       const handlers = ServerWsRpcGroup.of({
         ...(yield* CrewWsHandlers.make),
+        ...(yield* BotWsHandlers.make),
         [WS_METHODS.issuesList]: (input) => issues.list(input),
         [WS_METHODS.issuesSummaries]: (input) => issues.summaries(input),
         [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
@@ -4823,6 +4825,7 @@ export const layer = Layer.unwrap(
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
     const sql = yield* SqlClient.SqlClient;
     const crewLayer = yield* CrewWsHandlers.optionalLayer;
+    const botLayer = yield* BotWsHandlers.optionalLayer;
     return HttpRouter.add(
       "GET",
       "/ws",
@@ -4944,7 +4947,7 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
               Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
-              Layer.provide(crewLayer),
+              Layer.provide(Layer.merge(crewLayer, botLayer)),
               Layer.provide(
                 SourceControlDiscovery.layer.pipe(
                   Layer.provide(
