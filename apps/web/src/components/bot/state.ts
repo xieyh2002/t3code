@@ -24,7 +24,7 @@ import {
   type BotAvatarWriteInput,
   type BotDeleteApproval,
   type BotDeleteImpact,
-  type BotId,
+  BotId,
   type BotMemoryDocument,
   type BotMemoryFile,
   type BotRun,
@@ -32,7 +32,7 @@ import {
   type BotStreamEvent,
   type BotThreadBinding,
   type BotThreadPermissions,
-  type EnvironmentId,
+  EnvironmentId,
   type ModelSelection,
   type ProjectId,
   type RuntimeMode,
@@ -47,6 +47,7 @@ import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -55,6 +56,11 @@ import type * as Rpc from "effect/rpc/Rpc";
 import { useGT, useMessages } from "gt-react";
 import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { connectionAtomRuntime } from "~/connection/runtime";
+import {
+  getLocalStorageItem,
+  setLocalStorageItem,
+  subscribeLocalStorageKey,
+} from "~/hooks/useLocalStorage";
 import {
   useConnectedEnvironmentIds,
   useEnvironmentIdentities,
@@ -1547,6 +1553,93 @@ export function useBotSidebarPartition(isSearchingThreads: boolean, route: Scope
   const index = useAtomValue(sidebarBindingIndexes(JSON.stringify(ids)));
   const { threads, canRevealRoute } = partitionBotThreads(shells, index, route);
   return { threads, canRevealRoute, botSection: { shells, ids, route } };
+}
+
+export const BOT_SIDEBAR_FOLDS_KEY = "t3code:sidebar:bot-folds:v1";
+const BotSidebarFolds = Schema.Struct({
+  collapsed: Schema.Boolean,
+  cards: Schema.Array(Schema.Tuple([EnvironmentId, BotId, Schema.Boolean])),
+});
+type BotSidebarFolds = typeof BotSidebarFolds.Type;
+const defaultBotSidebarFolds: BotSidebarFolds = { collapsed: false, cards: [] };
+const maxBotSidebarCards = 200;
+
+type BotSidebarFoldUpdate = (previous: BotSidebarFolds) => BotSidebarFolds;
+interface BotSidebarFoldSnapshot {
+  folds: BotSidebarFolds;
+  failedWriteBase?: BotSidebarFolds;
+}
+
+export function readBotSidebarFolds(fallback = defaultBotSidebarFolds): BotSidebarFolds {
+  try {
+    const stored = getLocalStorageItem(BOT_SIDEBAR_FOLDS_KEY, BotSidebarFolds);
+    return stored
+      ? { ...stored, cards: stored.cards.slice(-maxBotSidebarCards) }
+      : defaultBotSidebarFolds;
+  } catch {
+    return fallback;
+  }
+}
+
+function refreshBotSidebarFolds(snapshot: BotSidebarFoldSnapshot): BotSidebarFoldSnapshot {
+  const { folds, failedWriteBase } = snapshot;
+  const stored = readBotSidebarFolds(failedWriteBase ?? folds);
+  // 存储内容未变时，保留上次写入失败后仍在使用的内存偏好。
+  if (failedWriteBase && JSON.stringify(stored) === JSON.stringify(failedWriteBase)) {
+    return snapshot;
+  }
+  return { folds: stored };
+}
+
+export function updateBotSidebarFolds(
+  snapshot: BotSidebarFoldSnapshot,
+  update: BotSidebarFoldUpdate,
+): BotSidebarFoldSnapshot {
+  const current = refreshBotSidebarFolds(snapshot);
+  const folds = update(current.folds);
+  try {
+    setLocalStorageItem(BOT_SIDEBAR_FOLDS_KEY, folds, BotSidebarFolds);
+    return { folds };
+  } catch {
+    return { folds, failedWriteBase: current.failedWriteBase ?? current.folds };
+  }
+}
+
+export function useBotSidebarFolds() {
+  const [snapshot, setSnapshot] = useState<BotSidebarFoldSnapshot>(() => ({
+    folds: readBotSidebarFolds(),
+  }));
+  const latest = useRef(snapshot);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 订阅其他窗口对折叠偏好的存储变更。
+  useLayoutEffect(
+    () =>
+      subscribeLocalStorageKey(BOT_SIDEBAR_FOLDS_KEY, () => {
+        latest.current = refreshBotSidebarFolds(latest.current);
+        setSnapshot(latest.current);
+      }),
+    [],
+  );
+
+  function update(change: BotSidebarFoldUpdate) {
+    latest.current = updateBotSidebarFolds(latest.current, change);
+    setSnapshot(latest.current);
+  }
+
+  return [snapshot.folds, update] as const;
+}
+
+export function withBotSidebarCardExpanded(
+  folds: BotSidebarFolds,
+  environmentId: EnvironmentId,
+  botId: BotId,
+  expanded: boolean,
+): BotSidebarFolds {
+  const others = folds.cards.filter(([env, bot]) => env !== environmentId || bot !== botId);
+  const cards = [...others, [environmentId, botId, expanded] as const];
+  return {
+    ...folds,
+    cards: cards.slice(-maxBotSidebarCards),
+  };
 }
 
 interface SidebarEnvironmentFeed {

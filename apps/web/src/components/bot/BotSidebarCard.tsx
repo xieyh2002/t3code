@@ -105,9 +105,10 @@ export function BotSidebarCard({
   environmentId,
   route,
   visible,
-  revealed,
+  preferredExpanded,
+  onExpandedChange,
   focusTask,
-  search,
+  searchQuery,
   history,
   providers,
   onFocus,
@@ -116,9 +117,10 @@ export function BotSidebarCard({
   environmentId: EnvironmentId;
   route: ScopedThreadRef | null;
   visible: boolean;
-  revealed: boolean;
+  preferredExpanded: boolean | undefined;
+  onExpandedChange: (expanded: boolean) => void;
   focusTask: ScopedThreadRef["threadId"] | undefined;
-  search: string;
+  searchQuery: string | null;
   history: { loading: boolean; retry: (() => void) | undefined; load: (() => void) | undefined };
   providers: Providers;
   onFocus: (node: HTMLButtonElement | null) => void;
@@ -135,20 +137,13 @@ export function BotSidebarCard({
   const activeId = route?.environmentId === environmentId ? route.threadId : null;
   const activeHome = activeId !== null && activeId === (home?.binding.threadId ?? bot.homeThreadId);
   const active = activeHome || tasks.some(({ binding }) => binding.threadId === activeId);
-  const routeKey = active ? activeId : null;
-  const [fold, setFold] = useState<{
-    route: typeof routeKey;
-    expanded: boolean;
-    revealed: boolean;
-  } | null>(null);
   const [limit, setLimit] = useState(3);
   const [searchFold, setSearchFold] = useState<{ query: string; expanded: boolean } | null>(null);
-  if (searchFold && searchFold.query !== search) setSearchFold(null);
-  const normallyExpanded =
-    fold?.expanded === true ||
-    (!(fold?.route === routeKey && fold.revealed === revealed) && (active || revealed));
+  if (searchFold && searchFold.query !== searchQuery) setSearchFold(null);
   const expanded =
-    searchFold?.query === search ? searchFold.expanded : Boolean(focusTask) || normallyExpanded;
+    searchFold?.query === searchQuery
+      ? searchFold.expanded
+      : Boolean(focusTask) || (preferredExpanded ?? active);
   const summary = approvals.length
     ? gt`Deletion approval pending`
     : needsYouCount
@@ -163,8 +158,8 @@ export function BotSidebarCard({
             m(roleCopy[bot.role]);
 
   function setExpanded(open: boolean) {
-    if (search) setSearchFold({ query: search, expanded: open });
-    else setFold({ route: routeKey, expanded: open, revealed });
+    if (searchQuery !== null) setSearchFold({ query: searchQuery, expanded: open });
+    else onExpandedChange(open);
   }
 
   async function openHome() {
