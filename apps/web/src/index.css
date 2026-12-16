@@ -212,6 +212,11 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
      by the composer, its context strip and attached banners. */
   --shadow-composer: 0 1px 2px rgb(0 0 0 / 5%);
   --shadow-composer-dark: 0 14px 32px -18px rgb(0 0 0 / 75%);
+  --shadow-message-bubble:
+    inset 0 0 0 1px var(--contrast-message-border), inset 0 1px 0 rgb(255 255 255 / 55%),
+    0 1px 2px rgb(15 23 42 / 4%);
+  --shadow-message-bubble-dark:
+    inset 0 0 0 1px var(--contrast-message-border), inset 0 1px 0 rgb(255 255 255 / 6%);
   /* Overlap the lower toolbar backdrop by one pixel to cover the composer seam. */
   --spacing-composer-seam: calc(var(--spacing) * 4 - 1px);
   /* Dark-mode shade where an attached surface meets the composer: 10px of
@@ -293,6 +298,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-foreground: var(--contrast-foreground);
   --color-background: var(--background);
   --color-message: var(--message-surface);
+  --color-message-border: var(--contrast-message-border);
   --color-message-foreground: var(--contrast-message-foreground);
   --color-message-action: var(--message-action);
   --color-message-action-foreground: var(--message-action-foreground);
@@ -311,6 +317,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --radius-xl: calc(var(--radius) + 4px);
   --radius-2xl: calc(var(--radius) + 8px);
   --radius-3xl: calc(var(--radius) + 12px);
+  --radius-message-bubble: 1.375rem;
   @keyframes skeleton {
     /* The single loading-bar breath used by every skeleton: one opacity pulse
        per container, stepped so however many bars sit under it, the compositor
@@ -1253,8 +1260,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --placeholder: var(--muted-foreground);
   --secondary-label: var(--muted-foreground);
   --icon-muted: var(--muted-foreground);
-  /* One step past the accent, so a user turn stands off the near-white canvas. */
-  --message-surface: color-mix(in srgb, var(--color-zinc-200) 55%, var(--color-zinc-100));
+  /* Tinted capsule fill and inset rim that pair with the blue assistant reply rail. */
+  --message-surface: color-mix(in srgb, #3b82f6 13%, var(--background));
+  --message-border: color-mix(in srgb, #3b82f6 34%, transparent);
   --message-foreground: var(--foreground);
   --message-action: var(--primary);
   --message-action-foreground: var(--primary-foreground);
@@ -1323,8 +1331,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --muted-foreground: var(--color-neutral-400);
     --accent: --alpha(var(--color-white) / 4%);
     --accent-foreground: var(--color-neutral-100);
-    /* A user turn sits above the composer tone, level with the selected sidebar row. */
-    --message-surface: color-mix(in srgb, var(--color-neutral-950) 92%, var(--color-white));
+    /* Tinted capsule fill and inset rim that pair with the blue assistant reply rail. */
+    --message-surface: color-mix(in srgb, #3b82f6 18%, var(--color-neutral-950));
+    --message-border: color-mix(in srgb, #3b82f6 36%, transparent);
     --error: color-mix(in srgb, var(--color-red-500) 90%, var(--color-white));
     --error-foreground: var(--color-red-400);
     --tool-error-icon: #fca5a5;
@@ -1475,7 +1484,12 @@ html[data-theme-id]:not([data-theme-id=""]) {
   --accent: var(--app-theme-accent-surface);
   --accent-foreground: var(--app-theme-accent-surface-foreground);
   --message-surface: var(--app-theme-message-surface);
+  --message-border: color-mix(in srgb, var(--app-theme-accent) 28%, transparent);
   --message-foreground: var(--app-theme-message-foreground);
+
+  @variant dark {
+    --message-border: color-mix(in srgb, var(--app-theme-accent) 32%, transparent);
+  }
   --message-action: var(--app-theme-message-action);
   --message-action-foreground: var(--app-theme-message-action-foreground);
   --message-action-hover: var(--app-theme-message-action-hover);
@@ -1822,6 +1836,11 @@ html[data-theme-id="t3-chat"] [data-app-sidebar] {
       var(--message-surface)
     ),
     var(--appearance-contrast-target) var(--appearance-contrast-boost)
+  );
+  --contrast-message-border: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--message-border) var(--appearance-contrast-base), transparent),
+    var(--foreground) var(--appearance-contrast-border-boost)
   );
   --contrast-sidebar-foreground: color-mix(
     in oklab,

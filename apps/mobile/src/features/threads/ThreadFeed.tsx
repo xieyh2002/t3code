@@ -431,7 +431,7 @@ const TURN_FOLD_HEIGHT = 42;
 const REFLOW_ANCHOR_TTL_MS = 1_000;
 const FEED_PADDING_TOP = 12;
 const VIEWED_IMAGE_GAP = 8;
-const USER_BUBBLE_HORIZONTAL_PADDING = 3.5 * 3.5;
+const USER_BUBBLE_HORIZONTAL_PADDING = 16;
 const ASSISTANT_ROW_HORIZONTAL_PADDING = 3.5;
 // Virtualization remounts old rows; only newly created content should replay an entrance.
 const FRESH_ENTRY_WINDOW_MS = 3_000;
@@ -1803,7 +1803,7 @@ function AgentMessageFoldHeader(props: {
       }
       accessibilityState={{ expanded: props.expanded }}
       hitSlop={4}
-      className="min-h-10 flex-row items-center gap-1.5 px-3.5 py-2"
+      className="min-h-10 flex-row items-center gap-1.5 px-4 py-2"
       onPress={() => {
         void Haptics.selectionAsync();
         props.onToggle();
@@ -1872,6 +1872,7 @@ function ThreadAutomationMessageRow(props: {
   readonly expanded: boolean;
   readonly onToggle: () => void;
   readonly bubbleColor: ColorValue;
+  readonly bubbleBorderColor: ColorValue;
   readonly bubbleMaxWidth: number | "85%";
   readonly contentMaxWidth: number;
   readonly iconSubtleColor: ColorValue;
@@ -1895,9 +1896,11 @@ function ThreadAutomationMessageRow(props: {
   return (
     <View className="mb-2 items-end">
       <View
-        className="min-w-0 rounded-[20px]"
+        className="min-w-0 rounded-[22px]"
         style={{
           backgroundColor: props.bubbleColor,
+          borderWidth: 1,
+          borderColor: props.bubbleBorderColor,
           maxWidth: props.bubbleMaxWidth,
           ...(props.expanded ? { width: props.bubbleMaxWidth } : null),
         }}
@@ -1910,7 +1913,7 @@ function ThreadAutomationMessageRow(props: {
           }
           accessibilityState={{ expanded: props.expanded }}
           hitSlop={4}
-          className="min-h-10 flex-row items-center gap-1.5 px-3.5 py-2"
+          className="min-h-10 flex-row items-center gap-1.5 px-4 py-2"
           onPress={() => {
             void Haptics.selectionAsync();
             props.onToggle();
@@ -1937,7 +1940,7 @@ function ThreadAutomationMessageRow(props: {
           />
         </Pressable>
         {props.expanded ? (
-          <View className="px-3.5 pb-2.5">
+          <View className="px-4 pb-2.5">
             <MarkdownImageAvailableWidthContext value={props.contentMaxWidth}>
               <UserMessageContent
                 text={props.text}
@@ -2174,6 +2177,7 @@ function renderFeedEntry(
     readonly replyActionSize: { readonly button: number; readonly icon: number };
     readonly screenColor: string;
     readonly userBubbleColor: string | import("react-native").ColorValue;
+    readonly userBubbleBorderColor: string | import("react-native").ColorValue;
     readonly markdownStyles: MarkdownStyleSets;
     readonly reviewCommentColors: ReviewCommentColors;
     readonly reviewCommentBubbleWidth: number;
@@ -2189,7 +2193,7 @@ function renderFeedEntry(
   },
 ) {
   const entry = info.item;
-  const { markdownStyles, iconSubtleColor, userBubbleColor, m } = props;
+  const { markdownStyles, iconSubtleColor, userBubbleColor, userBubbleBorderColor, m } = props;
 
   if (entry.type === "guest-pending") {
     return (
@@ -2551,6 +2555,7 @@ function renderFeedEntry(
           expanded={props.expandedWorkRows[rowId] ?? false}
           onToggle={() => props.onToggleWorkRow(rowId, entry.id)}
           bubbleColor={userBubbleColor}
+          bubbleBorderColor={userBubbleBorderColor}
           bubbleMaxWidth={props.duoColumns ? "85%" : props.userBubbleMaxWidth}
           contentMaxWidth={props.userBubbleMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2}
           iconSubtleColor={iconSubtleColor}
@@ -2683,9 +2688,12 @@ function renderFeedEntry(
           ) : null}
           {hasBubble ? (
             <View
-              className="min-w-0 rounded-[20px]"
+              className="min-w-0 rounded-[22px]"
               style={{
                 backgroundColor: voiceOnly ? undefined : userBubbleColor,
+                ...(!voiceOnly && presentation.attribution !== "guest"
+                  ? { borderWidth: 1, borderColor: userBubbleBorderColor }
+                  : null),
                 maxWidth: props.duoColumns ? "85%" : props.userBubbleMaxWidth,
                 ...(!bubbleBodyVisible
                   ? null
@@ -2716,7 +2724,7 @@ function renderFeedEntry(
               {bubbleBodyVisible ? (
                 <View
                   className={
-                    voiceOnly ? "gap-2" : cn("gap-2 px-3.5 pb-2.5", foldRowId === null && "pt-2.5")
+                    voiceOnly ? "gap-2" : cn("gap-2 px-4 pb-2.5", foldRowId === null && "pt-2.5")
                   }
                 >
                   {pendingBubbleAttachments.map((attachment) =>
@@ -3653,6 +3661,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   );
   const screenColor = theme["--color-screen"];
   const userBubbleColor = theme["--color-user-bubble"];
+  const userBubbleBorderColor = theme["--color-user-bubble-border"];
   const openSkillInstructions = (path: string) => {
     void Haptics.selectionAsync();
     navigation.navigate("ThreadFile", {
@@ -4210,6 +4219,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     reviewCommentColors,
     themeAppearance,
     userBubbleColor,
+    userBubbleBorderColor,
     viewportWidth,
     contentWidth,
     skills: props.skills,
@@ -5109,6 +5119,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             replyActionSize,
             screenColor,
             userBubbleColor,
+            userBubbleBorderColor,
             markdownStyles,
             reviewCommentColors,
             reviewCommentBubbleWidth,

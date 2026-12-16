@@ -156,7 +156,7 @@ function UserFileCard({
     <div
       data-markdown-copy={copyMarkdown}
       className={cn(
-        "flex w-64 max-w-full items-center gap-1 rounded-2xl bg-message py-2 ps-2 pe-1 text-message-foreground",
+        "flex w-64 max-w-full items-center gap-1 rounded-message-bubble bg-message py-2 ps-2.5 pe-1.5 text-message-foreground shadow-message-bubble dark:shadow-message-bubble-dark",
         className,
       )}
     >
@@ -438,7 +438,7 @@ function AutomationMessageRow({
       ) : null}
       <div
         className={cn(
-          "min-w-0 max-w-[80%] rounded-2xl bg-message text-message-foreground",
+          "min-w-0 max-w-[80%] rounded-message-bubble bg-message text-message-foreground shadow-message-bubble dark:shadow-message-bubble-dark",
           BUBBLE_CHIP_CLASS_NAME,
           expanded && "w-full",
         )}
@@ -458,7 +458,7 @@ function AutomationMessageRow({
           <div
             ref={revealRef}
             hidden={!expanded}
-            className={cn("px-3 pb-3", !ctx.findActive && "max-h-96 overflow-auto")}
+            className={cn("px-4 pb-3", !ctx.findActive && "max-h-96 overflow-auto")}
             data-thread-find-text="true"
           >
             <UserMessageBody text={text} skills={ctx.skills} markdownCwd={ctx.markdownCwd} />
@@ -531,7 +531,7 @@ export function FoldedMessageHeader(props: {
       aria-expanded={props.expanded}
       data-scroll-anchor-ignore
       onClick={props.onToggle}
-      className="flex w-full min-w-0 items-center gap-1.5 rounded-2xl px-3 py-2 text-left text-sm focus-visible:outline-2 focus-visible:outline-ring"
+      className="flex w-full min-w-0 items-center gap-1.5 rounded-message-bubble px-4 py-2 text-left text-sm focus-visible:outline-2 focus-visible:outline-ring"
     >
       <Icon className="size-4 shrink-0 stroke-2 text-muted-foreground" />
       <span
@@ -1114,14 +1114,17 @@ function UserTimelineRow({
       ) : null}
       <div
         className={cn(
-          "relative min-w-0 max-w-[80%] rounded-2xl text-message-foreground",
+          "relative min-w-0 max-w-[80%] rounded-message-bubble text-message-foreground",
           (mediaAboveText || filesAboveText || row.groupedWithPrevious) && "rounded-tr-md",
           row.groupedWithNext && "rounded-br-md",
           BUBBLE_CHIP_CLASS_NAME,
           userMessage.attribution === "guest"
             ? guestBubbleClassName(false)
-            : !mediaOnly && !fileCardsOnly && !audioOnly && "bg-message",
-          !folded && !mediaOnly && !fileCardsOnly && !audioOnly && "p-3",
+            : !mediaOnly &&
+                !fileCardsOnly &&
+                !audioOnly &&
+                "bg-message shadow-message-bubble dark:shadow-message-bubble-dark",
+          !folded && !mediaOnly && !fileCardsOnly && !audioOnly && "px-4 py-2.5",
           folded && expanded && "w-full",
         )}
         data-user-message-bubble=""
@@ -1153,7 +1156,7 @@ function UserTimelineRow({
             hidden={folded && !expanded}
             dir={markdownProseDirection(resolvedContext.text)}
             className={cn(
-              folded && "px-3 pb-3",
+              folded && "px-4 pb-3",
               folded && !ctx.findActive && "max-h-96 overflow-auto",
             )}
           >

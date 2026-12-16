@@ -284,27 +284,35 @@ const USER_OUTER_LAYOUT = {
 const USER_ATTRIBUTION_LAYOUT = { marginRight: 4 } as const;
 const USER_BUBBLE_LAYOUT = {
   gap: 8,
-  paddingLeft: 14,
-  paddingRight: 14,
+  paddingLeft: 16,
+  paddingRight: 16,
+  paddingTop: 10,
+  paddingBottom: 10,
+  borderWidth: 1,
+} as const;
+const USER_BUBBLE_GUEST_LAYOUT = {
+  gap: 8,
+  paddingLeft: 16,
+  paddingRight: 16,
   paddingTop: 10,
   paddingBottom: 10,
 } as const;
-const AUTOMATION_BUBBLE_COLLAPSED_LAYOUT = { maxWidth: "100%" } as const;
-const AUTOMATION_BUBBLE_EXPANDED_LAYOUT = { alignSelf: "stretch" } as const;
+const AUTOMATION_BUBBLE_COLLAPSED_LAYOUT = { maxWidth: "100%", borderWidth: 1 } as const;
+const AUTOMATION_BUBBLE_EXPANDED_LAYOUT = { alignSelf: "stretch", borderWidth: 1 } as const;
 const AUTOMATION_HEADER_LAYOUT = {
   minHeight: 40,
   flexDirection: "row",
   alignItems: "center",
   gap: 6,
-  paddingLeft: 14,
-  paddingRight: 14,
+  paddingLeft: 16,
+  paddingRight: 16,
   paddingTop: 8,
   paddingBottom: 8,
 } as const;
 const AUTOMATION_BODY_LAYOUT = {
   gap: 8,
-  paddingLeft: 14,
-  paddingRight: 14,
+  paddingLeft: 16,
+  paddingRight: 16,
   paddingBottom: 12,
 } as const;
 const AUTOMATION_META_LAYOUT = {
@@ -380,7 +388,12 @@ const ACTIVITY_GROUP_END = { paddingLeft: 20, paddingRight: 16, paddingBottom: 4
 const SENT_MESSAGE_OUTER = { paddingLeft: 16, paddingRight: 16, paddingBottom: 4 } as const;
 
 interface TimelineThemeStyles {
-  readonly userBubble: { readonly background: string; readonly cornerRadius: 20 };
+  readonly userBubble: {
+    readonly background: string;
+    readonly borderColor: string;
+    readonly cornerRadius: 22;
+  };
+  readonly userBubbleGuest: { readonly background: string; readonly cornerRadius: 22 };
   readonly divider: { readonly background: string };
   readonly skeletonIcon: { readonly background: string; readonly cornerRadius: 4 };
   readonly skeletonBar: { readonly background: string; readonly cornerRadius: 5 };
@@ -390,7 +403,12 @@ function getTimelineThemeStyles(theme: Theme): TimelineThemeStyles {
   let cached = timelineThemeStyles.get(theme);
   if (cached === undefined) {
     cached = {
-      userBubble: { background: theme.userBubble, cornerRadius: 20 },
+      userBubble: {
+        background: theme.userBubble,
+        borderColor: theme.userBubbleBorder,
+        cornerRadius: 22,
+      },
+      userBubbleGuest: { background: theme.userBubble, cornerRadius: 22 },
       divider: { background: theme.borderSubtle },
       skeletonIcon: { background: theme.subtleStrong, cornerRadius: 4 },
       skeletonBar: { background: theme.subtleStrong, cornerRadius: 5 },
@@ -784,8 +802,20 @@ const UserMessage = memo(function UserMessage(props: {
           citations.length > 0 ||
           body.quotes.length > 0) ? (
           <View
-            layout={voiceOnly ? { gap: 8 } : USER_BUBBLE_LAYOUT}
-            style={voiceOnly ? undefined : styles.userBubble}
+            layout={
+              voiceOnly
+                ? { gap: 8 }
+                : presentation.attribution === "guest"
+                  ? USER_BUBBLE_GUEST_LAYOUT
+                  : USER_BUBBLE_LAYOUT
+            }
+            style={
+              voiceOnly
+                ? undefined
+                : presentation.attribution === "guest"
+                  ? styles.userBubbleGuest
+                  : styles.userBubble
+            }
           >
             {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
             <UserMessageBubbleContent

@@ -196,15 +196,15 @@ export function ThreadGuestPendingMessage(props: {
       <View
         layout={{
           gap: 8,
-          paddingLeft: 14,
-          paddingRight: 14,
+          paddingLeft: 16,
+          paddingRight: 16,
           paddingTop: 10,
           paddingBottom: 10,
           borderWidth: 1,
         }}
         style={{
           borderColor: guestPendingBorderColor(theme.appearance),
-          cornerRadius: 20,
+          cornerRadius: 22,
         }}
       >
         {message.text ? (

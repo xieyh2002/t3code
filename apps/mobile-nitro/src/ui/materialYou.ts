@@ -146,6 +146,7 @@ export function materialYouPaletteToMobileThemeVariables(
     "--color-md-user-fence-text": userBubbleForeground,
     "--color-md-hr": themeColorWithAlpha(palette.outlineVariant, dark ? 0.48 : 0.6),
     "--color-user-bubble": userBubble,
+    "--color-user-bubble-border": themeColorWithAlpha(palette.primary, dark ? 0.34 : 0),
     "--color-user-bubble-foreground": userBubbleForeground,
     "--color-user-bubble-foreground-muted": themeColorWithAlpha(userBubbleForeground, 0.78),
     "--color-user-bubble-skill-foreground": userBubbleForeground,

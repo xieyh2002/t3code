@@ -16,6 +16,7 @@ import {
 } from "@t3tools/shared/themePreview";
 
 export const DEFAULT_MOBILE_THEME_ID = MOBILE_DEFAULT_THEME_ID;
+const DEFAULT_USER_BUBBLE_ACCENT = "#3b82f6";
 export const MOBILE_THEME_IDS = [...SHARED_MOBILE_THEME_IDS, "material-you"] as const;
 export type MobileThemeId = SharedMobileThemeId | "material-you";
 export type MobileThemeAppearance = ThemeAppearance;
@@ -328,6 +329,7 @@ export function createMobileThemeVariables(
   appearance: MobileThemeAppearance,
   groupedCardColor = colors.surface,
   prominentAction: readonly [string, string] = [colors.text, colors.canvas],
+  userBubbleBorder?: string,
 ) {
   const c = nativeColors(colors);
   const groupedCard = themeColorToNativeColor(groupedCardColor);
@@ -427,6 +429,8 @@ export function createMobileThemeVariables(
     "--color-md-user-fence-text": c.messageForeground,
     "--color-md-hr": c.border,
     "--color-user-bubble": c.messageSurface,
+    "--color-user-bubble-border":
+      userBubbleBorder ?? withAlpha(c.accent, appearance === "dark" ? 0.32 : 0.28),
     "--color-user-bubble-foreground": c.messageForeground,
     "--color-user-bubble-foreground-muted": withAlpha(c.messageForeground, 0.78),
     "--color-user-bubble-skill-foreground": themeColorWithContrast(
@@ -480,11 +484,8 @@ export function getMobileThemeVariables(
       ? {
           ...colors,
           messageSurface: flattenThemeColor(
-            themeColorWithAlpha(
-              appearance === "dark" ? colors.sidebarRowActive : colors.border,
-              0.3,
-            ),
-            colors.messageSurface,
+            themeColorWithAlpha(DEFAULT_USER_BUBBLE_ACCENT, appearance === "dark" ? 0.18 : 0.13),
+            colors.canvas,
           ),
         }
       : colors;
@@ -497,6 +498,9 @@ export function getMobileThemeVariables(
       : themeId !== DEFAULT_MOBILE_THEME_ID && themeId !== "t3-chat"
         ? [colors.messageAction, colors.messageActionForeground]
         : undefined,
+    themeId === DEFAULT_MOBILE_THEME_ID
+      ? themeColorWithAlpha(DEFAULT_USER_BUBBLE_ACCENT, appearance === "dark" ? 0.36 : 0.34)
+      : undefined,
   );
 
   return overrides ? ({ ...baseVariables, ...overrides } as MobileThemeVariables) : baseVariables;

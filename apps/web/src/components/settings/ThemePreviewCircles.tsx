@@ -44,14 +44,14 @@ const STANDARD_THEME_PREVIEW_COLORS: Record<
     sidebar: "#fafafa",
     surface: "#ffffff",
     accentSurface: "#f4f4f5",
-    messageSurface: "#e4e4e7",
+    messageSurface: "#e3ecfb",
     ...SHARED_STANDARD_THEME_PREVIEW_COLORS.light,
   },
   dark: {
     sidebar: "#0f0f10",
     surface: "#121212",
     accentSurface: "#27272a",
-    messageSurface: "#27272a",
+    messageSurface: "#132034",
     ...SHARED_STANDARD_THEME_PREVIEW_COLORS.dark,
   },
 };
