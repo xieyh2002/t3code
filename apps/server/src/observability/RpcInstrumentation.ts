@@ -1,6 +1,7 @@
 import {
   ORCHESTRATION_V2_WS_METHODS,
   CREW_RPC_AGGREGATES,
+  BOT_RPC_AGGREGATES,
   WS_METHODS,
   type WsRpcGroup,
 } from "@t3tools/contracts";
@@ -293,6 +294,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.subscribeServerLifecycle]: "server",
   [WS_METHODS.subscribeAuthAccess]: "auth",
   ...CREW_RPC_AGGREGATES,
+  ...BOT_RPC_AGGREGATES,
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";

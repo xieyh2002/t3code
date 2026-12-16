@@ -66,6 +66,7 @@ import {
 } from "@t3tools/provider-core/server/mcpSession";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as McpGateway from "../mcp/McpGateway.ts";
+import * as BotMcpFilter from "../bot/BotMcpFilter.ts";
 import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
 import {
   environmentReferenceNames,
@@ -524,6 +525,8 @@ export const layerWithOptions = (
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
       const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
+      // 可选：未提供 Bot layer 时过滤原样返回。
+      const botFilter = yield* Effect.serviceOption(BotMcpFilter.BotMcpFilter);
       const withEnvironmentReferences = Effect.fn(
         "ProviderSessionManagerV2.withEnvironmentReferences",
       )(function* (threadId: ThreadId, tools: McpProviderSessionTools) {
@@ -635,7 +638,13 @@ export const layerWithOptions = (
                   // Project tool settings are keyed by id, so they apply without the project.
                   tools: yield* withEnvironmentReferences(
                     threadId,
-                    resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
+                    yield* BotMcpFilter.applyOptional(botFilter, {
+                      threadId,
+                      settings,
+                      projectId: thread.projectId,
+                      toolOverrides: thread.toolOverrides,
+                      tools: resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
+                    }),
                   ),
                 };
             }
@@ -646,7 +655,13 @@ export const layerWithOptions = (
               device: settings.enableDeviceSupport && effective.enableAgentDeviceAccess,
               tools: yield* withEnvironmentReferences(
                 threadId,
-                resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
+                yield* BotMcpFilter.applyOptional(botFilter, {
+                  threadId,
+                  settings,
+                  projectId: thread.projectId,
+                  toolOverrides: thread.toolOverrides,
+                  tools: resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
+                }),
               ),
             };
           }).pipe(

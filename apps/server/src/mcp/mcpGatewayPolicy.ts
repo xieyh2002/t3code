@@ -1,5 +1,6 @@
 import type { ServerSettings, ThreadToolOverrides, ProjectId } from "@t3tools/contracts";
 
+import type { McpProviderSessionTools } from "@t3tools/provider-core/server/mcpSession";
 import type { McpGatewayUpstream } from "./McpGateway.ts";
 import { REFERENCE } from "./mcpEnvironmentReferences.ts";
 import { resolveAgentTools } from "./resolveAgentTools.ts";
@@ -110,11 +111,13 @@ export const gatewayStillAllows = (
     readonly toolOverrides?: ThreadToolOverrides | undefined;
   } | null,
   upstream: McpGatewayUpstream,
+  /** 调用方已按 Bot 独占规则过滤后的工具面；缺省时走原有解析。 */
+  resolvedTools?: McpProviderSessionTools | undefined,
 ): boolean => {
   if (!settings.mcpGatewayEnabled || thread === null) return false;
-  const server = resolveAgentTools(settings, thread.projectId, thread.toolOverrides).servers.find(
-    (candidate) => candidate.name === upstream.name,
-  );
+  const tools =
+    resolvedTools ?? resolveAgentTools(settings, thread.projectId, thread.toolOverrides);
+  const server = tools.servers.find((candidate) => candidate.name === upstream.name);
   if (server?.transport.type !== "http") return false;
   // The whole effective configuration, secrets included: a rotated or removed header or client
   // secret ends the route just as a new address does, so a route never outlives its credentials.
