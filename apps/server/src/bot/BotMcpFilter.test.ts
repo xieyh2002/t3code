@@ -293,3 +293,54 @@ it.effect("无独占 MCP 时 Bot 会话仍补齐声明挂载，显式关闭不�
     expect(removedOwn.servers.map((server) => server.name)).not.toContain("colab");
   }).pipe(Effect.provide(makeFilterLayer(bots, bindings)));
 });
+
+it.effect("applyListOptional 同步工具清单的独占隐藏与全局关闭但 Bot 声明的启用状态", () => {
+  const mixedSettings = {
+    ...settings,
+    mcpServers: {
+      ...settings.mcpServers,
+      [COLAb]: { enabled: false, transport: httpTransport("https://colab.example/mcp") },
+    },
+  };
+  const bots = [specialist("spec-colab", "colab", ["colab"], ["colab"])];
+  const bindings = [bindingFor("bot-home", "spec-colab")];
+  const rawList = {
+    mcpServers: [
+      {
+        name: "colab",
+        summary: "http",
+        definedBy: "settings" as const,
+        settingsEnabled: false,
+        enabled: false,
+      },
+      {
+        name: "notes",
+        summary: "http",
+        definedBy: "settings" as const,
+        settingsEnabled: true,
+        enabled: true,
+      },
+    ],
+    skills: [],
+  };
+  return Effect.gen(function* () {
+    const filter = yield* BotMcpFilter.BotMcpFilter;
+    const ordinary = yield* BotMcpFilter.applyListOptional(Option.some(filter), {
+      threadId: ThreadId.make("ordinary-thread"),
+      settings: mixedSettings,
+      projectId: PROJECT,
+      tools: rawList,
+    });
+    expect(ordinary.mcpServers.find((entry) => entry.name === "colab")?.enabled).toBe(false);
+    expect(ordinary.mcpServers.find((entry) => entry.name === "notes")?.enabled).toBe(true);
+
+    const botView = yield* BotMcpFilter.applyListOptional(Option.some(filter), {
+      threadId: ThreadId.make("bot-home"),
+      settings: mixedSettings,
+      projectId: PROJECT,
+      tools: rawList,
+    });
+    expect(botView.mcpServers.find((entry) => entry.name === "colab")?.enabled).toBe(true);
+    expect(botView.mcpServers.find((entry) => entry.name === "notes")?.enabled).toBe(true);
+  }).pipe(Effect.provide(makeFilterLayer(bots, bindings)));
+});

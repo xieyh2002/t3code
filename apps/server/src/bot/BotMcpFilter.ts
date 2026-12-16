@@ -1,4 +1,5 @@
 import type {
+  AgentToolsList,
   ProjectId,
   ResolvedMcpServer,
   ServerSettings,
@@ -140,4 +141,42 @@ export const gatewayTools = (
       tools,
     })
     .pipe(Effect.orElseSucceed(() => undefined));
+};
+
+/** 供 `ws` 工具清单查询使用：将独占隐藏与 Bot 声明挂载结果同步到界面可见列表的 `enabled`。 */
+export const applyListOptional = (
+  filter: Option.Option<BotMcpFilter["Service"]>,
+  input: {
+    readonly threadId: ThreadId | undefined;
+    readonly settings: ServerSettings;
+    readonly projectId: ProjectId | null;
+    readonly toolOverrides?: ThreadToolOverrides | undefined;
+    readonly tools: AgentToolsList;
+  },
+): Effect.Effect<AgentToolsList> => {
+  if (Option.isNone(filter) || input.threadId === undefined) {
+    return Effect.succeed(input.tools);
+  }
+  const baseTools = resolveAgentTools(input.settings, input.projectId, input.toolOverrides);
+  return filter.value
+    .apply({
+      threadId: input.threadId,
+      settings: input.settings,
+      projectId: input.projectId,
+      ...(input.toolOverrides === undefined ? {} : { toolOverrides: input.toolOverrides }),
+      tools: baseTools,
+    })
+    .pipe(
+      Effect.map((resolved) => {
+        const visible = new Set(resolved.servers.map((server) => server.name));
+        return {
+          ...input.tools,
+          mcpServers: input.tools.mcpServers.map((entry) => ({
+            ...entry,
+            enabled: visible.has(entry.name),
+          })),
+        };
+      }),
+      Effect.orElseSucceed(() => input.tools),
+    );
 };

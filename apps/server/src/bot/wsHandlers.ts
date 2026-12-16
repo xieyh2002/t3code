@@ -5,16 +5,26 @@ import * as Option from "effect/Option";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as Stream from "effect/Stream";
 
+import * as BotMcpFilter from "./BotMcpFilter.ts";
 import * as BotService from "./BotService.ts";
 
 const BotRpcGroup = RpcGroup.make(...BOT_WS_RPCS);
 
-export const optionalLayer = Effect.serviceOption(BotService.BotService).pipe(
-  Effect.map(
-    Option.match({
-      onNone: () => Layer.empty,
-      onSome: (service) => Layer.succeed(BotService.BotService, service),
-    }),
+export const optionalLayer = Effect.all([
+  Effect.serviceOption(BotService.BotService),
+  Effect.serviceOption(BotMcpFilter.BotMcpFilter),
+]).pipe(
+  Effect.map(([service, filter]) =>
+    Layer.merge(
+      Option.match(service, {
+        onNone: () => Layer.empty,
+        onSome: (value) => Layer.succeed(BotService.BotService, value),
+      }),
+      Option.match(filter, {
+        onNone: () => Layer.empty,
+        onSome: (value) => Layer.succeed(BotMcpFilter.BotMcpFilter, value),
+      }),
+    ),
   ),
 );
 
