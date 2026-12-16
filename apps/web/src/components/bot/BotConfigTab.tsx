@@ -47,6 +47,8 @@ export default function BotConfigTab({
   const project = projects.find(({ id }) => id === bot.boundProjectId);
   const changes = Object.keys(configChanges(bot, state.config)).length > 1;
   const busy = save.busy.has(bot.id);
+  const canSave =
+    save.allowed && !busy && changes && !!value.name.trim() && save.runtimeModeSupported;
   return (
     <div className="grid max-w-[760px] gap-4 p-3 @min-[760px]/bots:p-4">
       <div>
@@ -61,6 +63,7 @@ export default function BotConfigTab({
         className="grid gap-4"
         onSubmit={async (event) => {
           event.preventDefault();
+          if (!canSave) return;
           setSaved(false);
           setError(null);
           const result = await save.save();
@@ -98,7 +101,7 @@ export default function BotConfigTab({
           <T>Changes apply to future runs.</T>
         </p>
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="submit" disabled={!save.allowed || busy || !changes || !value.name.trim()}>
+          <Button type="submit" disabled={!canSave}>
             {busy ? <T>Saving…</T> : <T>Save configuration</T>}
           </Button>
           <Button

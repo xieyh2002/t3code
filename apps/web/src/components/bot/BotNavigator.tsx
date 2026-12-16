@@ -20,6 +20,7 @@ import {
 
 export function BotNavigator({
   environmentId,
+  online,
   entries,
   projects,
   selected,
@@ -31,6 +32,7 @@ export function BotNavigator({
   enabledDirty,
 }: {
   environmentId: EnvironmentId;
+  online: boolean;
   entries: readonly BotListEntry[];
   projects: readonly EnvironmentProject[];
   selected: BotId | null;
@@ -64,6 +66,7 @@ export function BotNavigator({
     <BotRow
       key={entry.bot.id}
       environmentId={environmentId}
+      online={online}
       entry={entry}
       onSelect={onSelect}
       current={selected === entry.bot.id}
@@ -184,12 +187,14 @@ function BotGroup({
 
 function BotRow({
   environmentId,
+  online,
   entry,
   current,
   enabledDirty,
   onSelect,
 }: {
   environmentId: EnvironmentId;
+  online: boolean;
   entry: BotListEntry;
   current: boolean;
   enabledDirty: boolean;
@@ -223,8 +228,8 @@ function BotRow({
       </div>
       {bot.role !== "specialist" && <BotOpenChat environmentId={environmentId} bot={bot} compact />}
       {bot.role === "secretary" && (
-        <Badge variant={bot.enabled ? "success" : "outline"}>
-          {bot.enabled ? <T>Online</T> : <T>Disabled</T>}
+        <Badge variant={bot.enabled && online ? "success" : "outline"}>
+          {!bot.enabled ? <T>Disabled</T> : online ? <T>Online</T> : <T>Offline</T>}
         </Badge>
       )}
       {bot.role === "project" && (

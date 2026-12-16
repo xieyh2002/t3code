@@ -53,12 +53,12 @@ export function BotDeleteDialog({
   onResult: (notice: DeleteNotice) => void;
 }) {
   const [error, setError] = useState<string | null>(null);
-  const decision = useBotDeleteDecision(environmentId, target);
+  const decision = useBotDeleteDecision(environmentId, target, valid);
   return (
     <AlertDialog
       open
       onOpenChange={(open) => {
-        if (!open && !decision.busy) onClose();
+        if (!open && decision.cancel()) onClose();
       }}
     >
       <AlertDialogPopup>
@@ -89,7 +89,7 @@ export function BotDeleteDialog({
           )}
         </div>
         <AlertDialogFooter>
-          <AlertDialogClose render={<Button variant="outline" disabled={decision.busy} />}>
+          <AlertDialogClose render={<Button variant="outline" disabled={decision.submitting} />}>
             <T>Cancel</T>
           </AlertDialogClose>
           <Button

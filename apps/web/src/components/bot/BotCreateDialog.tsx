@@ -32,6 +32,7 @@ import {
   mergeTemplate,
   templateIds,
   templateRole,
+  useBotRuntimeMode,
   useCreateBot,
   useInitializeBot,
   type BotForm,
@@ -92,6 +93,7 @@ export function BotCreateDialog({
   const [error, setError] = useState<{ message: string; slug: boolean } | null>(null);
   const create = useCreateBot(environmentId);
   const ensure = useInitializeBot(environmentId);
+  const runtimeMode = useBotRuntimeMode(environmentId, form);
   const mcp = useEnvironmentQuery(
     serverEnvironment.mcpGatewayServers({ environmentId, input: {} }),
     m,
@@ -109,6 +111,7 @@ export function BotCreateDialog({
         !!form.name.trim() &&
         /^[a-z0-9][a-z0-9-]{1,31}$/.test(form.slug) &&
         !!form.model &&
+        runtimeMode.supported &&
         (role !== "project" || (!!project && !assigned.has(project.id)));
   const suggestion = templates[template].match;
   const candidates = suggestion
