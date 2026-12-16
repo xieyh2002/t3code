@@ -1,6 +1,7 @@
 import { msg } from "gt-react";
 
 export const botTitle = msg("Bots");
+export const botMemoryLabel = msg({ context: "persistent memory of a Bot" })`Memory`;
 export const roleCopy = {
   secretary: msg("Secretary Bot"),
   project: msg("Project Bot"),
@@ -13,7 +14,7 @@ export const memoryCopy = {
 };
 export const tabCopy = {
   config: { title: msg("Configuration and chat"), short: msg("Configuration") },
-  memory: { title: msg("Memory and personality"), short: msg("Memory") },
+  memory: { title: msg("Memory and personality"), short: botMemoryLabel },
   runs: { title: msg("Run and invocation audit"), short: msg("Audit") },
 };
 

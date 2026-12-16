@@ -801,13 +801,27 @@ function PaletteEntry() {
   ) : null;
 }
 
-function PlacedThread({ compact = false }: { compact?: boolean }) {
+function PlacedThread({
+  compact = false,
+  inlinePanel = false,
+}: {
+  compact?: boolean;
+  inlinePanel?: boolean;
+}) {
   const params = useParams({ strict: false });
   const refKey = { environmentId: env, threadId: ThreadId.make(params.threadId ?? "ordinary") };
   const { threads, botSection, canRevealRoute } = useBotSidebarPartition(false, refKey);
   return (
     <SharedTooltipProvider>
-      <div className={compact ? "flex w-240 shrink-0 gap-2" : "flex w-300 shrink-0 gap-2"}>
+      <div
+        className={
+          compact
+            ? "flex w-240 shrink-0 gap-2"
+            : inlinePanel
+              ? "flex w-360 shrink-0 gap-2"
+              : "flex w-300 shrink-0 gap-2"
+        }
+      >
         <div className="flex w-[335px] shrink-0 flex-col">
           <BotSidebarSection data={botSection} providers={new Map()} />
           <ul aria-label="普通线程测试列表">
@@ -826,7 +840,7 @@ function PlacedThread({ compact = false }: { compact?: boolean }) {
               activeProject={null}
               isServerThread
               parentThreadLink={null}
-              rightPanelOpen={false}
+              rightPanelOpen={inlinePanel}
               onOpenThread={() => undefined}
             />
           </header>
@@ -851,7 +865,7 @@ function FullSidebar() {
 function routed(
   registry: AtomRegistry.AtomRegistry,
   path: string,
-  workspace: boolean | "sidebar" | "compact" = false,
+  workspace: boolean | "sidebar" | "compact" | "inline-panel" = false,
 ) {
   const root = createRootRoute({
     component: () => (
@@ -876,20 +890,22 @@ function routed(
         ? FullSidebar
         : workspace === "compact"
           ? () => <PlacedThread compact />
-          : workspace
-            ? PlacedThread
-            : () => (
-                <>
-                  <BotSidebarUtilityItem
-                    Item={({ label, onClick, icon }) => (
-                      <button type="button" onClick={onClick} aria-label={label}>
-                        {icon}
-                      </button>
-                    )}
-                  />
-                  <PaletteEntry />
-                </>
-              ),
+          : workspace === "inline-panel"
+            ? () => <PlacedThread inlinePanel />
+            : workspace
+              ? PlacedThread
+              : () => (
+                  <>
+                    <BotSidebarUtilityItem
+                      Item={({ label, onClick, icon }) => (
+                        <button type="button" onClick={onClick} aria-label={label}>
+                          {icon}
+                        </button>
+                      )}
+                    />
+                    <PaletteEntry />
+                  </>
+                ),
   });
   const router = createRouter({
     routeTree: root.addChildren([shell.addChildren([bots, thread])]),
@@ -1842,6 +1858,67 @@ it.live("窄顶栏用键盘展开子任务身份，返回 Home 失败时显示�
         .element(page.getByText("Could not open Home Chat. Try again.", { exact: true }))
         .toBeVisible();
       expect(h.opened).toEqual([specialist.id]);
+    });
+  }),
+);
+
+it.live("宽顶栏显示完整英文信任提示，键盘可查看全文且操作留在面板预留区外", () =>
+  Effect.gen(function* () {
+    using h = yield* fixture({ tasks: true, pending: false });
+    yield* Effect.promise(async () => {
+      const { ui } = routed(h.registry, `/${env}/delegated-1`, "inline-panel");
+      // 使用真实 Bot 文件路由及内存历史。
+      await using screen = await render(ui, { router: false });
+      const header = screen.getByRole("banner");
+      const text = "Delegated task · Core memory is read-only";
+      const label = header.getByText(text, { exact: true });
+      const memory = header.getByRole("button", { name: "Memory", exact: true });
+      const configure = header.getByRole("button", { name: "Configuration", exact: true });
+      await expect.element(label).toBeVisible();
+      await expect.element(memory).toBeVisible();
+      await expect.element(configure).toBeVisible();
+
+      const content = label.element();
+      expect(content.scrollWidth).toBeLessThanOrEqual(content.clientWidth);
+      expect(content.getBoundingClientRect().right).toBeLessThan(
+        memory.element().getBoundingClientRect().left,
+      );
+      const workspace = header.element().querySelector("[data-bot-workspace-header]")!;
+      const reserve = Number.parseFloat(getComputedStyle(workspace).paddingRight);
+      expect(reserve).toBe(40);
+      expect(configure.element().getBoundingClientRect().right).toBeLessThanOrEqual(
+        workspace.getBoundingClientRect().right - reserve,
+      );
+
+      memory.element().focus();
+      await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+      const trigger = content.parentElement!;
+      expect(trigger).toBe(document.activeElement);
+      const tooltip = page.getByText(text, { exact: true }).last();
+      await expect.element(tooltip).toBeVisible();
+      const popup = tooltip.element().closest('[data-slot="tooltip-popup"]');
+      expect(popup).not.toBeNull();
+      expect(trigger.getAttribute("aria-describedby")).toBe(popup?.id);
+    });
+  }),
+);
+
+it.live("简体中文 Bot 顶栏用记忆打开人格和文件页签", () =>
+  Effect.gen(function* () {
+    using h = yield* fixture({ pending: false });
+    yield* Effect.promise(async () => {
+      const { ui } = routed(h.registry, `/${env}/${binding.threadId}`, true);
+      // 使用真实 Bot 文件路由及简体中文翻译目录。
+      await using screen = await render(ui, { router: false, locale: "zh" });
+      const header = screen.getByRole("banner");
+      await header.getByRole("button", { name: "记忆", exact: true }).click();
+      await expect
+        .element(
+          page
+            .getByRole("dialog", { name: specialist.name })
+            .getByRole("tab", { name: "记忆与人格" }),
+        )
+        .toBeVisible();
     });
   }),
 );

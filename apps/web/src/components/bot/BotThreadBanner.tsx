@@ -5,7 +5,7 @@ import { useProject } from "~/state/entities";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { roleColors, roleIcons } from "./BotIcons";
-import { roleCopy } from "./copy";
+import { botMemoryLabel, roleCopy } from "./copy";
 
 export default function BotThreadBanner({
   refKey,
@@ -52,7 +52,7 @@ export default function BotThreadBanner({
           variant="ghost"
           render={<Link to="/bots" search={{ ...search, tab: "memory", file: "core_memory" }} />}
         >
-          <T>Memory</T>
+          {m(botMemoryLabel)}
         </Button>
       </div>
     </section>
