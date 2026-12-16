@@ -58,12 +58,17 @@ function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
       layout={{
         alignSelf: "flex-end",
         marginLeft: 40,
-        paddingLeft: 14,
-        paddingRight: 14,
+        paddingLeft: 16,
+        paddingRight: 16,
         paddingTop: 10,
         paddingBottom: 10,
+        borderWidth: 1,
       }}
-      style={{ background: theme.userBubble, cornerRadius: 18 }}
+      style={{
+        background: theme.userBubble,
+        borderColor: theme.userBubbleBorder,
+        cornerRadius: 22,
+      }}
     >
       <Text fontSize={14} color={theme.userBubbleForeground} numberOfLines={0}>
         {entry.message.text}

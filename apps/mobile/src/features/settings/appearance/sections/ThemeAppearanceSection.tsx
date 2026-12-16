@@ -226,7 +226,7 @@ function PreviewPane(props: { readonly compact?: boolean }) {
           <View className="h-1.5 w-[46%] rounded-full bg-subtle-strong" />
         </View>
         <View className="items-end gap-1 pb-2">
-          <View className="h-3 w-[78%] rounded-full bg-user-bubble" />
+          <View className="h-3 w-[78%] rounded-full border border-user-bubble-border bg-user-bubble" />
           <View className="h-1 w-[38%] rounded-full bg-foreground-muted" />
         </View>
       </View>
