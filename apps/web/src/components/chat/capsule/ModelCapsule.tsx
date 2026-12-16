@@ -68,12 +68,11 @@ export function UnavailableProviderControl({
 }
 
 export function ModelCapsule(props: Props) {
-  const { routeKind, traitsInput, nativePicker } = props;
+  const { traitsInput, nativePicker } = props;
   const entry = props.providerInstanceEntries.find(
     (item) => item.instanceId === props.selectedInstanceId,
   );
   if (
-    routeKind === "draft" ||
     !traitsInput ||
     !entry ||
     !isProviderInstancePickerReady(entry) ||
